@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**9 open, 444 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**23 open, 444 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -17,6 +17,10 @@ confirmed. The open ones came from:
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
+- Fourteen from the 2026-11-21 bug-hunting sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
+  each finding checked against the code before it was filed): one MEDIUM (a cold open of an in-progress recording
+  blocking while segment probes hang) and thirteen LOW, in "Fix known" (seven), "Release, CI and manual testing"
+  (one), "Upstream ... or documentation accuracy" (one) and "Tooling" (five).
 
 Nothing is left from the 2026-10-18 read-only audit of the whole project (28 findings), from the 2026-10-23 sweep
 (five read-only reviews by area, 17 findings, the last fixed on 2026-11-04), from the 2026-10-24 sweep
@@ -30,13 +34,13 @@ the design question on 2026-11-15, the other seven on 2026-11-16).
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 1 |
-| Open: Fix known, not yet done | 0 |
+| Open: Fix known, not yet done | 7 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 0 |
-| Open: Release, CI and manual testing | 1 |
-| Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
+| Open: Release, CI and manual testing | 2 |
+| Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
 | Open: Known gaps, deliberately deferred | 2 |
-| Open: Tooling (tools/) | 0 |
+| Open: Tooling (tools/) | 5 |
 | Closed (in CLOSED_ITEMS.md): Fixed | 389 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 45 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
@@ -93,7 +97,114 @@ own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparin
 
 ### Fix known, not yet done
 
-None open.
+#### A cold open of an in-progress recording can block for many minutes while segment probes hang
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep (six read-only reviews by area, each finding checked against
+the code before it was filed); MEDIUM, reproduced in the glue harness.** On a cold start
+`RefreshInProgressRecordingManifest()` gives each segment HEAD the configured timeout (`requestTimeoutMs` is 0 unless
+`IsInProgressSteadyState()`), and `RunInBoundedBatches()` probes every pending segment 16 at a time with no deadline
+and no early stop. `OpenInProgressRecordingStream()` checks `ColdStartWallClockBudgetMs()` (about 50 s at the default
+timeout) only between refreshes, so one refresh is unbounded. If the server stops answering after the lookup and the
+playlist succeeded (a Wi-Fi gap, a host going dark, a saturated server), the open blocks for ceil(backlog / 16) x the
+timeout. Dispatcharr writes 4 s segments (`-hls_time 4`, `hls_list_size 0`, `apps/channels/tasks.py` in 0.34.1), so a
+recording an hour in has about 900 and blocks for about 28 minutes at the default 30 s timeout, then fails with the
+misleading "recording hasn't produced any segments yet". The probes after the first failed batch are wasted anyway:
+`CountMergeableSegments()` merges only up to the first failure. A reopen seeded from the segment cache probes only
+what the cache does not have. Repro: a fake knob that makes segment HEADs sleep, 200 segments of backlog and a 5 s
+timeout: the open failed after 65.4 s against a 50 s budget, with all 200 HEADs sent, and the overshoot grows with the
+backlog. Fix: stop dispatching batches once one has failed and/or pass a deadline into `RunInBoundedBatches()`;
+possibly give cold-start HEADs the short bound, since a HEAD of a file on disk is cheap even on a slow server.
+
+#### Fetching a recording's EDL uses the full request timeout, so a busy 0.34 task pool stalls playback start
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (more for `recording_edl` users), timing reproduced
+against a slow fake server.** `DispatcharrClient::GetRecordingEdl()` calls `EnsureAuthenticated()` and
+`RequestPluginRun()` with no short bound, so the wait is `CURLOPT_TIMEOUT` (30 s by default, up to 180). Kodi calls
+`GetRecordingEdl` from `CVideoPlayer::OpenVideoStream()`, before the video opens. From Dispatcharr 0.34 every plugin
+`run/` is a Celery task on the pool shared with the `celery` queue, which CLOSED_ITEMS' busy-pool entry measured
+waiting about 40 s. So opening a finished recording during such a stall shows a spinner for the whole timeout, then
+plays without the EDL; on 0.33 the action answered at once. The real client against a server answering `run/` after
+40 s took 30004 ms and failed with "Timeout was reached". Every other wait in front of playback start already uses
+`ShortRequestTimeoutMs()` (`RequestTimeout.h`). Fix: pass the short bound to both calls; note in `RECORDING_EDL.md`
+that the EDL is best-effort.
+
+#### Series-rule text matching follows Dispatcharr 0.31's query parser; 0.34 changed two of its rules
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep (found by two reviewers independently); LOW, reproduced
+against Dispatcharr 0.34.1's own `parse_text_query()`.** `SeriesRuleTextMatch` was ported from 0.31.0 and checked with
+zero disagreements then (CLOSED_ITEMS' "Series rules with non-exact title_mode never link to their recordings").
+0.34.1's `apps/epg/query_utils.py` differs in two ways: an unclosed `(` returns `match_none()` (the rule matches
+nothing), where `ParseGrouped()` returns a neutral condition (matches everything); and `_expand_placeholders()` expands
+a quoted phrase sitting next to other text (`"late news" tonight` searches `late news tonight`), where `Leaf()` expands
+a token only when it is a whole placeholder and otherwise never matches. For a rule in contains or search mode
+(exact, the default, is not affected), `MatchRecordingsToSeriesRules()` then makes such a rule the parent of other
+rules' recordings, or fails to link its own, and the rule's next-occurrence time is wrong; display and grouping only,
+deletion is unaffected. Differential (the real 0.34.1 parser under Django with a small Q evaluator, against the C++
+under ASan/UBSan): 4879 of 20000 random query/text pairs disagreed, all from an unclosed `(`; with that fixed 16-19 per
+30-60k remained, all from a quote next to text; with both fixed, none in 60k. Fix: return a hard false for an unclosed
+group, expand every placeholder inside a token, and update `SeriesRuleTextMatch.h`'s comments, the four affected rows
+of `tests/test_series_rule_text_match.cpp` and the CLOSED_ITEMS note to 0.34.1.
+
+#### A DVR padding edit saved while the instance is being constructed is still lost
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, reproduced in the glue harness.** The fix for
+CLOSED_ITEMS' "A settings save delivered while the PVR instance is still being constructed is dropped" relies on Kodi
+re-delivering the stored value, but for padding the constructor has already overwritten or absorbed the user's edit by
+then. Server reachable: the save (pre 1 -> 7) lands before `SyncDvrPaddingFromDispatcharr()` reads Kodi's setting, the
+sync writes the server's 1 back, and the re-delivery delivers 1 (a no-op). Server not answering (the case the fix was
+built for): the sync fails, `m_lastApplied*` is seeded from Kodi's storage, which already holds 7, so the re-delivery of
+7 compares equal and nothing is pushed or parked; once the server answers, the background retry of
+`SyncDvrPaddingFromDispatcharr()` writes the server's 1 over it. The fix works only when the save lands after the sync's
+read. A `pvr_harness` scenario emulating Kodi's re-delivery after registration fails both ways (stored and server pre
+end at 1); its control, saving after construction, passes. Fix: in `CAddonDispatcharr::SetSetting()`, capture padding
+values delivered during construction and, after registration, replay them as user edits (`BeginPaddingEdit()`, push,
+write back to Kodi's storage) instead of relying on the re-delivery.
+
+#### Changing the server and the DVR padding in one save writes the padding to the server being left
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, the first half reproduced in the glue harness, the
+second by the same mechanism as the entry above.** One dialog save changes `host` from server A to server B and
+`recording_pre_offset_minutes` to 7. Kodi delivers every setting to the old instance before it acts on
+`ADDON_STATUS_NEED_RESTART` (`TransferSettings()` handles the status after its loop), so `OnAddonSettingChanged()`'s
+padding branch pushes 7 through `m_client`, still server A. After the restart the new instance's constructor sync reads
+B's value and overwrites Kodi's 7: an unintended change on the old server, none on the new one, and the user's edit
+silently reverted. Related to, but not the same as, CLOSED_ITEMS' "Failed DVR-padding push isn't retried on restart".
+Fix: once a connection setting has changed in this instance's life, do not push padding; keep it as a pending edit
+(for example in a hidden setting) that the next instance pushes to the new server before, or instead of, syncing from
+it.
+
+#### The elected `timeshift_buffer` reaper and the other workers' file servers never see a settings change
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, the mechanism reproduced in a script running one real
+reaper tick.** `_ensure_reaper_running()` gives the reaper `lambda: _latest_settings_dict`, a per-process copy that only
+`run()` updates; the reaper reads `idle_timeout_seconds` and the orphan scrub's `storage_path` from it. Each file-server
+listener's `storage_path` (and port) is likewise set only from `run()` in its own process. Since 0.8.19 the addon polls
+the manifest route, so `run/` actions are rare (start, stop, the odd fallback), and reaper leadership is sticky. After
+an admin changes `idle_timeout_seconds` (say, raised to ride out a busy Celery pool), the elected reaper keeps the old
+value until its process happens to run an action, and keeps scrubbing the old `storage_path`. After a `storage_path`
+change, every Celery child that has not run an action since serves the old root, and since SO_REUSEPORT spreads segment
+GETs and keep-alive HEADs across listeners, that share of reads answers 404, which the addon takes as "segment gone".
+`_route_settings()` fixed this for the manifest route only; `docs/TIMESHIFT.md` says the listener case is covered by
+"the README's restart after a change", but the plugin README asks for a restart only after updating the plugin.
+Dispatcharr's `update_settings()` only saves the row. Fix: give the reaper `_route_settings()` as its getter (falling
+back to the local copy), and have the reaper tick or the handler compare its listener's path and port with
+`_route_settings()` and restart it when they differ; or, at least, tell users in the README to restart Dispatcharr
+after changing these settings.
+
+#### `timeshift_buffer`: a buffer started while a disable is in progress can be left with no reaper, and its disk use grows without bound
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (a narrow race, but unbounded disk use and a held
+provider connection), traced through both codebases, not run.** `stop()` writes stop token T1, runs `_stop_all()` and
+the scrub, then writes T2. Dispatcharr's `stop_plugin(reason="disable")` commits `enabled=False` only after `stop()`
+returns, and the Celery `_run_action` checks `enabled` without a lock, so a `start_buffer` can run in another Celery
+child during the teardown. If it lands after `_stop_all()`'s key scan and before the T2 write, that child adopts T1 and
+starts buffer B; T2 then stops every reaper, that child's included, since none adopted it. B's ffmpeg runs on, and
+with the `segment` muxer (0.8.19) nothing deletes old segments but the reaper's `_sweep_stray_segments()`, so it writes
+the stream to disk without limit (about 4.5 GB/h at 10 Mbit/s) while holding its provider connection. Reads and
+`stop_buffer` fail (no listeners; plugin disabled). It lasts until Dispatcharr restarts, or until a re-enable within the
+token's 24 h TTL starts a reaper whose scrub kills B. Before 0.8.19 the `hls` muxer kept disk bounded. Fix: run
+`_stop_all()` and the scrub again after the second `_mark_plugin_stopped()` (any start after that scan has adopted T2,
+so its reaper lives), or have a reaper that stops on a new token first tear down the buffers its own worker started.
 
 ### Architectural / concurrency
 
@@ -125,6 +236,20 @@ channel carrying two audio languages, DVB subtitles and teletext: Server-side mo
 subtitle and teletext, drew the subtitle, and kept it through a 20 s pause, the resume and a 30 s seek back; Off mode
 showed the same streams and drew the subtitle. The burst of "GetEPGForChannel ... server error" lines in the first
 seconds after start is the addon's deliberate answer before the guide has loaded once, and RC1 logs the same.
+
+#### The glue fake answers the manifest route with a 200 "fatal" for a reaped or replaced buffer; the real plugin answers 403
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (test coverage, not runtime), confirmed by reading both
+and by the plugin's own test.** `tests/glue/fake_dispatcharr.py` serves the manifest route from `live_manifest_answer()`,
+which returns `{"status": "error", "fatal": true}` when `live_fatal` is set or the buffer has been reaped. The real
+`_serve_manifest()` calls `_authorize()` first and answers 403 when there is no state or the token is not the current
+buffer's (`test_http_handler.py::test_the_manifest_route_needs_the_buffers_token`), so the route can never give the
+"replaced" or "no buffer running" fatal answer. `ci.sh`'s "paused viewer whose buffer was replaced, manifest route"
+scenario and the reaped case of `live_fatal_ends` therefore pass on a path that cannot happen; the real sequence is a
+route 403, the fallback `get_live_manifest` action answering fatal, and the route's 10 s back-off. The fallback itself is
+covered (`route_status=503`), so nothing is broken today, but a change that treats a route 403 differently from a 503
+would go untested. Fix: make the fake's route answer 403 for a reaped or replaced buffer, keep the 200 fatal only for
+the dead-ffmpeg case the real route does produce, and run those two scenarios with `plugin_v034_errors=1` too.
 
 ### Upstream (Dispatcharr) or documentation accuracy
 
@@ -221,6 +346,15 @@ makes of either, was not checked. Not this addon's bug: the addon and `timeshift
 server nobody else uses (the setting is server-wide), set Default Output Format to HLS, record a
 short programme, and check the file.
 
+#### The `timeshift_buffer` README says `ffmpeg` deletes old segments; since 0.8.19 the plugin's reaper does
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (stale user-facing doc).** The disk-use paragraph of
+`dispatcharr-plugin/timeshift_buffer/README.md` says a buffer holds the window "plus as much again that `ffmpeg` keeps
+on disk before deleting old segments". Since the switch to the `segment` muxer in 0.8.19 ffmpeg deletes nothing; the
+reaper's `_sweep_stray_segments()` does, once per 15 s tick, so up to a tick's worth more than that is on disk, and only
+while a reaper runs (see the disable-race entry under "Fix known"). Fix: say the plugin removes old segments every 15
+s, keeping as many again as the window.
+
 ### Known gaps, deliberately deferred
 
 #### Wake-on-LAN for a Dispatcharr host that sleeps
@@ -243,4 +377,50 @@ handling in `OnAddonSettingChanged()` are the work. Not started.
 
 ### Tooling (tools/)
 
-None open.
+#### The release gate follows a symlink to the library `addon.xml` names, but Kodi installs a symlink entry as a text file
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, the gate side reproduced with a crafted zip, the Kodi
+side read in its source.** `_read()` in `tools/check_release_zip.py` follows up to eight symlink hops, and
+`_addon_contents()` checks the named library through it. A zip whose `library_linux` names a symlink entry (to a real
+x86-64 ELF further down the chain) passes: the gate reports the library as "ELF64 x86-64". Kodi's zip reader
+(`ZipManager.cpp`, `ZipFile.cpp`) has no symlink handling, and `CAddonInstallJob` copies each `zip://` entry's bytes as
+they are, so Kodi would install the link text (a few dozen bytes) as the library and fail to load it. Not shipping
+today: the shipped Linux tree names the regular `.so.<version>` in `library_linux`. This leaves CLOSED_ITEMS' library
+check ("... does not check which addon, plugin or platform binary a zip holds") passing a zip Kodi cannot load. Fix:
+require the named library entry itself to be a regular member; re-run the gate on the shipped macOS and Linux zips
+first to confirm they name a regular entry.
+
+#### `check_doc_refs.py` ignores citations of a `docs/*.md` file that no longer exists
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, reproduced.** Both citation passes skip a citation
+whose target file is missing (`if not target_path.exists(): continue`), and `tools/tests/test_check_doc_refs.py` pins
+that skip. Renaming `docs/RECORDING_EDL.md` in a scratch copy left all 17 mentions of it (three of them heading
+citations) dangling, and the checker still printed "no new dangling references" and exited 0. `CLAUDE.md` says it
+"flags an outright-removed reference"; it does not when the whole file goes. Fix: report any `docs/X.md` or `](X.md)`
+mention whose file is missing, baselined like the other findings.
+
+#### The CI path filter skips the build for a change under a root `depends/` folder
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (latent), reproduced.** Kodi's addon build harness reads
+`<addon source>/depends` (`cmake/addons/CMakeLists.txt` in the Kodi tree), the standard place for an addon's own
+dependencies, but `BUILD_RELEVANT` in `tools/ci_build_needed.py` does not list it:
+`needs_build(["depends/common/curl/curl.txt"])` is False, so `build-unix`, `build-windows` and `glue-harness` would be
+skipped. No `depends/` exists today. The same kind of gap as CLOSED_ITEMS' root `*.cmake`/`.gitattributes` entry. Fix:
+add `depends/` with a test.
+
+#### The release gate misses a non-ASCII blocklist term in a member stored in an 8-bit encoding
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (latent: the blocklist is all ASCII), reproduced.** A
+member containing the cp1252/latin-1 bytes of an accented term passes `check_zip()`: the byte view looks only for the
+term's UTF-8 bytes, the UTF-8 view turns the byte into U+FFFD, and the UTF-16 views never see it. Realistic sources are
+MSVC narrow string literals or `__FILE__` in the Windows code page, or a text file saved as cp1252. A gap left by
+CLOSED_ITEMS' "The release gate can miss a non-ASCII blocklist term", which added the UTF-8 and NFC views only. Fix:
+where a term encodes in cp1252 or latin-1, also search the byte view for that form.
+
+#### Nothing checks that every `tests/test_*.cpp` is listed in `tests/CMakeLists.txt`
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (hardening).** `tests/CMakeLists.txt` lists the test
+sources explicitly, so a new `tests/test_<module>.cpp` left out of it is never compiled and every `unit-tests*` job
+stays green. `CLAUDE.md` asks for the line in the same change, but nothing enforces it; `tools/tests/test_addon_metadata.py`
+has the matching guard for `src/*.h` only. All test files are listed today. Fix: a pytest comparing the
+`tests/test_*.cpp` files on disk with the ones `tests/CMakeLists.txt` names.
