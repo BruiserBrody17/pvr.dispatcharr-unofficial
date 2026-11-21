@@ -557,13 +557,13 @@ Measured for the still-open catch-up question (`docs/CLOSED_ITEMS.md`, "Guide fe
 The realtime "updates" socket already carried Dispatcharr's EPG and M3U refresh progress, and this addon dropped it: a guide
 refreshed on the server was noticed at the next `epg_refresh_hours` window (4 h by default), a channel list at the next
 `channel_refresh_hours` (12 h). Captured live against the lab, with an XMLTV source and an M3U account refreshed on demand
-(the same thing their scheduler does every three hours; a passive listener on the socket logged every message):
+(the same thing their scheduler does on its own interval; a passive listener on the socket logged every message):
 
 - **EPG** (`type: "epg_refresh"`, `source: <id>`): `downloading` (progress 0 to 100, with speed and size), then `parsing_channels`
   (progress 0 to 100, ending with its own `status: "success"` and a channel count, a step and not the end), then
   `parsing_programs` (progress 0 to 100, "Staging programs..." with counts), whose last event is `progress: 100,
   status: "success"` with a message and an `updated_at`; Dispatcharr then sent `recordings_refreshed`. About sixty
-  events in a minute for a large source.
+  events in a minute for the source refreshed.
 - **M3U** (`type: "m3u_refresh"`, `account: <id>`): `processing_groups` (`status: "fetching"`), `parsing` (progress climbing to
   100 with `status: "parsing"` and `streams_processed`), one more `parsing` event with `status: "success"` carrying
   `streams_processed/created/updated/stale/deleted` and **`channels_created/updated/deleted/failed`** (the channel auto-sync's

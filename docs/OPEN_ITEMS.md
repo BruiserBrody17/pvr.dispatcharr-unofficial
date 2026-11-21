@@ -117,7 +117,7 @@ note on `KODI_COMMIT` in `.github/workflows/build.yml` says of the branch head. 
 inside the repository addon's Kodi 22 `<dir>` range. Live on the Linux test VM (the Flathub beta build of RC2, the
 released `0.14.4` Linux zip): Kodi listed the addon as compatible and enabled it under the 2.0.4/1.0.6 APIs, the lab's
 Dispatcharr 0.34.1 lineup and guide loaded, a live channel played in Server-side mode, and a finished recording with
-eight comskip breaks from `recording_edl` played with every break handed to Kodi. Playing into the first break skipped
+several comskip breaks from `recording_edl` played with every break handed to Kodi. Playing into the first break skipped
 it, and a seek into the middle of a later break landed at its end (RC2's new "seek target is in commercial break"
 path in `VideoPlayer`). The start-of-playback "Skipped commercial" pop-up's wrong time (`docs/RECORDING_EDL.md`) has the
 same line in RC2. Against a throwaway all-in-one Dispatcharr 0.34.1 with `timeshift_buffer` 0.8.19 and a generated
@@ -137,7 +137,7 @@ main thread can stop for good: it holds the GUI lock while drawing a home-screen
 guide yet, and `CPVREpgContainer::CreateChannelEpg()` waits in `WaitForUpdateFinish()` for the guide update. That update,
 finishing, destroys its `CPVRGUIProgressHandler`, whose thread is waiting for the GUI lock in
 `CGUIWindowManager::GetWindow()`. No addon code is on any of the three stacks. It took a restart that brings channels
-Kodi had not seen (a client that started unreachable and then connected, with a large lineup):
+Kodi had not seen (a client that started unreachable and then connected):
 an ordinary settings save answered with NEED_RESTART hung it in 2 of 6 runs without the re-delivery code and 5 of 10
 with it, and 0 of 6 when no addon was enabled during startup, so the timing around it matters. Kodi 21's
 `EpgContainer.cpp` has the same wait; on Kodi 21.3 the same restart did not hang in 4 runs without the re-delivery code
@@ -218,7 +218,7 @@ when the playlist request itself carried one (`apps/output/views.py`). So a serv
 redirect to an HLS playlist and set to fMP4 hands it MP4 fragments; what ffmpeg then records, and what an HDHR client
 makes of either, was not checked. Not this addon's bug: the addon and `timeshift_buffer` ask for `mpegts` since
 `CLOSED_ITEMS.md`'s "Pin the live proxy's output format to MPEG-TS". Worth reporting to Dispatcharr once seen: on a
-server nobody else uses (the lab's setting is shared with its other clients), set Default Output Format to HLS, record a
+server nobody else uses (the setting is server-wide), set Default Output Format to HLS, record a
 short programme, and check the file.
 
 ### Known gaps, deliberately deferred

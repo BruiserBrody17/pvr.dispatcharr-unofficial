@@ -34,9 +34,8 @@ manager (`PVR.GetTimers`/`PVR.DeleteTimer` via JSON-RPC) -- confirming:
   `docs/TROUBLESHOOTING.md`): a recording that genuinely can't match any
   EPG programme gets no title-shaped field from Dispatcharr at all, ever
   -- not even a placeholder.** Created a real recording (no
-  `custom_properties` sent) on a channel with `epg_data_id: null` (one of
-  the provider's auto-created event-placeholder channels, which carry no
-  EPG data whatsoever, so there's nothing to enrich from by construction,
+  `custom_properties` sent) on a channel with `epg_data_id: null` (no EPG
+  data whatsoever, so there's nothing to enrich from by construction,
   not just bad luck on timing). Checked its `custom_properties` at both
   `status: "recording"` and, after the channel's placeholder stream
   predictably had nothing to actually record,

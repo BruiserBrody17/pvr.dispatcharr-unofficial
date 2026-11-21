@@ -3835,9 +3835,7 @@ plugin's segment length was 3 s, so the restart was due at 13 s; one pass used 1
   during it answered "the buffer is being restarted -- retry in a moment" and then got the playlist at 15.3 s, Kodi
   played at 18.0 s, one ffmpeg served both, and the two stops left none.
 
-Not checked: a real channel of this shape (the lab has none that can be identified: no stream flagged as radio, stream
-stats for only one of its streams, and on 2026-11-13 every real channel probed through the
-proxy sent its video); Kodi 22 (its addon waits for the first playlist with the same code); and a stop or
+Not checked: a real channel of this shape (none could be identified to test against); Kodi 22 (its addon waits for the first playlist with the same code); and a stop or
 disable landing inside the restart itself (unit tests only).
 
 **A slow upstream (2026-11-13, same setup, addon 0.13.3 in Kodi 21.3, 3 s segments).** The stream with its video PID's

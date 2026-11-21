@@ -135,8 +135,8 @@ inline bool HaveChannelNumbersChanged(const std::vector<Channel>& oldChannels, c
 // both colliding channels are exported under the identical `<channel id="N">`.
 //
 // Confirmed live 2026-09-28, not just theoretical (see
-// docs/OPEN_ITEMS.md): a real lab instance's own channel list had many
-// distinct collisions, and the real /output/epg XMLTV feed showed exactly
+// docs/OPEN_ITEMS.md): a real channel list had several collisions,
+// and the real /output/epg XMLTV feed showed exactly
 // the predicted shape for one of them -- two separate `<channel
 // id>` tags for one number (different display-names, no disambiguation)
 // with real `<programme>` entries attached to that one shared id.

@@ -334,7 +334,7 @@ Windows build machine, not just a CI-specific patch.
    the way Kodi's own bundled curl, or Linux's system libcurl, would be.
 5. CPack writes each zip entry's time both as the build machine's local clock
    and as UTC (an extended field), so the pair gives away the build machine's
-   timezone to anyone who downloads the zip (confirmed 2026-10-03 on a CI runner's output; GitHub-hosted runners run on UTC, which hid
+   timezone to anyone who downloads the zip (confirmed 2026-10-03 by reading both fields; a build machine on UTC hides
    it). `build.yml`'s "Normalize zip timestamps" step rewrites the zip with
    every entry stamped with the commit time in UTC and no extended fields,
    same bytes otherwise. A hand-built zip for a release needs the same
