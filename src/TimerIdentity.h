@@ -281,8 +281,8 @@ bool HasPinnedSiblingSeriesRule(const std::vector<RuleT>& rules, const std::stri
 // The mirror case: whether `rules` holds an UNPINNED rule (source <= 0) with this title and tvg_id, for the delete of
 // a rule that IS pinned. Given an epg_source_id, Dispatcharr's delete matches that source's rule and also one with no
 // source (SeriesRulesAPIView.delete()'s match function, read at v0.33.0, for a DVR "entire series" delete that forwards
-// a recording's source). Confirmed live 2026-11-12 on disposable rules: with (title, tvg_id, 5) and (title, tvg_id)
-// side by side, a delete scoped to source 5 removed both. The pair forms when a rule pinned by Dispatcharr's guide
+// a recording's source). Confirmed live 2026-11-12 on disposable rules: with (title, tvg_id, S) and (title, tvg_id)
+// side by side, a delete scoped to source S removed both. The pair forms when a rule pinned by Dispatcharr's guide
 // button exists and Kodi, which creates unpinned rules, records the same series (the other order upgrades the
 // unpinned rule in place).
 template <typename RuleT>

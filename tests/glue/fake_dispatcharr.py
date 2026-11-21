@@ -729,7 +729,7 @@ class H(BaseHTTPRequestHandler):
                         DB["recs"][903] = scheduled_rec(903, "ZZZ huge rule occurrence", start, 0x20000006)
                         DB["recs"][902] = scheduled_rec(902, "ZZZ ordinary recording", start)
                 if k == "seed_pinned_pair":
-                    # The pair confirmed live 2026-11-12: a rule pinned to source 5 and an unpinned one with the same
+                    # The pair confirmed live 2026-11-12: a rule pinned to a source and an unpinned one with the same
                     # title and tvg_id (the guide button's rule, then the same series recorded from Kodi).
                     with DBL:
                         for src in (5, None):

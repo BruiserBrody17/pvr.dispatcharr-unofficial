@@ -111,11 +111,9 @@ jobs:
         with:
           persist-credentials: false
 
-      # --break-system-packages: needed on a CI runner
-      # (the runner's minimal Ubuntu image enforces PEP 668's
-      # "externally-managed-environment" restriction; GitHub's own hosted
-      # ubuntu-latest doesn't, but the flag is a no-op there either way --
-      # confirmed live, 2026-09-23, setting up the CI).
+      # --break-system-packages: a minimal Ubuntu runner image enforces PEP 668's
+      # "externally-managed-environment" restriction; on an image that does not,
+      # the flag is a no-op (confirmed live, 2026-09-23, setting up the CI).
       - name: Install pytest (pinned version)
         run: pip install --break-system-packages -r dispatcharr-plugin/requirements-dev.txt
 
@@ -125,7 +123,7 @@ jobs:
       # could silently never run (found by the 2026-10-04 second hardening sweep). REQUIRE_FFMPEG makes
       # the test fail instead of skip if the install ever stops working. The stream-mapping tests
       # (timeshift_buffer 0.8.18) need it too, with the ffprobe this package ships. `sudo` only where
-      # it exists: the runner's container runs as root without it.
+      # it exists: a job that already runs as root may not have it.
       - name: Install ffmpeg
         run: |
           SUDO=""
@@ -381,13 +379,9 @@ jobs:
   # Linux only -- macOS is deliberately NOT part of CI, the same reasoning
   # as the CoreELEC package (see docs/BUILDING.md's own "GitHub Actions
   # job ... rejected" note there): a CI runner
-  # needs to be online to pick up a queued job, and macOS hardware is not
-  # available as always-on infrastructure -- confirmed live, 2026-09-28, after standing
-  # up a Windows runner successfully first (build-windows
-  # below): a Windows CI runner was practical, but the
-  # same approach doesn't fit hardware that isn't always
-  # reachable. Build macOS manually and attach the zip to a tagged release
-  # by hand instead -- see docs/BUILDING.md's "Linux / macOS (x86_64)"
+  # needs to be online to pick up a queued job, which does not fit
+  # hardware that isn't always reachable (decided 2026-09-28). Build macOS
+  # manually and attach the zip to a tagged release by hand instead -- see docs/BUILDING.md's "Linux / macOS (x86_64)"
   # section, same release-time checklist CoreELEC already has.
   build-unix:
     needs: changes
@@ -555,8 +549,8 @@ jobs:
           path: dist/*.zip
 
 
-  # Not run for a pull request from a fork: on a CI runner that runs jobs directly on its machine, a pull
-  # request's own CMakeLists.txt and build steps would run directly on the machine that later builds the release DLL zip. A pull request from a branch of this repository, a
+  # Not run for a pull request from a fork: a pull request's own CMakeLists.txt and build steps would run
+  # on the same Windows build machine as the release builds. A pull request from a branch of this repository, a
   # push, a tag and a manual dispatch all still run it. Added by the eleventh hardening sweep; if the
   # event context does not carry the head repository the job is skipped for every pull request, which
   # fails closed (a skipped required check is visible, a compromised release builder is not).
@@ -589,9 +583,7 @@ jobs:
 
       # Same fix as build-unix's own "Check out Kodi" step -- see its
       # comment for why actions/checkout's repository: shorthand doesn't
-      # work when this workflow runs on a CI runner. Confirmed live on Windows too, 2026-09-28, once a Windows runner was actually stood up (registered with the windows-latest
-      # label) -- unlike macOS (see build-unix's own comment above), a Windows runner
-      # was practical here, so this leg IS real CI, not manual.
+      # work when this workflow runs on a CI runner. Confirmed live on Windows too, 2026-09-28.
       - name: Check out Kodi
         shell: pwsh
         run: |
@@ -773,9 +765,9 @@ jobs:
       # CPack's zip stores each entry's time twice: as the build host's local
       # clock (the DOS field) and as UTC (the "UT" extended field), so the
       # difference between the two is the build machine's timezone -- readable
-      # by anyone who downloads the release (confirmed 2026-10-03 on zips from
-      # a CI runner: a non-zero offset on every entry). GitHub-hosted runners
-      # happen to run on UTC, which hid this; another runner may not. Rewrite
+      # by anyone who downloads the release (confirmed 2026-10-03 by reading
+      # both fields of a CPack zip). A build machine on UTC hides this; any
+      # other does not. Rewrite
       # the zip with every entry stamped with the commit's own time, in UTC,
       # through .NET's ZipArchive, which writes only the DOS field and no
       # extended fields at all. Same entries, same bytes, only the metadata
@@ -785,7 +777,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           # The checkout lives under addons/ (see the checkout step's `path`), not at
-          # the workspace root this step runs in; safe.directory because a directly-on-the-host
+          # the workspace root this step runs in; safe.directory because a
           # runner's checkout can be owned by a different account than the job's.
           $commitTime = git -c safe.directory='*' -C addons/pvr.dispatcharr-unofficial log -1 --format=%ct
           if (-not $commitTime) { throw "Could not read the commit time from git" }
@@ -810,8 +802,8 @@ jobs:
             "$($zip.Name): $count entries stamped $($stamp.ToString('u'))"
           }
 
-      # The same privacy gate as the other legs (tools/check_release_zip.py). It needs a real Python: this runner's
-      # `python` and `python3` are Windows' Microsoft Store stubs, which print an error and exit non-zero, so the
+      # The same privacy gate as the other legs (tools/check_release_zip.py). It needs a real Python: on Windows,
+      # `python` and `python3` may be the Microsoft Store stubs, which print an error and exit non-zero, so the
       # probe below runs each candidate with --version and takes the first that works (the `py` launcher that the
       # python.org installer puts in C:\Windows). A runner with no Python fails the job rather than skipping the
       # gate, so the check cannot silently stop running; the release procedure runs the gate on this zip as well
