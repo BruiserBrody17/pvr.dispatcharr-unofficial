@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`2eef041`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`5205488`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -254,6 +254,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `3cd4009` | `c15eb50` (`git cherry-pick -x`, without [skip ci]; `OPEN_ITEMS.md`'s counts by hand) | The Catch2 cases and the glue scenarios run in parallel (`ctest -j`, `ci.sh` `JOBS`, one compile pool in `build.sh`); `Omega`'s 83 scenarios pass four at a time |
 | `caaa40e` | `3d6e438` (`git cherry-pick -x`; `OPEN_ITEMS.md`'s counts and `CHANGELOG.md`'s placement by hand) | `recording_edl` 0.2.4: the orphaned-sidecar scrub lists each directory once; the plugin is identical on both branches |
 | `2eef041` | `e2142ab` (`git cherry-pick -x`; by hand: the in-progress seek-probe call keeps `m_inProgressRecordingStream`, counts, doc-refs baseline, the leak entry's function name) | Guide parsed in place and freed outside the data lock, `FieldOr()` single lookup, dead code removed; Catch2 and the glue harness's 83 scenarios pass on Kodi 21 headers, live-checked on Kodi 22 only |
+| `5205488` | `c6a6c41` (by hand: the count test only; Omega's status table had no duplicate row, and the Kodi 22 stall entry stays on `Piers`) | The item-count check fails on a section listed twice in the status table |
 
 ## Dependencies that differ by Kodi release
 
