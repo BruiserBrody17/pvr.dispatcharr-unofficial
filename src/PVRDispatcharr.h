@@ -1,7 +1,7 @@
 #pragma once
 
-// This targets the kodi-dev-kit C++ PVR API as it stands for Kodi 20
-// (Nexus) through 22 (in development at the time of writing).
+// This targets the kodi-dev-kit C++ PVR API of Kodi 22 (PVR API 9.x) only;
+// the Omega branch carries the Kodi 21 build (docs/BRANCHES.md).
 
 #include <kodi/addon-instance/PVR.h>
 

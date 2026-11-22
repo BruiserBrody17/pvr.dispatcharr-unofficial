@@ -27,7 +27,9 @@ tests/glue/run_tsan.sh ip 5000         # after build.sh tsan; retries while TSan
 
 `KODI_INCLUDE` points at `kodi-dev-kit/include` of a Kodi source checkout (default
 `~/kodi-build/kodi-source/xbmc/addons/kodi-dev-kit/include`, the tree `docs/BUILDING.md` sets up). The checkout must
-match the branch's Kodi: on `Piers`, Kodi 21's headers fail in `PVRDispatcharr.h` (`PVR_SOURCE` not declared).
+match the branch's Kodi (`KODI_BRANCH` in `.github/workflows/build.yml`): on `Piers`, Kodi 22. A workspace that also
+builds `Omega` often has Kodi 21 at the default path, so pass `KODI_INCLUDE` for a Kodi 22 checkout; `build.sh` stops
+with a message naming the headers' PVR API when they are older than Kodi 22's (9.x).
 `run.sh` takes `BIN` (`stream_harness` or `pvr_harness`), `VARIANT`, `T` (seconds before it is killed), `TMO` (the
 client's request timeout, seconds) and `CTL="knob=value&knob=value"` (faults set on the fake before the run).
 A run prints `RESULT fails=N` and `rc=0` when it passed.
@@ -114,6 +116,11 @@ the file. It exercises the same code the unit tests mock around.
   "unexpected memory mapping" on roughly half of all starts on kernels with high mmap randomisation, or now and
   then segfaults inside its own start-up with no output (`run_tsan.sh` retries both), `setarch -R` was not
   permitted where it was tried.
+* GCC 13's TSan runtime does not intercept `pthread_mutex_clocklock()`, which libstdc++'s
+  `std::timed_mutex::try_lock_for()` uses, so it sees the unlock of `DispatcharrClient`'s auth flow lock
+  (`m_authFlowMutex`) but not the lock. A TSan run in which a short-bounded caller takes that lock (for example
+  `auth_flow_wait handoff`) reports "unlock of an unlocked mutex" in `EnsureAuthenticated()`: a false positive.
+  CI's `unit-tests-tsan` job does not build `DispatcharrClient.cpp`, so only a by-hand run here shows it.
 * The fake is faithful to what this project has measured of Dispatcharr, not to Dispatcharr itself; a scenario
   passing here is not a substitute for the live checks in `docs/MANUAL_TESTING.md`.
 * Destroying the client with a stream still open leaks three curl handles and the share (LSan); Kodi's

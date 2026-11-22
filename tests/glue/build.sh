@@ -15,6 +15,10 @@ HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
 KI=${KODI_INCLUDE:-$HOME/kodi-build/kodi-source/xbmc/addons/kodi-dev-kit/include}
 DEPS=$ROOT/build-tests/_deps
 [ -f "$KI/kodi/addon-instance/PVR.h" ] || { echo "Kodi dev-kit headers not found in $KI (set KODI_INCLUDE)"; exit 1; }
+# Piers builds against Kodi 22 only, and a workspace that also builds Omega often has Kodi 21 at the default path,
+# whose headers fail deep in PVRDispatcharr.h (PVR_SOURCE not declared) rather than saying why.
+PVR_API=$(sed -n 's/^#define ADDON_INSTANCE_VERSION_PVR  *"\([0-9]*\)\..*/\1/p' "$KI/kodi/versions.h")
+[ "${PVR_API:-0}" -ge 9 ] || { echo "$KI has PVR API ${PVR_API:-?}.x (Kodi 21 or older); Piers needs Kodi 22's (9.x): set KODI_INCLUDE"; exit 1; }
 [ -d "$DEPS/json-src" ] || { echo "run: cmake -S tests -B build-tests   (fetches nlohmann-json and pugixml)"; exit 1; }
 case $V in
   asan) FLAGS=(-O1 -g "-fsanitize=address,undefined" -fno-omit-frame-pointer) ;;
