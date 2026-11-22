@@ -10,6 +10,16 @@ Versions before `0.2.0` aren't itemized here -- that was this project's
 initial scaffold and buildout, before it had any tagged releases to
 compare against.
 
+## `recording_edl` [0.2.4] - Unreleased
+
+Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
+
+### Changed
+
+- "Scrub Orphaned EDL/Logo Files" is much faster on a large recordings folder: a fraction of a second for a few
+  thousand recordings on a local disk, where it took minutes (about 8 for 3,000), and from Dispatcharr 0.34 held up
+  Dispatcharr's other background tasks while it ran. It decides what to remove the same way as before.
+
 ## [0.14.5] - 2026-11-21
 
 For Kodi 22 only, and still built against Kodi 22.0 RC1, so it is a pre-release like `0.14.4`; it also runs on Kodi

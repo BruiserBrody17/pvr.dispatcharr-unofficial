@@ -6,6 +6,34 @@
 
 ### Fixed
 
+#### `recording_edl`'s orphaned-sidecar scrub re-lists the directory for every sidecar
+
+**Opened 2026-11-22, from the 2026-11-22 refactoring and optimization sweep; optimization, measured.**
+`_scrub_orphaned_recording_sidecars()` walks each scan root with `rglob("*")` and, for every sidecar it finds, lists the
+whole parent directory again and `stat`s each sibling before the name test, so the cost grows with the square of the
+directory size. Measured on local disk with nothing orphaned: 2.05 s for 200 flat recordings plus 20 shows of 30
+episodes, 41.3 s for 1,000 flat plus 50 x 40, 468.6 s for 3,000 flat plus 50 x 40; on a network share each `stat` is a
+round trip, and since Dispatcharr 0.34 the action holds a task pool slot for that long. Proposal: one `os.scandir` pass
+per directory that prunes dot-directories at descent, with the orphan rule as a pure helper over one directory's file
+names (0.005 s against 3.11 s on a tree with orphans, the same 87 removals). Keep regular files only as owners and
+sidecars, today's symlinked-directory handling and the per-path error strings. Plugin version bump.
+
+**Fixed 2026-11-22 in `recording_edl` 0.2.4 (branch `edl-scrub-single-pass`).** Each directory is listed once
+(`_iter_scan_dir_files()`, an `os.scandir` walk that, like `rglob`, does not follow a symlinked directory, and now prunes
+dot-directories at descent) and judged by the pure `_orphaned_sidecar_names()`; the orphans are then removed in sorted
+path order, each re-checked as a file first. Confirmed by a differential test against the old function over 4,000
+random trees (nested and dotted directories, symlinks to files and directories, broken symlinks, multi-dot and
+extensionless names): the same removals, survivors and errors in every tree except two where a symlink pointed at
+another sidecar removed in the same run, where the old answer depended on removal order and the new one is decided
+from the listing taken before any removal. Timed on an idle machine: 1,000 flat recordings plus 50 shows of 40
+episodes, 11.8 s before (the 41.3 s above was the same tree on a loaded one), 0.07 s after; 3,000 flat, 0.10 s. Tests: the per-directory rule, a directory named like a recording, symlinks, the
+removal order, and an `os.scandir` call count (fails on the old code).
+
+**Live-checked 2026-11-22 against a real Dispatcharr 0.34.1.** A throwaway read-only probe plugin ran 0.2.3's loop
+(without the unlink) and the new walk over the real scan root: the same orphaned `.edl`
+files, 0.158 s against 0.015 s. With 0.2.4's CI zip installed (confirmed in every worker process the probe reached), the
+action answered with those removals and a few empty directories, no errors, and the removed files were exactly the
+dry run's list, and a second probe pass found none left. 0.2.3 was put back afterwards.
 #### The three `ctest` jobs run 1,587 test processes one at a time
 
 **Opened 2026-11-22, from the 2026-11-22 refactoring and optimization sweep; CI time, measured.** `catch_discover_tests`
