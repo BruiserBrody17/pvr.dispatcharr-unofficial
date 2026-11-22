@@ -1,7 +1,7 @@
 #pragma once
 
-// This targets the kodi-dev-kit C++ PVR API as it stands for Kodi 20
-// (Nexus) through 22 (in development at the time of writing).
+// This targets the kodi-dev-kit C++ PVR API of Kodi 21 (PVR API 8.x) only;
+// the Piers branch carries the Kodi 22 build (docs/BRANCHES.md on Piers).
 
 #include <kodi/addon-instance/PVR.h>
 

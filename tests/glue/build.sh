@@ -15,6 +15,9 @@ HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
 KI=${KODI_INCLUDE:-$HOME/kodi-build/kodi-source/xbmc/addons/kodi-dev-kit/include}
 DEPS=$ROOT/build-tests/_deps
 [ -f "$KI/kodi/addon-instance/PVR.h" ] || { echo "Kodi dev-kit headers not found in $KI (set KODI_INCLUDE)"; exit 1; }
+# Omega builds against Kodi 21 only; a Kodi 22 tree (as the Piers branch needs) fails to compile rather than saying why.
+PVR_API=$(sed -n 's/^#define ADDON_INSTANCE_VERSION_PVR  *"\([0-9]*\)\..*/\1/p' "$KI/kodi/versions.h")
+[ "${PVR_API:-0}" -eq 8 ] || { echo "$KI has PVR API ${PVR_API:-?}.x; Omega needs Kodi 21's (8.x): set KODI_INCLUDE"; exit 1; }
 [ -d "$DEPS/json-src" ] || { echo "run: cmake -S tests -B build-tests   (fetches nlohmann-json and pugixml)"; exit 1; }
 case $V in
   asan) FLAGS=(-O1 -g "-fsanitize=address,undefined" -fno-omit-frame-pointer) ;;
