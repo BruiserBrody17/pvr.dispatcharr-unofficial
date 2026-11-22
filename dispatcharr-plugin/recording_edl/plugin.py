@@ -486,6 +486,44 @@ def _prune_empty_directories(root, logger):
     return removed, errors
 
 
+def _orphaned_sidecar_names(file_names):
+    """Of one directory's regular-file names, the sidecars that no other file there owns, sorted: a sidecar's owner is
+    a non-sidecar file whose Path.stem is the sidecar's base name (see the module docstring). A name starting with "."
+    is never a candidate, _is_under_dotted_dir's rule for the file itself."""
+    owners = {Path(name).stem for name in file_names if _sidecar_base_name(name) is None}
+    return sorted(
+        name
+        for name in file_names
+        if not name.startswith(".") and (base := _sidecar_base_name(name)) is not None and base not in owners
+    )
+
+
+def _iter_scan_dir_files(root: Path):
+    """Yields (directory, names of its regular files) for `root` and every directory under it, each listed once, walked
+    as root.rglob("*") walked it: never into a symlinked directory (a symlink to a file counts as a file, a broken one
+    as nothing) and, here, never into a directory whose name starts with "." (_is_under_dotted_dir's rule, applied at
+    descent so a staging directory is not even listed). A directory that cannot be listed is skipped, as rglob did."""
+    pending = [root]
+    while pending:
+        directory = pending.pop()
+        try:
+            with os.scandir(directory) as entries:
+                listing = list(entries)
+        except OSError:
+            continue
+        file_names = []
+        for entry in listing:
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    if not entry.name.startswith("."):
+                        pending.append(directory / entry.name)
+                elif entry.is_file():
+                    file_names.append(entry.name)
+            except OSError:
+                continue
+        yield directory, file_names
+
+
 def _scrub_orphaned_recording_sidecars(logger):
     """Removes .edl/.logo.txt sidecars whose recording is gone, then, per
     scan root, sweeps for any directory left empty -- by that removal or
@@ -501,28 +539,18 @@ def _scrub_orphaned_recording_sidecars(logger):
         if not root.is_dir():
             continue
 
-        for path in sorted(root.rglob("*")):
+        # Each directory is listed once and judged from that one listing. Listing the parent again for every sidecar
+        # made the scan quadratic in a directory's size: 3,000 recordings in one directory took about 8 minutes on a
+        # local disk, holding a task-pool slot from Dispatcharr 0.34 on.
+        orphans = []
+        for directory, file_names in _iter_scan_dir_files(root):
+            orphans.extend(directory / name for name in _orphaned_sidecar_names(file_names))
+
+        for path in sorted(orphans):
+            # A symlinked sidecar whose target was an earlier removal is no longer a file, and the old per-file scan
+            # left it alone at that point.
             if not path.is_file():
                 continue
-            if _is_under_dotted_dir(path, root):
-                continue
-            base = _sidecar_base_name(path.name)
-            if base is None:
-                continue
-
-            try:
-                siblings = list(path.parent.iterdir())
-            except OSError as exc:
-                errors.append(f"{path}: {exc}")
-                continue
-
-            has_owning_recording = any(
-                other != path and other.is_file() and _sidecar_base_name(other.name) is None and other.stem == base
-                for other in siblings
-            )
-            if has_owning_recording:
-                continue
-
             try:
                 path.unlink()
             except OSError as exc:
@@ -816,7 +844,7 @@ def _delete_orphaned_dvr_hls_dirs(logger):
 
 class Plugin:
     name = "Recording EDL"
-    version = "0.2.3"
+    version = "0.2.4"
     description = (
         "Exposes a completed recording's comskip .edl (commercial break "
         "markers) over the plugin run/ API, for clients with no direct "

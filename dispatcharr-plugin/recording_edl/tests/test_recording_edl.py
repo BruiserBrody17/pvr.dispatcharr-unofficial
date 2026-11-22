@@ -513,6 +513,107 @@ def test_scrub_orphaned_recording_sidecars_never_touches_dotted_dirs(tmp_path, m
     assert (dotted_dir / "leftover.edl").exists()
 
 
+def test_orphaned_sidecar_names_owner_by_stem():
+    names = ["ep1.mkv", "ep1.edl", "ep1.logo.txt", "ep2.edl", "ep2.logo.txt", "notes.txt"]
+    assert recording_edl_plugin._orphaned_sidecar_names(names) == ["ep2.edl", "ep2.logo.txt"]
+
+
+def test_orphaned_sidecar_names_extensionless_and_multi_dot_owners():
+    # Path.stem of "show" is "show" and of "a.b.ts" is "a.b", as the per-file scan compared them.
+    names = ["show", "show.edl", "a.b.ts", "a.b.logo.txt", "a.edl"]
+    assert recording_edl_plugin._orphaned_sidecar_names(names) == ["a.edl"]
+
+
+def test_orphaned_sidecar_names_a_sidecar_never_owns_another():
+    # "x.logo.txt" has the stem "x.logo", and is a sidecar besides: neither makes it an owner of "x.edl".
+    assert recording_edl_plugin._orphaned_sidecar_names(["x.logo.txt", "x.edl"]) == ["x.edl", "x.logo.txt"]
+
+
+def test_orphaned_sidecar_names_skips_dotted_names():
+    assert recording_edl_plugin._orphaned_sidecar_names([".hidden.edl", "y.edl"]) == ["y.edl"]
+
+
+def test_orphaned_sidecar_names_empty_and_no_sidecars():
+    assert recording_edl_plugin._orphaned_sidecar_names([]) == []
+    assert recording_edl_plugin._orphaned_sidecar_names(["a.mkv", "b.ts"]) == []
+
+
+def test_scrub_orphaned_recording_sidecars_directory_is_not_an_owner(tmp_path, monkeypatch):
+    # Only a file owns a sidecar: a directory named like the recording does not.
+    (tmp_path / "ep1").mkdir()
+    (tmp_path / "ep1" / "keep.mkv").write_text("video")
+    (tmp_path / "ep1.edl").write_text("1 2 3")
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [tmp_path])
+
+    removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert errors == []
+    assert removed_files == [str(tmp_path / "ep1.edl")]
+
+
+def test_scrub_orphaned_recording_sidecars_symlinks(tmp_path, monkeypatch):
+    # A symlink to a file owns a sidecar, a broken one does not, and a symlinked directory is not walked into
+    # (rglob's rules, which the scan kept).
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (real / "target.mkv").write_text("video")
+    (real / "inside.edl").write_text("1 2 3")
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "linked.mkv").symlink_to(real / "target.mkv")
+    (root / "linked.edl").write_text("1 2 3")
+    (root / "broken.mkv").symlink_to(tmp_path / "missing.mkv")
+    (root / "broken.edl").write_text("1 2 3")
+    (root / "dirlink").symlink_to(real)
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [root])
+
+    removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert errors == []
+    assert removed_files == [str(root / "broken.edl")]
+    assert (real / "inside.edl").exists()
+
+
+def test_scrub_orphaned_recording_sidecars_removes_in_sorted_path_order(tmp_path, monkeypatch):
+    for d in ("b", "a", "a/z"):
+        (tmp_path / d).mkdir()
+    for f in ("b/o.edl", "a/o.edl", "a/z/o.edl", "o.edl", "a/keep.mkv"):
+        (tmp_path / f).write_text("x")
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [tmp_path])
+
+    removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert errors == []
+    expected = sorted(tmp_path / f for f in ("b/o.edl", "a/o.edl", "a/z/o.edl", "o.edl"))
+    assert removed_files == [str(p) for p in expected]
+
+
+def test_scrub_orphaned_recording_sidecars_lists_each_directory_once(tmp_path, monkeypatch):
+    # The regression the single pass fixed: the old scan listed a directory again for every sidecar in it.
+    for i in range(50):
+        (tmp_path / f"rec{i}.mkv").write_text("v")
+        (tmp_path / f"rec{i}.edl").write_text("e")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "x.edl").write_text("e")
+    listed = []
+    real_scandir = recording_edl_plugin.os.scandir
+
+    def counting_scandir(path):
+        listed.append(str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(recording_edl_plugin.os, "scandir", counting_scandir)
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [tmp_path])
+    # The empty-directory sweep afterwards walks with rglob, which lists through os.scandir too.
+    monkeypatch.setattr(recording_edl_plugin, "_prune_empty_directories", lambda root, logger: ([], []))
+
+    removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert errors == []
+    assert removed_files == [str(tmp_path / "sub" / "x.edl")]
+    assert sorted(listed) == sorted([str(tmp_path), str(tmp_path / "sub")])
+
+
 # ---------------------------------------------------------------------
 # _hls_staging_dir_recording_id
 # ---------------------------------------------------------------------

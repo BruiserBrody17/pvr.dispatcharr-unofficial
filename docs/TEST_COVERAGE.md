@@ -2877,7 +2877,9 @@ but "cut" doesn't -- is the real distinguishing signal),
 `_sidecar_base_name`, `_is_under_dotted_dir`,
 `_prune_empty_directories`, `_resolve_scan_root`/`_dedupe_scan_roots`,
 `_scrub_orphaned_recording_sidecars` end-to-end via `monkeypatch`ing its
-one Django-model-dependent call, `_classify_hls_dir_info` (the pure
+one Django-model-dependent call (since 0.2.4 with `_orphaned_sidecar_names` as its pure per-directory rule, the
+symlink and directory-owner cases rglob decided, the sorted removal order, and a count of `os.scandir` calls pinning
+that each directory is listed once: the per-sidecar re-listing it replaced was quadratic, 2026-11-22 refactoring sweep), `_classify_hls_dir_info` (the pure
 classification core of `_classify_dvr_hls_dir`, taking an
 already-resolved `recording_exists`/`custom_properties` instead of
 querying Django directly -- covers all four classifications (falling

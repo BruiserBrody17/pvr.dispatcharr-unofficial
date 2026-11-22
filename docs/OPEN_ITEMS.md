@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**40 open, 439 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**39 open, 440 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -22,8 +22,9 @@ confirmed. The open ones came from:
   segment probes hang) and thirteen LOW, in "Fix known" (seven), "Release, CI and manual testing" (one),
   "Upstream ... or documentation accuracy" (one) and "Tooling" (five).
 - Twenty from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s code
-  (five read-only reviews by area): sixteen proposals in a section of their own at the end of the list (three more,
-  the CI test-speed items, were fixed the same day), and one negligible leak in "Fix known".
+  (five read-only reviews by area): fifteen proposals in a section of their own at the end of the list (four more,
+  the three CI test-speed items and the `recording_edl` scrub, were fixed the same day), and one negligible leak in
+  "Fix known".
 
 Nothing is left from the 2026-11-14 bug-hunting sweep, made on `Piers` and checked against `Omega`'s code (sixteen of its
 seventeen findings held here, the seventeenth, a `BRANCHES.md` note, being `Piers` only; all fixed: the documentation and
@@ -46,8 +47,8 @@ recording's 20 s retry budget).
 | Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 5 |
-| Open: Refactoring and optimization | 16 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 384 |
+| Open: Refactoring and optimization | 15 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 385 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 45 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -446,17 +447,6 @@ risk for a gain that matters only over HTTPS or a WAN), coalescing the plugin's 
 incident history), splitting `timeshift_buffer/plugin.py` into several files (the loader allows it, but about 800 test
 monkeypatches target the one module and every Omega port would conflict) and trimming comment history wholesale.
 
-#### `recording_edl`'s orphaned-sidecar scrub re-lists the directory for every sidecar
-
-**Opened 2026-11-22; optimization, measured.** `_scrub_orphaned_recording_sidecars()` walks each scan root with
-`rglob("*")` and, for every sidecar it finds, lists the whole parent directory again and `stat`s each sibling before
-the name test, so the cost grows with the square of the directory size. Measured on local disk with nothing orphaned:
-2.05 s for 200 flat recordings plus 20 shows of 30 episodes, 41.3 s for 1,000 flat plus 50 x 40, 468.6 s for 3,000
-flat plus 50 x 40; on a network share each `stat` is a round trip, and since Dispatcharr 0.34 the action holds a task
-pool slot for that long. Proposal: one `os.scandir` pass per directory that prunes dot-directories at descent, with
-the orphan rule as a pure helper over one directory's file names (0.005 s against 3.11 s on a tree with orphans, the
-same 87 removals). Keep regular files only as owners and sidecars, today's symlinked-directory handling and the
-per-path error strings. Plugin version bump.
 
 #### The XMLTV parser copies the whole guide before parsing it
 
