@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`bf22953`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`cd6940b`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -250,6 +250,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `16565dc` | `a5ccb99` (`git cherry-pick -x`; `OPEN_ITEMS.md` by hand, one sentence is `Piers` only) | Lab-specific wording in docs and CI comments generalized. |
 | `15c4d9f` | `6d01e01` (`git cherry-pick -x`; `OPEN_ITEMS.md`'s counts and source list by hand) | The 2026-11-21 bug sweep's open items: all fourteen hold on `Omega`, docs only |
 | `bf22953` | `3bdc0e7` (by hand: `build.sh` requires Kodi 21's PVR API 8.x there, the header names Kodi 21) | The glue harness names its branch's Kodi and refuses other headers, the TSan timed-lock false positive in its README, and `PVRDispatcharr.h`'s Kodi range |
+| `cd6940b` | `4b83762` (`git cherry-pick -x`; `OPEN_ITEMS.md`'s counts and source list by hand, and a duplicated source bullet dropped there) | The 2026-11-22 refactoring and optimization sweep's open items: all twenty hold on `Omega`, docs only |
 
 ## Dependencies that differ by Kodi release
 
