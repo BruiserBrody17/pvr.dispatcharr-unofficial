@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**23 open, 444 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**43 open, 444 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -21,6 +21,9 @@ confirmed. The open ones came from:
   each finding checked against the code before it was filed): one MEDIUM (a cold open of an in-progress recording
   blocking while segment probes hang) and thirteen LOW, in "Fix known" (seven), "Release, CI and manual testing"
   (one), "Upstream ... or documentation accuracy" (one) and "Tooling" (five).
+- Twenty from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
+  against the code): nineteen proposals in a section of their own at the end of the list, and one negligible leak
+  in "Fix known".
 
 Nothing is left from the 2026-10-18 read-only audit of the whole project (28 findings), from the 2026-10-23 sweep
 (five read-only reviews by area, 17 findings, the last fixed on 2026-11-04), from the 2026-10-24 sweep
@@ -34,13 +37,14 @@ the design question on 2026-11-15, the other seven on 2026-11-16).
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 1 |
-| Open: Fix known, not yet done | 7 |
+| Open: Fix known, not yet done | 8 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 0 |
 | Open: Release, CI and manual testing | 2 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 5 |
+| Open: Refactoring and optimization | 19 |
 | Closed (in CLOSED_ITEMS.md): Fixed | 389 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 45 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
@@ -205,6 +209,13 @@ the stream to disk without limit (about 4.5 GB/h at 10 Mbit/s) while holding its
 token's 24 h TTL starts a reaper whose scrub kills B. Before 0.8.19 the `hls` muxer kept disk bounded. Fix: run
 `_stop_all()` and the scrub again after the second `_mark_plugin_stopped()` (any start after that scan has adopted T2,
 so its reaper lives), or have a reaper that stops on a new token first tear down the buffers its own worker started.
+
+#### An out-of-memory in-progress segment read leaks its request header list
+
+**Opened 2026-11-22, from the 2026-11-22 refactoring and optimization sweep; LOW (negligible).**
+`ReadInProgressRecordingStreamImpl()` builds the `X-API-Key` header list before allocating the segment buffer, and the
+`bad_alloc` return in between skips the one `curl_slist_free_all()`, so each out-of-memory segment read leaks one
+small list when an API key is set. Fix: free it on that return (or an RAII holder, as the HEAD refactor below proposes).
 
 ### Architectural / concurrency
 
@@ -424,3 +435,245 @@ sources explicitly, so a new `tests/test_<module>.cpp` left out of it is never c
 stays green. `CLAUDE.md` asks for the line in the same change, but nothing enforces it; `tools/tests/test_addon_metadata.py`
 has the matching guard for `src/*.h` only. All test files are listed today. Fix: a pytest comparing the
 `tests/test_*.cpp` files on disk with the ones `tests/CMakeLists.txt` names.
+
+### Refactoring and optimization
+
+Proposals, not bugs, from the 2026-11-22 refactoring and optimization sweep: five read-only reviews by area
+(DispatcharrClient; PVRDispatcharr and WebSocketClient; the other `src/` modules and the Catch2 suite;
+`timeshift_buffer`; `recording_edl`, `tools/`, the glue harness's scaffolding, CI and the addon metadata), each
+proposal checked against the code before it was filed. The first eight entries are low-risk and need no live check;
+the next six save server or Redis round trips on the untested side and each needs one; the last five group the
+structural, behaviour-preserving refactors by area. Measurements are from out-of-tree builds on one Linux machine.
+Considered and rejected there: a pool of reused curl handles for short requests (a free list of easy handles each
+keeping its own connection cache, outside the shared cache that crashed: 0.15 ms saved per request on loopback, medium
+risk for a gain that matters only over HTTPS or a WAN), coalescing the plugin's heartbeat writes (idle handling's
+incident history), splitting `timeshift_buffer/plugin.py` into several files (the loader allows it, but about 800 test
+monkeypatches target the one module and every Omega port would conflict) and trimming comment history wholesale.
+
+#### `recording_edl`'s orphaned-sidecar scrub re-lists the directory for every sidecar
+
+**Opened 2026-11-22; optimization, measured.** `_scrub_orphaned_recording_sidecars()` walks each scan root with
+`rglob("*")` and, for every sidecar it finds, lists the whole parent directory again and `stat`s each sibling before
+the name test, so the cost grows with the square of the directory size. Measured on local disk with nothing orphaned:
+2.05 s for 200 flat recordings plus 20 shows of 30 episodes, 41.3 s for 1,000 flat plus 50 x 40, 468.6 s for 3,000
+flat plus 50 x 40; on a network share each `stat` is a round trip, and since Dispatcharr 0.34 the action holds a task
+pool slot for that long. Proposal: one `os.scandir` pass per directory that prunes dot-directories at descent, with
+the orphan rule as a pure helper over one directory's file names (0.005 s against 3.11 s on a tree with orphans, the
+same 87 removals). Keep regular files only as owners and sidecars, today's symlinked-directory handling and the
+per-path error strings. Plugin version bump.
+
+#### The three `ctest` jobs run 1,587 test processes one at a time
+
+**Opened 2026-11-22; CI time, measured.** `catch_discover_tests` registers every Catch2 case as its own ctest test,
+and `unit-tests`, `unit-tests-32bit` and `unit-tests-sanitized` run `ctest` serially. Release: 24.7 s serial, 7.8 s
+with `-j4`, 11.0 s for the binary run once. Debug with ASan/UBSan (the sanitized job's flags): 208.8 s serial, 56.5 s
+with `-j4`; that job spends longer running its tests than building them. The only socket fixture binds port 0 and no
+test writes a fixed path; all 1,587 passed at `-j4` and `-j8`. Proposal: `ctest -j"$(nproc)"` in the three jobs.
+
+#### The glue harness's 97 CI scenarios run one at a time, 19 minutes of a 30-minute job timeout
+
+**Opened 2026-11-22; CI time, measured.** `tests/glue/ci.sh` has grown from 19 scenarios to 97 and runs them in
+sequence: 19 min 5 s wall for 45 s of CPU, the rest timers; the `glue-harness` job's `timeout-minutes` is 30. Each
+scenario already gets its own fake on an OS-assigned port. A job-limited copy of the same `run` passed 97/97 in
+5 min 24 s at 4 wide and 3 min 11 s at 8 wide. Proposal: `run` backgrounds each scenario under `JOBS` (default 4),
+keeps each result in a temp file and prints them in list order; `JOBS=1` is today's behaviour. Also correct the
+stale duration notes in the workflow ("about three minutes") and `tests/glue/README.md` ("about five minutes").
+
+#### `tests/glue/build.sh` compiles its five non-`src/` objects one after another
+
+**Opened 2026-11-22; CI and by-hand build time, measured.** `src/*.cpp` goes through `xargs -P`, then pugixml,
+`stream_driver`, `kodi_stub`, `pvr_driver` and `pvr_stub` compile serially: 68.7 s under the script's ASan flags,
+against 27.5 s for the slowest `src/` object. Proposal: compile them in the same parallel pool, then link (about 40 s
+per build), keeping the stale-object removal and the FAILED/exit status.
+
+#### The XMLTV parser copies the whole guide before parsing it
+
+**Opened 2026-11-22; memory, measured.** `XmlTvParser::Parse()` uses pugixml's `load_buffer`, which copies the
+document before building the DOM, though the caller's string (`EnsureEpgLoaded()`) is a local not read again. That
+is the step the comment there names as where a large guide runs out of memory on a constrained or 32-bit address
+space. Proposal: a consuming overload using `load_buffer_inplace`, the const one kept as a copying wrapper for the
+tests, the caller passing `std::move`. Prototype: peak RSS about 15% lower for a large guide, identical output,
+time unchanged. Test: the in-place overload gives the same map for a document with entities and CDATA.
+
+#### `FieldOr()` looks each JSON key up three times
+
+**Opened 2026-11-22; optimization, measured.** `FieldOr()` (`JsonFieldUtil.h`) does `contains(key)`, then
+`item[key].is_null()`, then `item[key]` again for every field read. One `find()` (which returns `end()` on a
+non-object, as `contains` is false today) halves extraction: `ParseChannelJson()` x5000 11.5 ms to 5.9 ms,
+`ParseRecordingFields()` x2000 5.3 ms to 3.7 ms. Small next to the JSON parse and the fetch, but a four-line change.
+
+#### The old guide, channel list and caches are freed while `m_dataMutex` is held
+
+**Opened 2026-11-22; lock scope, measured.** `EnsureEpgLoaded()` replaces `m_epgByChannelNumber` by move-assignment
+inside the `m_dataMutex` section, so the old guide's entries are destroyed under the lock every channel switch,
+`IsEPGTagPlayable()` and stream open also take; `EnsureChannelsLoaded()` `clear()`s it there on a renumbering. Measured
+with the real `EpgEntry`: 11.7 ms at 80,000 entries, 66 ms at 400,000, 312 ms at 1,500,000; a `swap` with a local
+declared outside the locked block takes microseconds and readers see the same states. The same shape, smaller, for
+the channel, group, recording and rule caches.
+
+#### Dead and duplicated definitions in the addon
+
+**Opened 2026-11-22; dead code.** Each checked with a grep of `src/`:
+- `m_recurringRulesCachedAt` is written in `EnsureTimerRulesLoaded()` and `InvalidateAndTriggerTimerUpdate()` and never
+  read (staleness is decided from `m_seriesRulesCachedAt`, the Timers list gated on `m_seriesRulesEverLoaded`), and
+  `m_recurringRulesGeneration` exists only to guard that write. Both go, with the header comment that presents them
+  as load-bearing.
+- The live-timeshift mode constants are defined twice, as `PVRDispatcharr` statics and in `StreamPropertyUtil.h`; the
+  class copies shadow the namespace ones in member functions that also call helpers using the namespace ones. Keep
+  the namespace copy and move the "why value 1 is unused" comment beside it.
+- `StartTimeshiftBuffer()` returns a playlist URL its only caller, `OpenLiveTimeshiftStream()`, discards, and
+  `CallTimeshiftPluginAction()` takes an action string with one possible value. Fold the second into the first, drop
+  the out-parameter, keep the `http_port`/`playlist_route` answer validation.
+- Five stream tuning constants are each defined twice as function locals with the same value
+  (`kTransientReadBudget`, `kMinRefreshInterval`, `kCatchUpSleepMs`, `kSeekProbeWindow`, `kColdStartSleepMs`), one
+  per stream path; one definition each.
+
+#### Startup fetches the core settings and the current user three times each
+
+**Opened 2026-11-22; round trips, needs a live check.** `Initialise()`'s five `Sync*FromDispatcharr()` calls GET
+`/api/core/settings/` three times (`FindCoreSettingsRow()`: padding, timezone, global catch-up) and
+`/api/accounts/users/me/` three times (`IsCurrentUserAdmin()`, the per-user catch-up flag, `GetCurrentUserDvrAccess()`),
+each on a new connection, and the two user readers treat a missing `user_level` differently. Proposal: one pure parser
+of the user answer beside `DvrAccessFromAnsweredUserJson()`, one fetch of each endpoint handed to the five syncs (or a
+few-second memo that the padding write's read-modify-write bypasses); `RetryDeferredServerSyncs()` must keep working.
+Saves four startup round trips.
+
+#### Every recording refresh cycle fetches the recordings list and the recurring rules twice
+
+**Opened 2026-11-22; round trips, needs a live check.** Every `recording_refresh_minutes` the worker's
+`RenewRecurringRules()` GETs the recurring rules and the recordings, then invalidates both caches, and Kodi's
+`GetTimers()`/`GetRecordings()` fetch them again. `ShouldRenewRecurringRule()` reads the recordings only in its last
+step, reached about once per rule per 15 days. Proposal, in two steps: a pure renewal-due predicate and a recordings
+fetch only when a rule is due or adoption is pending (5 requests per cycle to 4); optionally, the worker fills the
+caches and hands them to the renewal (to 3, cache timing on the untested side). A view-only DVR account's 403 on the
+rules could also skip the fetch.
+
+#### `timeshift_buffer`: each file-server request re-reads state it already holds and asks Redis for the time
+
+**Opened 2026-11-22; Redis round trips, prototyped, needs a live check.** A manifest-route poll GETs the buffer state
+for the token check, the published settings, the state again in `_answer_live_manifest_poll()` and a third time for
+the heartbeat CAS; a segment read GETs it twice. Settings are only used when a stream switch or restart is decided.
+Every stamp is `_shared_now()`, a Redis `TIME` round trip (23 call sites, some inside CAS closures that a retry repeats).
+Proposal: hand the state already read to the CAS as its first attempt (a lost CAS re-reads as today), resolve settings
+only where used, and cache the Redis-to-monotonic clock offset per process with a re-sync every few seconds (the arithmetic
+a pure function). Prototype counted against a fake Redis: manifest poll 7 round trips to 3, segment read 4 to 2;
+the clock cache notices a step of the Redis host's clock up to one sync interval late.
+
+#### `timeshift_buffer`: an unchanged manifest is rebuilt and re-serialized on every poll
+
+**Opened 2026-11-22; optimization, measured.** On the warm path (playlist mtime and size unchanged)
+`_get_live_manifest()` still rebuilds the segment dicts and `_serve_manifest()` serializes them: 2.6 ms per poll at
+the default 1,800 segments, 13-16 ms at the 7,200 cap, and a live-edge viewer polls two to three times a second.
+Proposal: keep the built list and the encoded body in the `_manifest_cache` entry, recomputing only `ended` on a hit;
+extract the offsets loop as a pure function. A larger option, an `ETag`/304 answer to skip the 239-965 KiB body,
+changes the protocol on both sides.
+
+#### In-progress recording playback re-fetches the lookup and the whole playlist up to twice a second
+
+**Opened 2026-11-22; round trips, medium risk, needs a live check.** `RefreshInProgressRecordingManifest()` is
+throttled to 500 ms regardless of where the viewer is, so `GetStreamTimes()` polls refetch the recording lookup and
+the append-only playlist (about 95 KB three hours in) even an hour behind the tail, where nothing learned affects the
+next read. Proposal: a pure interval function beside `ShouldThrottleRefresh()`, 500 ms near the tail or just after a
+seek and several seconds otherwise, forced refreshes unchanged. Cost: the reported duration and "finished" lag by up
+to the longer interval when far behind; the OSD timeline and Stop need a live check.
+
+#### `timeshift_buffer`'s file server answers HTTP/1.0, so every live read is a new connection
+
+**Opened 2026-11-22; lead, not yet captured.** `_BufferRequestHandler` never sets `protocol_version`, so
+`BaseHTTPRequestHandler` answers HTTP/1.0 and closes after each response, and the addon's persistent live-read handle
+reconnects every read; nothing in `docs/` records this as a choice. Switching to HTTP/1.1 is not free: a stock handler
+with keep-alive measured 41 ms per request on a reused handle (headers and body written separately, no
+`TCP_NODELAY`: the Nagle/delayed-ACK stall) against 0.24 ms on a fresh connection. Needs a capture first, then a
+single write or `TCP_NODELAY` and a live check.
+
+#### Structural refactors in DispatcharrClient
+
+**Opened 2026-11-22; behaviour-preserving, untested side.** Each is a targeted change; Omega's copy of the file
+differs enough that each is a hand port.
+- The list fetch (`EnsureAuthenticated()`, GET, `IsTruncatedPaginatedResponse()`, `UnwrapListResponse()`, array check,
+  two error strings) is written out in `GetChannels()`, `GetChannelGroups()`, `GetRecordings()`, `GetTimerRules()`,
+  `GetRecurringRules()` and `FindCoreSettingsRow()`: one pure unwrap-and-check in `JsonFieldUtil.h` plus one private
+  fetch, so no new list endpoint can skip the truncation guard (about 60 lines).
+- `SendTimeshiftHeartbeat()` hand-builds a POST that `Request()` now covers with `retryOnAuthFailure = 0` and a
+  timeout override; differences to settle: `Request()` feeds `NotifyLinkAttempt()` and buffers the body.
+- The three HEAD requests (`ProbeTimeshiftFileServer()`, `MaybeSendInProgressHlsKeepAlive()`,
+  `SendLiveTimeshiftKeepAlive()`) differ by accident (one has no connect timeout): one HEAD helper plus RAII
+  holders for the easy handle and header list.
+- The probe planning inside `RefreshInProgressRecordingManifest()` (which pending segments need a HEAD, the failed
+  probe count) can move beside `CountMergeableSegments()` as pure functions; the open cold-open item touches it.
+- Small duplications: the live-timeshift "stop the buffer, reset the state, bump the session" block (three copies in
+  `OpenLiveTimeshiftStream()`), the token store in `Login()`/`RefreshAccessToken()`, the hand-built plugin action
+  body (five places), the unused `recordingId` of `FetchRawInProgressPlaylist()`, the forwarding member
+  `ComputeKnownZoneOffsetMinutes()`.
+
+#### Structural refactors in PVRDispatcharr and WebSocketClient
+
+**Opened 2026-11-22; behaviour-preserving, untested side.** All port to Omega by cherry-pick, but code motion must land
+on both branches close together.
+- `UpdateTimer()` is about 700 lines with three unrelated bodies (series, recurring, one-time), and `AddTimer()`/
+  `DeleteTimer()` share the shape: one private method per timer kind, the override keeping identity decoding and the
+  common tail; a move-only commit.
+- The recurring-rule edit patch assembly in `UpdateTimer()` (owned-rename marker, open-ended fallback) composes tested
+  functions but is itself untested: a pure builder in `RecurringRuleEdit` with table tests.
+- "Timers, then recordings" (`InvalidateAndTriggerTimerUpdate()` then `InvalidateAndTriggerRecordingUpdate()`), an
+  ordering the `IsInProgress()` latch depends on, is written out at about eleven sites, locking twice: one method.
+- "Write a setting, read it back, see whether it landed" is hand-written five times (timezone, padding, admin flag,
+  API key, owner stamps): one helper returning unchanged/written/dropped.
+- The two state files repeat the read loop and the save preamble: one read and one write helper.
+- Connection-setting change detection in `OnAddonSettingChanged()`'s path is seven copies of compare-and-store, and
+  the constructor reads the config twice (two snapshots that could differ).
+- The API-key "persist if it changed" wrapper is repeated at five recorded-stream entry points: an RAII scope.
+- Every realtime message is JSON-parsed twice (`ClassifyRefreshEvent()`, `ParseRelevantRealtimeUpdateEventType()`):
+  one classification from one parse.
+- `WebSocketClient::ReceiveTextMessage()` repeats the mid-frame read-and-map-timeout block four times.
+
+#### Structural refactors in the pure-logic modules
+
+**Opened 2026-11-22; tested side.**
+- Seven plain structs (`Channel`, `ChannelGroup`, `ComskipInfo`, `Recording`, `TimerRule`, `RecurringRule`,
+  `RecordingEdlEntry`) live in the 2,099-line `DispatcharrClient.h`, which eleven pure headers include only for them:
+  a `DispatcharrTypes.h`, so a client-declaration edit stops rebuilding 18 test TUs (touches twelve headers; do both
+  branches in one sitting).
+- The validated civil-fields-to-UTC step is written out in `ParseXmlTvTime()` and `TimeFromIso()` (and reduced in
+  `TimeFromDateString()`), and the "+HHMM" offset is parsed twice with different strictness: one of each.
+- Day arithmetic: two `FloorDiv` definitions (one `long`, 32 bits on Windows), the floor-mod-by-86400 idiom at about
+  ten sites and two days-in-month tables: named primitives in `TimeUtil.h`. Optionally take the weekday in
+  `TimeZoneUtil.cpp` from `UtcCivilSeconds()` instead of libc `timegm`, which a 32-bit `time_t` cannot take past 2038.
+- `JsonResponse.h` includes the full `json.hpp` for declarations that need `json_fwd.hpp`, and four modules instantiate
+  the parser for one call: out-of-line parse/dump wrappers save about 7 CPU-seconds of a clean test build.
+- `MatchSeriesText()` re-folds each recording's text per rule; folding once per recording helps only with large
+  rule sets.
+
+#### Structural refactors in `timeshift_buffer`
+
+**Opened 2026-11-22; mostly tested side.** The plugin is identical on both branches.
+- Settings are resolved, defaulted and clamped at about twenty call sites (`storage_path`, `http_port` and the rest),
+  with another copy of every default in `Plugin.fields`: one pure resolver reading one defaults table.
+- The start-lock acquire/try/finally/release block is written six times: a context manager, keeping the release before
+  `_deferred_removals()`.
+- Three parsers of `/proc/<pid>/stat` and three copies of the "is this pid still ours" check; `_is_stopped()` opens
+  the file itself, outside the tests' `_read_proc_pid_stat()` stub.
+- `_reaper_loop()` carries its own leader election and a hand-rolled log throttle beside `_LogThrottle`: extract the
+  election as a testable function (with the open reaper-settings item).
+- The request URL is parsed up to five times per request and the token expression is repeated three times.
+- Small CAS-helper duplications (`raw` fallback, the no-script fallbacks, the "not stopping and same instance" guard
+  opening five closures, which differ deliberately and need a table test if unified).
+- Test runtime: 35-42 s, 15 s of it three wall-clock deadline tests; separate processes per file would halve it.
+
+#### Structural refactors in CI, `tools/` and the glue harness
+
+**Opened 2026-11-22; CI and tooling.**
+- One `build` flag gates both platform builds and the glue job, and it is set by any change under `tests/` or
+  `dispatcharr-plugin/`, which neither platform build reads: 30 of the last 123 building commits on `Piers` built only
+  for that. Split it into an addon flag and a glue flag, with the `depends/` item above in the same change.
+- The Windows leg re-implements `tools/normalize_zip.py` in untested PowerShell and is the only leg without
+  `--check`: run the Python tool there as `build-unix` does.
+- "What is in a plugin zip" is defined four times (the workflow's `zip` line, a shell check after it, the
+  `docs/BUILDING.md` recipe and the gate's `_plugin_source_files`): one tool both CI and the recipe use.
+- The two glue drivers duplicate a 45-line preamble, and `pvr_driver.cpp` hand-mirrors 19 `extern` declarations from
+  `pvr_stub.cpp`: a shared header for each.
+- `tools/kodi_screenshot.py` has its own JSON-RPC call without the smoke test client's connection and decode handling:
+  import `JsonRpcClient`.
+- The platform builds fetch the whole Kodi tree where the glue job fetches sparsely (unmeasured; needs a CI trial).
+- `build.yml` is about 41% comments, much of it dated audit narrative that belongs in `docs/CLOSED_ITEMS.md`; do both
+  branches together or not at all.
