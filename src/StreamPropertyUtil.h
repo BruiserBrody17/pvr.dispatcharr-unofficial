@@ -6,11 +6,21 @@
 namespace dispatcharr
 {
 
-// Mirrors PVRDispatcharr::kLiveTimeshiftOff/kLiveTimeshiftLocal/
-// kLiveTimeshiftServer (PVRDispatcharr.h) -- duplicated as plain
-// constants here (rather than included directly) so this stays
-// independent of PVRDispatcharr.h's own Kodi-SDK-dependent declarations.
+// The live_timeshift_mode setting's persisted values, the only definition (PVRDispatcharr keeps no copy of its own).
 constexpr int kLiveTimeshiftOff = 0;
+// Removed once server-side timeshift proved stable (one less choice, one
+// less separate-addon dependency for live playback), then reintroduced:
+// server-side turned out to have a hard requirement -- a real Dispatcharr
+// admin account -- that's a blanket restriction in Dispatcharr's own
+// plugin run/ API (see docs/TIMESHIFT.md's "permission requirement"
+// section), not something this addon or its companion plugin can loosen.
+// Local fills that gap for anyone who doesn't want to grant admin access:
+// real pause/rewind, entirely client-side via inputstream.ffmpegdirect's
+// own on-device buffer, no Dispatcharr-side cooperation at all. Value 1
+// was deliberately left unreused during the removal rather than
+// renumbering kLiveTimeshiftServer down to 1, specifically so it could be
+// safely reused here without an existing install's persisted `2` ever
+// meaning something different.
 constexpr int kLiveTimeshiftLocal = 1;
 constexpr int kLiveTimeshiftServer = 2;
 

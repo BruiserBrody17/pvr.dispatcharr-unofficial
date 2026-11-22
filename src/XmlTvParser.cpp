@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <limits>
 #include <sstream>
+#include <utility>
 
 namespace dispatcharr
 {
@@ -244,8 +245,16 @@ void AppendCredit(std::string& joined, const std::string& name)
 bool XmlTvParser::Parse(const std::string& xmlContent, std::unordered_map<std::string, std::vector<EpgEntry>>& out,
                         std::string& error)
 {
+  std::string copy(xmlContent);
+  return Parse(std::move(copy), out, error);
+}
+
+bool XmlTvParser::Parse(std::string&& xmlContent, std::unordered_map<std::string, std::vector<EpgEntry>>& out,
+                        std::string& error)
+{
   pugi::xml_document doc;
-  pugi::xml_parse_result result = doc.load_buffer(xmlContent.data(), xmlContent.size());
+  // The document's strings point into xmlContent, which outlives doc: both end with this call.
+  pugi::xml_parse_result result = doc.load_buffer_inplace(xmlContent.data(), xmlContent.size());
   if (!result)
   {
     error = std::string("Failed to parse XMLTV document: ") + result.description();

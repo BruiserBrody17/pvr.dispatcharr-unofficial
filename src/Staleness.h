@@ -181,7 +181,7 @@ inline std::chrono::steady_clock::time_point MarkStaleForWake(std::chrono::stead
 // undocumented behavior found via a project-wide review, not itself
 // independently reproduced). InvalidateAndTriggerTimerUpdate()/
 // InvalidateAndTriggerRecordingUpdate() (PVRDispatcharr.cpp) do exactly
-// this to m_recordingsCachedAt/m_seriesRulesCachedAt/m_recurringRulesCachedAt,
+// this to m_recordingsCachedAt/m_seriesRulesCachedAt,
 // as does the channel-renumbering branch to m_epgLoadedAt -- so a
 // mid-session invalidation immediately followed by a failed refetch (an
 // outage hitting right after an edit, or right after a renumbering is

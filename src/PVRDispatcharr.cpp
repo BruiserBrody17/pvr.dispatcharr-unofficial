@@ -2473,6 +2473,8 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
   groups = FilterChannelGroupsWithChannels(std::move(groups), channels);
 
   bool shouldTriggerKodiSync = false;
+  // A renumbering drops the guide; it is destroyed with this, outside m_dataMutex (see EnsureEpgLoaded()'s swap).
+  decltype(m_epgByChannelNumber) droppedGuide;
   {
     std::lock_guard<std::mutex> lock(m_dataMutex);
     // Fix for a real, confirmed bug found via a project-wide review (a
@@ -2550,7 +2552,7 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
     if (channelNumbersChanged)
     {
       m_epgLoadedAt = {};
-      m_epgByChannelNumber.clear();
+      droppedGuide.swap(m_epgByChannelNumber);
       ++m_epgGeneration;
       // Dispatcharr's own guide cache may still hold the pre-renumber numbers for a few minutes
       // (dispatcharr::kGuideRefetchAfterRenumber), so whatever guide is fetched next could be
@@ -2766,20 +2768,23 @@ bool PVRDispatcharr::EnsureEpgLoaded()
   }
 
   std::unordered_map<std::string, std::vector<EpgEntry>> parsed;
-  // Parsing copies the whole document, builds a DOM and then the per-channel map;
-  // on a constrained or 32-bit address space that is where a large guide runs out
-  // of memory. This runs on the background thread, where an uncaught bad_alloc is
+  // Parsing builds a DOM (in xml's own buffer, which is not read again) and then the
+  // per-channel map; on a constrained or 32-bit address space that is where a large
+  // guide runs out of memory. This runs on the background thread, where an uncaught bad_alloc is
   // std::terminate() for the whole Kodi process, so it is a failed refresh instead.
   bool parsedOk = false;
   try
   {
-    parsedOk = XmlTvParser::Parse(xml, parsed, error);
+    parsedOk = XmlTvParser::Parse(std::move(xml), parsed, error);
   }
   catch (const std::bad_alloc&)
   {
     parsed.clear();
     error = "out of memory parsing the XMLTV guide";
   }
+  // Parsing in place left its DOM's text in xml's buffer; free it now rather than hold a guide-sized buffer beside
+  // the old and new maps until this returns.
+  std::string().swap(xml);
   if (!parsedOk)
   {
     kodi::Log(ADDON_LOG_ERROR, "pvr.dispatcharr-unofficial: failed to parse XMLTV guide: %s", error.c_str());
@@ -2834,7 +2839,9 @@ bool PVRDispatcharr::EnsureEpgLoaded()
       return false;
     }
     epgNeverLoadedBefore = dispatcharr::HasNeverLoadedSuccessfully(m_epgLoadedAt);
-    m_epgByChannelNumber = std::move(parsed);
+    // swap, not move-assign: the previous guide is destroyed below, outside m_dataMutex, which every channel switch
+    // and guide call also takes (freeing it took 12 ms at 80,000 entries and 312 ms at 1.5 million).
+    m_epgByChannelNumber.swap(parsed);
     m_epgLoadedAt = std::chrono::steady_clock::now();
     m_epgLastFailedAt = {};
     m_epgDurableFailureCount = 0;
@@ -2847,6 +2854,7 @@ bool PVRDispatcharr::EnsureEpgLoaded()
     }
   }
   fetchLock.unlock();
+  parsed = {};
   if (epgNeverLoadedBefore)
   {
     // Timers before recordings -- see HandleRealtimeUpdateMessage()'s own
@@ -2906,10 +2914,10 @@ bool PVRDispatcharr::EnsureRecordingsLoaded()
 bool PVRDispatcharr::EnsureTimerRulesLoaded()
 {
   auto now = std::chrono::steady_clock::now();
-  uint64_t seriesGenerationAtStart, recurringGenerationAtStart;
+  uint64_t seriesGenerationAtStart;
   {
     // Same data-race fix as EnsureChannelsLoaded() above. Gated on
-    // m_seriesRulesCachedAt alone (not also m_recurringRulesCachedAt) --
+    // m_seriesRulesCachedAt alone (not also on the recurring rules) --
     // series rules need only view-level DVR access and so should always
     // be fetchable, the same role m_channelsLoadedAt plays for the
     // channels+groups combined fetch attempt above (see
@@ -2919,7 +2927,6 @@ bool PVRDispatcharr::EnsureTimerRulesLoaded()
                                    std::chrono::seconds(kRecordingsAndTimersCacheTtlSeconds)))
       return false;
     seriesGenerationAtStart = m_seriesRulesGeneration;
-    recurringGenerationAtStart = m_recurringRulesGeneration;
   }
 
   // An empty rules list is itself a legitimate response (no series/
@@ -2964,11 +2971,7 @@ bool PVRDispatcharr::EnsureTimerRulesLoaded()
       m_seriesRulesCachedAt = now;
   }
   if (recurringOk)
-  {
     m_cachedRecurringRules = std::move(recurringRules);
-    if (dispatcharr::IsFetchStillCurrent(recurringGenerationAtStart, m_recurringRulesGeneration))
-      m_recurringRulesCachedAt = now;
-  }
   return rulesOk && recurringOk;
 }
 
@@ -4157,10 +4160,8 @@ void PVRDispatcharr::InvalidateAndTriggerTimerUpdate()
     std::lock_guard<std::mutex> lock(m_dataMutex);
     m_recordingsCachedAt = {};
     m_seriesRulesCachedAt = {};
-    m_recurringRulesCachedAt = {};
     ++m_recordingsGeneration;
     ++m_seriesRulesGeneration;
-    ++m_recurringRulesGeneration;
   }
   TriggerTimerUpdate();
 }
@@ -4819,15 +4820,15 @@ try
   // otherwise vanish from Kodi's own Timers list instead of merely being
   // unavailable until the next successful refresh.
   //
-  // Deliberately checks m_seriesRulesCachedAt only, not
-  // m_recurringRulesCachedAt (fixed 2026-09-27, a 41st-pass audit,
+  // Deliberately checks the series rules only, not the recurring
+  // rules (fixed 2026-09-27, a 41st-pass audit,
   // correcting a real, confirmed regression this same guard introduced
   // one pass earlier -- see m_seriesRulesCachedAt's own comment,
   // PVRDispatcharr.h): a Standard Dispatcharr account with default
   // (view-level) DVR access can never successfully fetch recurring
   // rules at all -- confirmed against Dispatcharr's own real current
   // upstream source, a permanent 403, not a transient failure -- so
-  // requiring m_recurringRulesCachedAt to have ever advanced made this
+  // requiring the recurring rules to have ever loaded made this
   // guard itself permanently block that account's entire Timers list.
   if (!m_recordingsEverLoaded || !m_seriesRulesEverLoaded)
     return PVR_ERROR_SERVER_ERROR;

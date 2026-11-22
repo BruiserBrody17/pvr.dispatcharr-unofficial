@@ -689,3 +689,49 @@ TEST_CASE("ParseXmlTvTime rejects a negative hour and ignores a malformed offset
   CHECK(ParseXmlTvTime("20261004120000 12345") == plain);
   CHECK(ParseXmlTvTime("20261004120000 +0100") == plain - 3600);
 }
+
+TEST_CASE("Parsing in place gives the same entries as parsing a copy, entities and CDATA included", "[XmlTvParser]")
+{
+  // pugixml rewrites entities and CDATA sections inside the buffer when it parses in place.
+  const std::string doc = R"(<?xml version="1.0" encoding="UTF-8"?>
+<tv>
+  <programme channel="1" start="20260101120000 +0000" stop="20260101130000 +0000">
+    <title>Channel A &amp; Friends &#x263A;</title>
+    <sub-title>Part &lt;1&gt;</sub-title>
+    <desc><![CDATA[Fish & <chips>]]></desc>
+    <category>News</category>
+  </programme>
+  <programme channel="2" start="20260101130000 +0000" stop="20260101140000 +0000">
+    <title>Channel B</title>
+  </programme>
+</tv>
+)";
+  std::unordered_map<std::string, std::vector<EpgEntry>> fromCopy, inPlace;
+  std::string errorCopy, errorInPlace;
+  REQUIRE(XmlTvParser::Parse(doc, fromCopy, errorCopy));
+  std::string consumed = doc;
+  REQUIRE(XmlTvParser::Parse(std::move(consumed), inPlace, errorInPlace));
+
+  REQUIRE(inPlace.size() == fromCopy.size());
+  REQUIRE(inPlace.at("1").size() == 1);
+  const EpgEntry& a = inPlace.at("1")[0];
+  CHECK(a.title == "Channel A & Friends \xE2\x98\xBA");
+  CHECK(a.subtitle == "Part <1>");
+  CHECK(a.description == "Fish & <chips>");
+  CHECK(a.title == fromCopy.at("1")[0].title);
+  CHECK(a.subtitle == fromCopy.at("1")[0].subtitle);
+  CHECK(a.description == fromCopy.at("1")[0].description);
+  CHECK(a.categories == fromCopy.at("1")[0].categories);
+  CHECK(a.startTime == fromCopy.at("1")[0].startTime);
+  CHECK(inPlace.at("2")[0].title == "Channel B");
+}
+
+TEST_CASE("Parsing in place reports a malformed document as parsing a copy does", "[XmlTvParser]")
+{
+  std::unordered_map<std::string, std::vector<EpgEntry>> out;
+  std::string errorCopy, errorInPlace;
+  const std::string bad = "<tv><programme channel=\"1\"></tv>";
+  CHECK_FALSE(XmlTvParser::Parse(bad, out, errorCopy));
+  CHECK_FALSE(XmlTvParser::Parse(std::string(bad), out, errorInPlace));
+  CHECK(errorInPlace == errorCopy);
+}
