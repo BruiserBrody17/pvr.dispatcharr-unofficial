@@ -6,6 +6,46 @@
 
 ### Fixed
 
+#### The three `ctest` jobs run 1,587 test processes one at a time
+
+**Opened 2026-11-22, from the 2026-11-22 refactoring and optimization sweep; CI time, measured.** `catch_discover_tests`
+registers every Catch2 case as its own ctest test, and `unit-tests`, `unit-tests-32bit` and `unit-tests-sanitized` run
+`ctest` serially. Release: 24.7 s serial, 7.8 s with `-j4`, 11.0 s for the binary run once. Debug with ASan/UBSan (the
+sanitized job's flags): 208.8 s serial, 56.5 s with `-j4`; that job spends longer running its tests than building them.
+The only socket fixture binds port 0 and no test writes a fixed path; all 1,587 passed at `-j4` and `-j8`. Proposal:
+`ctest -j"$(nproc)"` in the three jobs.
+
+**Fixed 2026-11-22 (branch `ci-test-speed`).** The three jobs run `ctest -j"$(nproc)"`. Confirmed out of tree before
+the change: all 1,587 cases pass in parallel in both builds; on the branch, Release 7.2 s against 24.7 s serial.
+
+#### The glue harness's 97 CI scenarios run one at a time, 19 minutes of a 30-minute job timeout
+
+**Opened 2026-11-22, from the 2026-11-22 refactoring and optimization sweep; CI time, measured.** `tests/glue/ci.sh` has
+grown from 19 scenarios to 97 and runs them in sequence: 19 min 5 s wall for 45 s of CPU, the rest timers; the
+`glue-harness` job's `timeout-minutes` is 30. Each scenario already gets its own fake on an OS-assigned port. A
+job-limited copy of the same `run` passed 97/97 in 5 min 24 s at 4 wide and 3 min 11 s at 8 wide. Proposal: `run`
+backgrounds each scenario under `JOBS` (default 4), keeps each result in a temp file and prints them in list order;
+`JOBS=1` is today's behaviour. Also correct the stale duration notes in the workflow ("about three minutes") and
+`tests/glue/README.md` ("about five minutes").
+
+**Fixed 2026-11-22 (branch `ci-test-speed`).** `ci.sh`'s `run` starts each scenario in the background, `JOBS` at a
+time (default 4, `JOBS=1` one at a time), writes each result to a temp file and prints the results in list order as
+they complete; the failure count is read from those results. Confirmed on the branch against Kodi 22 headers under
+ASan + UBSan: 97/97 passed in 5 min 26 s, results in list order, and a copy with one unknown scenario printed it as
+`FAIL` with its output, named the failure count and exited 1. The workflow's and README's duration notes now say
+about five minutes four at a time.
+
+#### `tests/glue/build.sh` compiles its five non-`src/` objects one after another
+
+**Opened 2026-11-22, from the 2026-11-22 refactoring and optimization sweep; CI and by-hand build time, measured.**
+`src/*.cpp` goes through `xargs -P`, then pugixml, `stream_driver`, `kodi_stub`, `pvr_driver` and `pvr_stub` compile
+serially: 68.7 s under the script's ASan flags, against 27.5 s for the slowest `src/` object. Proposal: compile them in
+the same parallel pool, then link (about 40 s per build), keeping the stale-object removal and the FAILED/exit status.
+
+**Fixed 2026-11-22 (branch `ci-test-speed`).** All objects go through one `xargs -P` pool as source/output pairs, the
+drivers and stubs beside `obj/`; the stale-object removal now clears those too, and a failed compile still prints
+`FAILED <file>` and stops the script (checked with a stand-in compiler that fails one unit). The ASan build took 56 s.
+
 #### `timeshift_buffer`: DVB subtitles and teletext never reach Kodi in Server-side mode
 
 **Opened 2026-11-16, a follow-up to issue #1 (every audio track, fixed in 0.8.18), from a local ffmpeg experiment;

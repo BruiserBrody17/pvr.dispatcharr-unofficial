@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**43 open, 444 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**40 open, 447 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -21,9 +21,9 @@ confirmed. The open ones came from:
   each finding checked against the code before it was filed): one MEDIUM (a cold open of an in-progress recording
   blocking while segment probes hang) and thirteen LOW, in "Fix known" (seven), "Release, CI and manual testing"
   (one), "Upstream ... or documentation accuracy" (one) and "Tooling" (five).
-- Twenty from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
-  against the code): nineteen proposals in a section of their own at the end of the list, and one negligible leak
-  in "Fix known".
+- Seventeen from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal
+  checked against the code): sixteen proposals in a section of their own at the end of the list (three more, the CI
+  test-speed items, were fixed the same day), and one negligible leak in "Fix known".
 
 Nothing is left from the 2026-10-18 read-only audit of the whole project (28 findings), from the 2026-10-23 sweep
 (five read-only reviews by area, 17 findings, the last fixed on 2026-11-04), from the 2026-10-24 sweep
@@ -44,8 +44,8 @@ the design question on 2026-11-15, the other seven on 2026-11-16).
 | Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 5 |
-| Open: Refactoring and optimization | 19 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 389 |
+| Open: Refactoring and optimization | 16 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 392 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 45 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -441,8 +441,8 @@ has the matching guard for `src/*.h` only. All test files are listed today. Fix:
 Proposals, not bugs, from the 2026-11-22 refactoring and optimization sweep: five read-only reviews by area
 (DispatcharrClient; PVRDispatcharr and WebSocketClient; the other `src/` modules and the Catch2 suite;
 `timeshift_buffer`; `recording_edl`, `tools/`, the glue harness's scaffolding, CI and the addon metadata), each
-proposal checked against the code before it was filed. The first eight entries are low-risk and need no live check;
-the next six save server or Redis round trips on the untested side and each needs one; the last five group the
+proposal checked against the code before it was filed. The low-risk entries that need no live check come first, then
+those that save server or Redis round trips on the untested side and each need one, then five grouping the
 structural, behaviour-preserving refactors by area. Measurements are from out-of-tree builds on one Linux machine.
 Considered and rejected there: a pool of reused curl handles for short requests (a free list of easy handles each
 keeping its own connection cache, outside the shared cache that crashed: 0.15 ms saved per request on loopback, medium
@@ -461,30 +461,6 @@ pool slot for that long. Proposal: one `os.scandir` pass per directory that prun
 the orphan rule as a pure helper over one directory's file names (0.005 s against 3.11 s on a tree with orphans, the
 same 87 removals). Keep regular files only as owners and sidecars, today's symlinked-directory handling and the
 per-path error strings. Plugin version bump.
-
-#### The three `ctest` jobs run 1,587 test processes one at a time
-
-**Opened 2026-11-22; CI time, measured.** `catch_discover_tests` registers every Catch2 case as its own ctest test,
-and `unit-tests`, `unit-tests-32bit` and `unit-tests-sanitized` run `ctest` serially. Release: 24.7 s serial, 7.8 s
-with `-j4`, 11.0 s for the binary run once. Debug with ASan/UBSan (the sanitized job's flags): 208.8 s serial, 56.5 s
-with `-j4`; that job spends longer running its tests than building them. The only socket fixture binds port 0 and no
-test writes a fixed path; all 1,587 passed at `-j4` and `-j8`. Proposal: `ctest -j"$(nproc)"` in the three jobs.
-
-#### The glue harness's 97 CI scenarios run one at a time, 19 minutes of a 30-minute job timeout
-
-**Opened 2026-11-22; CI time, measured.** `tests/glue/ci.sh` has grown from 19 scenarios to 97 and runs them in
-sequence: 19 min 5 s wall for 45 s of CPU, the rest timers; the `glue-harness` job's `timeout-minutes` is 30. Each
-scenario already gets its own fake on an OS-assigned port. A job-limited copy of the same `run` passed 97/97 in
-5 min 24 s at 4 wide and 3 min 11 s at 8 wide. Proposal: `run` backgrounds each scenario under `JOBS` (default 4),
-keeps each result in a temp file and prints them in list order; `JOBS=1` is today's behaviour. Also correct the
-stale duration notes in the workflow ("about three minutes") and `tests/glue/README.md` ("about five minutes").
-
-#### `tests/glue/build.sh` compiles its five non-`src/` objects one after another
-
-**Opened 2026-11-22; CI and by-hand build time, measured.** `src/*.cpp` goes through `xargs -P`, then pugixml,
-`stream_driver`, `kodi_stub`, `pvr_driver` and `pvr_stub` compile serially: 68.7 s under the script's ASan flags,
-against 27.5 s for the slowest `src/` object. Proposal: compile them in the same parallel pool, then link (about 40 s
-per build), keeping the stale-object removal and the FAILED/exit status.
 
 #### The XMLTV parser copies the whole guide before parsing it
 

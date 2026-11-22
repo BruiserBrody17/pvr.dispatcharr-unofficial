@@ -4,18 +4,31 @@
 # Exits non-zero when any scenario reports a failure or a non-zero exit status, and names which. The scenarios not
 # listed (ip_chaos, the TSan variants, the plugin integration run, the longer fault matrices) stay by-hand; see README.md.
 HERE=$(cd "$(dirname "$0")" && pwd)
-failed=0
-run() {  # run <label> <env assignments...> -- <run.sh args...>
-  local label=$1; shift
+# The scenarios are mostly waiting (19 minutes one at a time for under a minute of CPU), and each gets its own fake on
+# a port the OS assigns, so JOBS of them run at once (JOBS=1 is one at a time). Results print in list order.
+JOBS=${JOBS:-4}
+RES=$(mktemp -d); trap 'rm -rf "$RES"' EXIT
+n=0; shown=0
+scenario() {  # scenario <index> <label> <env assignments...> -- <run.sh args...>
+  local idx=$1 label=$2; shift 2
   local envs=(); while [ "$1" != "--" ]; do envs+=("$1"); shift; done; shift
   local out; out=$(env LINES_MAX=100000 "${envs[@]}" "$HERE/run.sh" "$@" 2>&1)
   # A sanitizer report that did not stop the run (UBSan prints "runtime error:" and carries on, run.sh sets
   # halt_on_error=0 for by-hand exploring) is still a failure here.
   if echo "$out" | grep -q '^RESULT fails=0$' && echo "$out" | grep -q '^rc=0$' && ! echo "$out" | grep -q 'runtime error:'; then
-    echo "ok    $label"
+    echo "ok    $label" > "$RES/$idx.tmp"
   else
-    echo "FAIL  $label"; echo "$out" | tail -n 25 | sed 's/^/        /'; failed=$((failed + 1))
+    { echo "FAIL  $label"; echo "$out" | tail -n 25 | sed 's/^/        /'; } > "$RES/$idx.tmp"
   fi
+  mv "$RES/$idx.tmp" "$RES/$idx"
+}
+show_finished() {  # prints the results that are complete, in list order, up to the first still running
+  while [ -f "$RES/$((shown + 1))" ]; do shown=$((shown + 1)); cat "$RES/$shown"; done
+}
+run() {  # run <label> <env assignments...> -- <run.sh args...>
+  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; show_finished; done
+  n=$((n + 1))
+  scenario "$n" "$@" &
 }
 run "live"                       TMO=30 T=120 -- live 1500
 run "live (chaos seeker)"        TMO=30 T=120 -- live_chaos
@@ -116,6 +129,8 @@ run "PVR: view-only account, learned late" BIN=pvr_harness T=150 CTL="user_level
 run "PVR: connection report scheduled during destroy" BIN=pvr_harness T=60 CTL="me_status=500" -- dtor_late_report
 run "PVR: connection, lost mid-session" BIN=pvr_harness T=120 -- connection_loss
 run "PVR: connection, five-second blip" BIN=pvr_harness T=60 -- connection_blip
+wait; show_finished
+failed=$(cat "$RES"/[0-9]* | grep -c '^FAIL  ')
 if [ "$failed" -ne 0 ]; then
   echo "$failed glue scenario(s) failed"
   exit 1

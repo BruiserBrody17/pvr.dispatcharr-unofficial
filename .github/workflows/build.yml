@@ -172,7 +172,7 @@ jobs:
         run: cmake --build build-tests -j"$(nproc)"
 
       - name: Run tests
-        run: ctest --test-dir build-tests --output-on-failure
+        run: ctest --test-dir build-tests --output-on-failure -j"$(nproc)"
 
   # The same suite built for a 32-bit x86 target (-m32), where time_t, long and size_t are 32 bits wide. Every other job
   # here runs on a 64-bit host, where a date past 2038 and an int64 -> long narrowing both behave, so a 32-bit
@@ -219,7 +219,7 @@ jobs:
         run: cmake --build build-tests-32 -j"$(nproc)"
 
       - name: Run tests
-        run: ctest --test-dir build-tests-32 --output-on-failure
+        run: ctest --test-dir build-tests-32 --output-on-failure -j"$(nproc)"
 
   # Same test suite as unit-tests above, built and run with
   # ASan/UBSan instead of a plain Release build (added 2026-09-27, a
@@ -291,7 +291,7 @@ jobs:
         run: cmake --build build-tests-sanitized -j"$(nproc)"
 
       - name: Run tests
-        run: ctest --test-dir build-tests-sanitized --output-on-failure
+        run: ctest --test-dir build-tests-sanitized --output-on-failure -j"$(nproc)"
 
   # The same suite under ThreadSanitizer (added 2026-10-06; docs/CLOSED_ITEMS.md, "ThreadSanitizer had never been run on
   # the C++ suite"). The one threaded fixture is WebSocketClient's local-server test, so this guards that class and
@@ -343,7 +343,7 @@ jobs:
 
   # The by-hand harness of tests/glue/ as a job (docs/CLOSED_ITEMS.md, "The glue harness now runs in CI"): the real
   # DispatcharrClient.cpp and PVRDispatcharr.cpp compiled against Kodi's dev-kit headers with the Kodi runtime stubbed,
-  # driven against a fake Dispatcharr under ASan + UBSan (tests/glue/ci.sh lists the scenarios, about three minutes).
+  # driven against a fake Dispatcharr under ASan + UBSan (tests/glue/ci.sh lists the scenarios, about five minutes four at a time).
   # Only the dev-kit headers of the pinned Kodi commit are fetched (a sparse, blob-filtered fetch of a few MB), not the
   # tree the build jobs compile. The TSan variant, the plugin integration run and the longer fault matrices stay by hand.
   glue-harness:
