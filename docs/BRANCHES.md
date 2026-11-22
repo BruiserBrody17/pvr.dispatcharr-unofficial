@@ -43,7 +43,7 @@ What differs between the branches, beyond comments (a handful of comments name `
 | Area | Where |
 |---|---|
 | Recorded-stream state, API and wrappers | `src/DispatcharrClient.{h,cpp}` (everything with `InProgressRecordingStream` / `RecordingStream` in its name), `src/PVRDispatcharr.{h,cpp}` (the recorded-stream overrides, `GetCapabilities()`, the live-only `CanPauseStream()` / `CanSeekStream()` / `IsRealTimeStream()` / `GetStreamTimes()`), `src/RecordedStreamRegistry.h`, `src/InProgressSegmentCache.h` |
-| Kodi ABI shape in the glue harness | `tests/glue/kodi_abi.h`, `collected.h`, `pvr_stub.cpp`, the recorded-stream parts of `pvr_driver.cpp` and `stream_driver.cpp`, `fake_dispatcharr.py` |
+| Kodi ABI shape in the glue harness | `tests/glue/kodi_abi.h`, `collected.h`, `pvr_stub.cpp`, the recorded-stream parts of `pvr_driver.cpp` and `stream_driver.cpp`, `fake_dispatcharr.py`, and `build.sh`'s PVR API check (9.x on `Piers`, 8.x on `Omega`) |
 | Build pin | `.github/workflows/build.yml` (`Piers` branch trigger, `KODI_BRANCH`, `KODI_COMMIT`) |
 | Release line | `addon.xml.in` and `package.mk` versions, `CHANGELOG.md` |
 | Kodi 22 only | `src/StreamWarmUp.h` (the Off-mode warm-up) and `IsViewerRequestedOpen()` in `src/RecordingVisibility.{h,cpp}`, each with its test; `src/RecordedStreamRegistry.h` and the `InProgressSegmentCache.h` join check (above) with theirs; the matching lines of the root `CMakeLists.txt` and `tests/CMakeLists.txt` |
@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`15c4d9f`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`bf22953`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -249,6 +249,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `bf9571c`, `a8e4077` | not ported: `Piers` release line | `0.14.5` and its CoreELEC checksum; `Omega` has its own `0.13.5` (`f9d8573`, `f3a2abc`). |
 | `16565dc` | `a5ccb99` (`git cherry-pick -x`; `OPEN_ITEMS.md` by hand, one sentence is `Piers` only) | Lab-specific wording in docs and CI comments generalized. |
 | `15c4d9f` | `6d01e01` (`git cherry-pick -x`; `OPEN_ITEMS.md`'s counts and source list by hand) | The 2026-11-21 bug sweep's open items: all fourteen hold on `Omega`, docs only |
+| `bf22953` | `3bdc0e7` (by hand: `build.sh` requires Kodi 21's PVR API 8.x there, the header names Kodi 21) | The glue harness names its branch's Kodi and refuses other headers, the TSan timed-lock false positive in its README, and `PVRDispatcharr.h`'s Kodi range |
 
 ## Dependencies that differ by Kodi release
 
