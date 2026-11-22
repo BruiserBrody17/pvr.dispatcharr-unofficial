@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**39 open, 448 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**34 open, 453 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -21,9 +21,9 @@ confirmed. The open ones came from:
   each finding checked against the code before it was filed): one MEDIUM (a cold open of an in-progress recording
   blocking while segment probes hang) and thirteen LOW, in "Fix known" (seven), "Release, CI and manual testing"
   (one), "Upstream ... or documentation accuracy" (one) and "Tooling" (five).
-- Sixteen from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal
-  checked against the code): fifteen proposals in a section of their own at the end of the list (four more, the three
-  CI test-speed items and the `recording_edl` scrub, were fixed the same day), and one negligible leak in "Fix known".
+- Eleven from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
+  against the code), in a section of their own at the end of the list; nine more (the three CI test-speed items, the
+  `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day.
 
 Nothing is left from the 2026-10-18 read-only audit of the whole project (28 findings), from the 2026-10-23 sweep
 (five read-only reviews by area, 17 findings, the last fixed on 2026-11-04), from the 2026-10-24 sweep
@@ -37,7 +37,7 @@ the design question on 2026-11-15, the other seven on 2026-11-16).
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 1 |
-| Open: Fix known, not yet done | 8 |
+| Open: Fix known, not yet done | 7 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 0 |
 | Open: Release, CI and manual testing | 2 |
@@ -45,7 +45,8 @@ the design question on 2026-11-15, the other seven on 2026-11-16).
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 15 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 393 |
+| Open: Refactoring and optimization | 11 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 398 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 45 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -209,13 +210,6 @@ the stream to disk without limit (about 4.5 GB/h at 10 Mbit/s) while holding its
 token's 24 h TTL starts a reaper whose scrub kills B. Before 0.8.19 the `hls` muxer kept disk bounded. Fix: run
 `_stop_all()` and the scrub again after the second `_mark_plugin_stopped()` (any start after that scan has adopted T2,
 so its reaper lives), or have a reaper that stops on a new token first tear down the buffers its own worker started.
-
-#### An out-of-memory in-progress segment read leaks its request header list
-
-**Opened 2026-11-22, from the 2026-11-22 refactoring and optimization sweep; LOW (negligible).**
-`ReadInProgressRecordingStreamImpl()` builds the `X-API-Key` header list before allocating the segment buffer, and the
-`bad_alloc` return in between skips the one `curl_slist_free_all()`, so each out-of-memory segment read leaks one
-small list when an API key is set. Fix: free it on that return (or an RAII holder, as the HEAD refactor below proposes).
 
 ### Architectural / concurrency
 
@@ -450,48 +444,6 @@ risk for a gain that matters only over HTTPS or a WAN), coalescing the plugin's 
 incident history), splitting `timeshift_buffer/plugin.py` into several files (the loader allows it, but about 800 test
 monkeypatches target the one module and every Omega port would conflict) and trimming comment history wholesale.
 
-
-#### The XMLTV parser copies the whole guide before parsing it
-
-**Opened 2026-11-22; memory, measured.** `XmlTvParser::Parse()` uses pugixml's `load_buffer`, which copies the
-document before building the DOM, though the caller's string (`EnsureEpgLoaded()`) is a local not read again. That
-is the step the comment there names as where a large guide runs out of memory on a constrained or 32-bit address
-space. Proposal: a consuming overload using `load_buffer_inplace`, the const one kept as a copying wrapper for the
-tests, the caller passing `std::move`. Prototype: peak RSS about 15% lower for a large guide, identical output,
-time unchanged. Test: the in-place overload gives the same map for a document with entities and CDATA.
-
-#### `FieldOr()` looks each JSON key up three times
-
-**Opened 2026-11-22; optimization, measured.** `FieldOr()` (`JsonFieldUtil.h`) does `contains(key)`, then
-`item[key].is_null()`, then `item[key]` again for every field read. One `find()` (which returns `end()` on a
-non-object, as `contains` is false today) halves extraction: `ParseChannelJson()` x5000 11.5 ms to 5.9 ms,
-`ParseRecordingFields()` x2000 5.3 ms to 3.7 ms. Small next to the JSON parse and the fetch, but a four-line change.
-
-#### The old guide, channel list and caches are freed while `m_dataMutex` is held
-
-**Opened 2026-11-22; lock scope, measured.** `EnsureEpgLoaded()` replaces `m_epgByChannelNumber` by move-assignment
-inside the `m_dataMutex` section, so the old guide's entries are destroyed under the lock every channel switch,
-`IsEPGTagPlayable()` and stream open also take; `EnsureChannelsLoaded()` `clear()`s it there on a renumbering. Measured
-with the real `EpgEntry`: 11.7 ms at 80,000 entries, 66 ms at 400,000, 312 ms at 1,500,000; a `swap` with a local
-declared outside the locked block takes microseconds and readers see the same states. The same shape, smaller, for
-the channel, group, recording and rule caches.
-
-#### Dead and duplicated definitions in the addon
-
-**Opened 2026-11-22; dead code.** Each checked with a grep of `src/`:
-- `m_recurringRulesCachedAt` is written in `EnsureTimerRulesLoaded()` and `InvalidateAndTriggerTimerUpdate()` and never
-  read (staleness is decided from `m_seriesRulesCachedAt`, the Timers list gated on `m_seriesRulesEverLoaded`), and
-  `m_recurringRulesGeneration` exists only to guard that write. Both go, with the header comment that presents them
-  as load-bearing.
-- The live-timeshift mode constants are defined twice, as `PVRDispatcharr` statics and in `StreamPropertyUtil.h`; the
-  class copies shadow the namespace ones in member functions that also call helpers using the namespace ones. Keep
-  the namespace copy and move the "why value 1 is unused" comment beside it.
-- `StartTimeshiftBuffer()` returns a playlist URL its only caller, `OpenLiveTimeshiftStream()`, discards, and
-  `CallTimeshiftPluginAction()` takes an action string with one possible value. Fold the second into the first, drop
-  the out-parameter, keep the `http_port`/`playlist_route` answer validation.
-- Five stream tuning constants are each defined twice as function locals with the same value
-  (`kTransientReadBudget`, `kMinRefreshInterval`, `kCatchUpSleepMs`, `kSeekProbeWindow`, `kColdStartSleepMs`), one
-  per stream path; one definition each.
 
 #### Startup fetches the core settings and the current user three times each
 

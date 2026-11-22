@@ -5,9 +5,9 @@
 namespace dispatcharr
 {
 
-// Whether a route and port the timeshift_buffer plugin reported are fit to build a URL from. The two builders below
-// put the route straight after "http://<host>:<port>", and the playlist one appends the buffer's access token, so a
-// route that does not start the path changes where that token goes: "@otherhost/x" makes the URL's authority
+// Whether a route and port the timeshift_buffer plugin reported are fit to build a URL from. The builders below put
+// the route straight after "http://<host>:<port>", and a segment URL appends the buffer's access token, so a route
+// that does not start the path changes where that token goes: "@otherhost/x" makes the URL's authority
 // "<host>:<port>@otherhost" (found by the 2026-10-18 read-only audit). Only a buggy or compromised plugin would report
 // one, but refusing it costs nothing. A route must start with a single '/' and hold no '@', backslash, '#', space or
 // control character; the plugin's real routes are "/<channel-uuid>/live.m3u8" and "/<channel-uuid>/". A port must be
@@ -15,21 +15,11 @@ namespace dispatcharr
 bool IsValidTimeshiftRoute(const std::string& route);
 bool IsValidTimeshiftPort(int port);
 
-// DispatcharrClient::CallTimeshiftPluginAction()'s own playlist URL
-// assembly: http://<host>:<httpPort><playlistRoute>, with a
-// ?token=/&token= query param appended when accessToken is non-empty
-// (an empty token, e.g. a pre-upgrade plugin response that doesn't send
-// one, appends nothing, matching the original conditional). The `?` vs
-// `&` choice depends on whether playlistRoute itself already carries a
-// query string, not just assumed absent.
-std::string BuildTimeshiftPlaylistUrl(const std::string& host, int httpPort, const std::string& playlistRoute,
-                                      const std::string& accessToken);
-
 // DispatcharrClient::RefreshLiveManifest()'s own segment base URL:
 // http://<host>:<httpPort><segmentRoutePrefix>. ReadLiveTimeshiftStream()
 // appends each segment's own filename plus its own "?token=" query
-// param to this directly, so this builder only covers the shared prefix
-// both that read path and the playlist URL above assemble the same way.
+// param to this directly (BuildTimeshiftSegmentUrl() below), so this
+// builder only covers the shared prefix.
 std::string BuildTimeshiftSegmentBaseUrl(const std::string& host, int httpPort, const std::string& segmentRoutePrefix);
 
 // ReadLiveTimeshiftStream()'s segment URL: the base above, the segment's filename, "?token=" and the buffer's access

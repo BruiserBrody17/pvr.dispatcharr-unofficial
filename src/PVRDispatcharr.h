@@ -10,6 +10,7 @@
 #include "PaddingPush.h"
 #include "RefreshEvents.h"
 #include "RecordingEpgLinks.h"
+#include "StreamPropertyUtil.h"
 
 #include <atomic>
 #include <chrono>
@@ -158,22 +159,6 @@ private:
   static constexpr int kTimerTypeSeries = 2;
   static constexpr int kTimerTypeOneTimeEpgBased = 3;
   static constexpr int kTimerTypeRecurring = 4;
-  static constexpr int kLiveTimeshiftOff = 0;
-  // Removed once server-side timeshift proved stable (one less choice, one
-  // less separate-addon dependency for live playback), then reintroduced:
-  // server-side turned out to have a hard requirement -- a real Dispatcharr
-  // admin account -- that's a blanket restriction in Dispatcharr's own
-  // plugin run/ API (see docs/TIMESHIFT.md's "permission requirement"
-  // section), not something this addon or its companion plugin can loosen.
-  // Local fills that gap for anyone who doesn't want to grant admin access:
-  // real pause/rewind, entirely client-side via inputstream.ffmpegdirect's
-  // own on-device buffer, no Dispatcharr-side cooperation at all. Value 1
-  // was deliberately left unreused during the removal rather than
-  // renumbering kLiveTimeshiftServer down to 1, specifically so it could be
-  // safely reused here without an existing install's persisted `2` ever
-  // meaning something different.
-  static constexpr int kLiveTimeshiftLocal = 1;
-  static constexpr int kLiveTimeshiftServer = 2;
   // ClientIndex namespace bits: series rules already use 0x40000000 (see
   // GetTimers()); recurring rules use a separate bit so a real Dispatcharr
   // id (unlike series rules, which have none and must be hashed) can be
@@ -784,7 +769,6 @@ private:
   // over the invalidation -- see dispatcharr::IsFetchStillCurrent(). Guarded by m_dataMutex.
   uint64_t m_recordingsGeneration = 0;
   uint64_t m_seriesRulesGeneration = 0;
-  uint64_t m_recurringRulesGeneration = 0;
   uint64_t m_epgGeneration = 0;
   // Bumped when something says the channel list in hand is already out of date (an M3U refresh finished, the device
   // woke): a fetch that was already running then commits what it read but does not call it fresh.
@@ -806,7 +790,7 @@ private:
   // the full fetch -- up to `timeout`*4 (120s default) each for a
   // genuine timeout -- rather than one failure being noticed once and
   // left alone for a short while. Not applied to
-  // m_recordingsCachedAt/m_seriesRulesCachedAt/m_recurringRulesCachedAt's
+  // m_recordingsCachedAt/m_seriesRulesCachedAt's
   // own much shorter (2-second) TTL -- those are refreshed far less
   // densely (not in a per-channel loop), and that cache's whole point is
   // favoring freshness, so a failure backoff there would be a bigger,
@@ -906,33 +890,16 @@ private:
   bool m_seriesRulesEverLoaded = false;
   std::vector<dispatcharr::TimerRule> m_cachedTimerRules;
   std::vector<dispatcharr::RecurringRule> m_cachedRecurringRules;
-  // Two independent timestamps, not one shared m_timerRulesCachedAt (split
-  // out 2026-09-27, a 41st-pass audit, fixing a real, confirmed regression
-  // in the very fix just committed before this one -- see
-  // dispatcharr::HasNeverLoadedSuccessfully()'s own comment, Staleness.h --
-  // found via a project-wide review, confirmed against Dispatcharr's own
-  // real current upstream source, not itself independently reproduced):
-  // series rules and recurring rules are gated by two DIFFERENT permission
-  // classes server-side (`SeriesRulesAPIView.get_permissions()`'s GET only
-  // needs `IsDVRViewer` -- view or manage -- but
-  // `RecurringRecordingRuleViewSet.get_permissions()` needs
-  // `IsAdminOrDVRManager` for every method, including GET). A Standard
-  // account with no `custom_properties.dvr_access` set at all defaults to
-  // `"view"` (`apps/channels/dvr_access.py`'s own `get_dvr_access()`
-  // docstring: "Absent or unrecognized: view (opt-out via explicit
-  // none)") -- meaning such an account can list series rules fine but
-  // always gets a 403 on recurring rules, permanently, not a transient
-  // failure.
-  // A single shared m_timerRulesCachedAt required BOTH fetches to succeed
-  // before ever advancing -- harmless before the pass-40 fix (recurring
-  // rules just stayed an empty list forever, series rules/one-time
-  // recordings still displayed fine via GetRecordings()), but once
-  // GetTimersAmount()/GetTimers() started returning PVR_ERROR_SERVER_ERROR
-  // whenever this timestamp had never advanced, such an account's entire
-  // Timers list -- one-time recordings and series rules included, not just
-  // recurring ones -- went permanently empty instead.
+  // Only the series rules decide whether the timer rules are stale or have ever loaded; the recurring rules have no
+  // timestamp of their own and are refetched with them. They are gated by DIFFERENT permission classes server-side
+  // (`SeriesRulesAPIView.get_permissions()`'s GET needs only `IsDVRViewer`, view or manage, but
+  // `RecurringRecordingRuleViewSet.get_permissions()` needs `IsAdminOrDVRManager` for every method, including GET),
+  // and a Standard account with no `custom_properties.dvr_access` defaults to "view" (`apps/channels/dvr_access.py`'s
+  // `get_dvr_access()`), so such an account always gets a 403 on recurring rules. A shared timestamp that required
+  // both fetches to succeed (until 2026-09-27, the 41st-pass audit, confirmed against Dispatcharr's source) left that
+  // account's whole Timers list empty once GetTimersAmount()/GetTimers() answered PVR_ERROR_SERVER_ERROR while it had
+  // never advanced. A separate recurring-rules timestamp, written but never read, was removed on 2026-11-22.
   std::chrono::steady_clock::time_point m_seriesRulesCachedAt{};
-  std::chrono::steady_clock::time_point m_recurringRulesCachedAt{};
   // Every setting below is atomic rather than plain, and updated live by
   // OnAddonSettingChanged() (called via CAddonDispatcharr::SetSetting() in
   // addon.cpp, Kodi's own per-setting change notification) rather than
@@ -954,7 +921,7 @@ private:
   // 0 = off, 1 = local (inputstream.ffmpegdirect's own on-device buffer,
   // no Dispatcharr-side cooperation needed), 2 = server-side (this addon's
   // companion Dispatcharr plugin -- see dispatcharr-plugin/timeshift_buffer/
-  // in this repo, see kLiveTimeshiftLocal's own comment for the history of
+  // in this repo, see kLiveTimeshiftLocal's own comment (StreamPropertyUtil.h) for the history of
   // 1 being removed and then reintroduced). Off and Local both exist for
   // the account this addon is configured with NOT being (or the owner not
   // wanting it to be) a Dispatcharr admin -- the timeshift_buffer plugin's
@@ -965,7 +932,7 @@ private:
   // the plugin isn't installed, which is exactly the state of a fresh
   // install before anyone's done that extra setup -- Off "just works" out
   // of the box, Local and server-side are both explicit opt-ins.
-  std::atomic<int> m_liveTimeshiftMode{kLiveTimeshiftOff};
+  std::atomic<int> m_liveTimeshiftMode{dispatcharr::kLiveTimeshiftOff};
   std::atomic<bool> m_enableCatchupFfmpegdirectSeek{false};
   // series_rule_title_mode: how a series rule CREATED from Kodi matches titles (kSeriesTitleMode*,
   // TimerRequestBuilder.h). Read when a rule is created, so a change applies to the next one; existing rules keep their

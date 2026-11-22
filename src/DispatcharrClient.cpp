@@ -122,6 +122,18 @@ constexpr const char* kTimeshiftPluginRunPath = "/api/plugins/plugins/timeshift_
 // dispatcharr-plugin/recording_edl/ in this repo).
 constexpr const char* kRecordingEdlPluginRunPath = "/api/plugins/plugins/recording_edl/run/";
 
+// Stream tuning shared by the live-timeshift and in-progress recording paths, which handle the same situations the
+// same way. One definition each, so the two paths cannot drift apart.
+// The shortest gap between two manifest/playlist refreshes that were not forced (dispatcharr::ShouldThrottleRefresh()).
+constexpr std::chrono::milliseconds kMinRefreshInterval{500};
+// The pause between polls while a reader waits at the tail for more data.
+constexpr int kCatchUpSleepMs = 250;
+// How soon after a seek a read at the tail counts as Kodi's seek probe (dispatcharr::IsLikelySeekProbe()).
+constexpr std::chrono::milliseconds kSeekProbeWindow{800};
+// How long a recording read (finished or in progress) retries a transient failure inside one call
+// (dispatcharr::IsTransientReadFailure()).
+constexpr std::chrono::milliseconds kTransientReadBudget{20000};
+
 // Unique-enough per-Open()-session id for the plugin's viewer reference
 // counting (see LiveTimeshiftStreamState::viewerId's own comment) -- only
 // needs to not collide between viewers concurrently watching the same
@@ -1261,8 +1273,7 @@ bool DispatcharrClient::CreateCatchupSession(const std::string& channelUuid, tim
 }
 
 bool DispatcharrClient::CallTimeshiftPluginAction(const std::string& action, const std::string& channelUuid,
-                                                  std::string& playlistUrlOut, std::string& error,
-                                                  const json& extraParams, bool* retryableOut)
+                                                  std::string& error, const json& extraParams, bool* retryableOut)
 {
   if (retryableOut)
     *retryableOut = false;
@@ -1309,7 +1320,9 @@ bool DispatcharrClient::CallTimeshiftPluginAction(const std::string& action, con
     error = "timeshift_buffer plugin response was missing http_port/playlist_route";
     return false;
   }
-  // Checked before the access token below is stored or put into a URL (IsValidTimeshiftRoute()'s comment).
+  // Checked before the access token below is stored (IsValidTimeshiftRoute()'s comment). Nothing reads the playlist
+  // route since the addon stopped handing Kodi the plugin's playlist; it is still required and checked, so the same
+  // answers are accepted as before.
   if (!IsValidTimeshiftPort(httpPort) || !IsValidTimeshiftRoute(playlistRoute))
   {
     error = "timeshift_buffer plugin response had an invalid http_port/playlist_route";
@@ -1335,10 +1348,7 @@ bool DispatcharrClient::CallTimeshiftPluginAction(const std::string& action, con
   // m_liveTimeshiftStream so ReadLiveTimeshiftStream()'s later segment
   // fetches (against segmentBaseUrl, built separately by
   // RefreshLiveManifest() from a different action's response) can reuse
-  // it without needing every action's response to carry it. The URL
-  // assembly itself lives in dispatcharr::BuildTimeshiftPlaylistUrl()
-  // (PluginUrlUtil.h) so it's unit-testable standalone -- see that
-  // function's own comment.
+  // it without needing every action's response to carry it.
   std::string accessToken = FieldOr<std::string>(result, "access_token", "");
   // timeshift_buffer 0.8.19 and later name the manifest route in this answer too, so the cold start's polls ("not
   // ready" until the first segment closes) go to the file server instead of through Dispatcharr's task queue, where
@@ -1357,13 +1367,10 @@ bool DispatcharrClient::CallTimeshiftPluginAction(const std::string& action, con
       m_liveTimeshiftStream.manifestRouteName = std::move(routeName);
     }
   }
-  playlistUrlOut = BuildTimeshiftPlaylistUrl(m_config.host, httpPort, playlistRoute, accessToken);
-
   return true;
 }
 
-bool DispatcharrClient::StartTimeshiftBuffer(const std::string& channelUuid, std::string& playlistUrlOut,
-                                             std::string& error, bool* retryableOut)
+bool DispatcharrClient::StartTimeshiftBuffer(const std::string& channelUuid, std::string& error, bool* retryableOut)
 {
   // Passed through so the plugin's ffmpeg connection (which otherwise
   // looks anonymous and container-local in Dispatcharr's own Stats screen,
@@ -1402,7 +1409,7 @@ bool DispatcharrClient::StartTimeshiftBuffer(const std::string& channelUuid, std
   }();
   if (kodiMajor > 0)
     extraParams["kodi_version"] = kodiMajor;
-  return CallTimeshiftPluginAction("start_buffer", channelUuid, playlistUrlOut, error, extraParams, retryableOut);
+  return CallTimeshiftPluginAction("start_buffer", channelUuid, error, extraParams, retryableOut);
 }
 
 long DispatcharrClient::ShortRequestTimeoutMs() const
@@ -2885,7 +2892,6 @@ bool DispatcharrClient::RefreshInProgressRecordingManifest(InProgressRecordingSt
   // Throttle for the same reason as RefreshLiveManifest(): a tight
   // catch-up-loop/demux-read cycle can call this far more often than the
   // recording could possibly have grown.
-  constexpr auto kMinRefreshInterval = std::chrono::milliseconds(500);
   auto now = std::chrono::steady_clock::now();
   // The throttle check itself lives in dispatcharr::ShouldThrottleRefresh()
   // (Staleness.h) so it's unit-testable standalone -- see that function's
@@ -3492,14 +3498,11 @@ int DispatcharrClient::ReadInProgressRecordingStreamImpl(InProgressRecordingStre
     if (st.finished)
       return 0; // genuine EOF -- the recording is done and we're at its true end
 
-    constexpr int kCatchUpSleepMs = 250;
-
     // Same seek-probe-vs-genuine-catch-up distinction as
     // ReadLiveTimeshiftStream() -- see its own comment for the full
     // reasoning (confirmed live there; the same generic Kodi/ffmpeg
     // seek-probing behaviour applies here, since this uses the same
     // native-demuxer mechanism).
-    constexpr auto kSeekProbeWindow = std::chrono::milliseconds(800);
     bool likelySeekProbe = IsLikelySeekProbe(st.position, st.lastShortGiveUpPosition, st.lastSeekTime,
                                              std::chrono::steady_clock::now(), kSeekProbeWindow);
 
@@ -3610,7 +3613,6 @@ int DispatcharrClient::ReadInProgressRecordingStreamImpl(InProgressRecordingStre
     // `attempt` counts only the 401 key recovery below; a transient failure (server unreachable, a gateway error)
     // retries within a budget, inside this one call, instead of failing the read -- see
     // dispatcharr::IsTransientReadFailure() for why it is not handed back in slices (nor is the tail wait above).
-    constexpr std::chrono::milliseconds kTransientReadBudget{20000};
     const auto readStart = std::chrono::steady_clock::now();
     int transientFailures = 0;
     for (int attempt = 0; attempt < 2;)
@@ -3696,6 +3698,7 @@ int DispatcharrClient::ReadInProgressRecordingStreamImpl(InProgressRecordingStre
         kodi::Log(ADDON_LOG_ERROR,
                   "pvr.dispatcharr-unofficial: out of memory reading a %lld-byte in-progress recording segment",
                   static_cast<long long>(segByteSize));
+        curl_slist_free_all(headers);
         return 0;
       }
       FixedBufferSink sink{fetchedBytes.data(), static_cast<unsigned int>(segByteSize), 0};
@@ -4148,7 +4151,6 @@ int DispatcharrClient::ReadRecordingStreamImpl(RecordingStreamState& st, uint8_t
   // by another install regenerating it, so retry once after a self-heal.
   // `attempt` counts only the 401 key recovery below; a transient failure retries within the budget instead, inside
   // this one call (see dispatcharr::IsTransientReadFailure() for why).
-  constexpr std::chrono::milliseconds kTransientReadBudget{20000};
   const auto readStart = std::chrono::steady_clock::now();
   int transientFailures = 0;
   for (int attempt = 0; attempt < 2;)
@@ -4410,7 +4412,6 @@ bool DispatcharrClient::RefreshLiveManifest(bool force, std::string& error, bool
     // could possibly have grown -- segment_seconds is typically several real seconds, so refetching more than
     // a couple of times a second just adds load without finding anything new. The check itself lives in
     // dispatcharr::ShouldThrottleRefresh() (Staleness.h, shared with RefreshInProgressRecordingManifest()).
-    constexpr auto kMinRefreshInterval = std::chrono::milliseconds(500);
     if (ShouldThrottleRefresh(force, m_liveTimeshiftStream.lastManifestFetch, now, kMinRefreshInterval))
       return true;
     // Stamped on the attempt, not on success: a failed fetch (a 429, a timeout) used to leave it untouched, so every
@@ -4699,13 +4700,12 @@ bool DispatcharrClient::OpenLiveTimeshiftStream(const std::string& channelUuid, 
   // mid-teardown for the quick same-channel reopen (fifteenth hardening sweep).
   constexpr int kStartBufferRetryableMaxAttempts = 20;
   constexpr int kStartBufferRetrySleepMs = 500;
-  std::string unusedPlaylistUrl;
   bool started = false;
   bool lastAttemptRetryable = false;
   for (int attempt = 0; attempt < kStartBufferRetryableMaxAttempts; ++attempt)
   {
     bool retryable = false;
-    if (StartTimeshiftBuffer(channelUuid, unusedPlaylistUrl, error, &retryable))
+    if (StartTimeshiftBuffer(channelUuid, error, &retryable))
     {
       started = true;
       break;
@@ -5214,8 +5214,6 @@ int DispatcharrClient::ReadLiveTimeshiftStreamOnce(uint8_t* buffer, unsigned int
   bool gaveUpOnSeekProbe = false;
   if (m_liveTimeshiftStream.position >= m_liveTimeshiftStream.totalBytes)
   {
-    constexpr int kCatchUpSleepMs = 250;
-
     // A read landing at the tail shortly after a seek is far more likely
     // to be one of ffmpeg's own internal probes (its generic mpegts seek
     // does a real multi-step search, confirmed live via SeekLiveTimeshiftStream
@@ -5237,7 +5235,6 @@ int DispatcharrClient::ReadLiveTimeshiftStreamOnce(uint8_t* buffer, unsigned int
     // this *exact* position, it's not a fresh probe candidate anymore --
     // escalate to the full budget rather than repeating the short one
     // indefinitely against the same stuck position.
-    constexpr auto kSeekProbeWindow = std::chrono::milliseconds(800);
     bool likelySeekProbe =
         IsLikelySeekProbe(m_liveTimeshiftStream.position, m_liveTimeshiftStream.lastShortGiveUpPosition,
                           m_liveTimeshiftStream.lastSeekTime, std::chrono::steady_clock::now(), kSeekProbeWindow);

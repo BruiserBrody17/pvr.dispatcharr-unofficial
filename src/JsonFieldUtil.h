@@ -42,11 +42,14 @@ namespace dispatcharr
 // to the plain `get<T>()` below unchanged.
 template <typename T> T FieldOr(const nlohmann::json& item, const char* key, T defaultValue)
 {
-  if (!item.contains(key) || item[key].is_null())
+  // One lookup: contains() and two operator[] calls were three (half of a channel's parse time). find() on a
+  // non-object answers end(), as contains() answered false.
+  const auto it = item.find(key);
+  if (it == item.end() || it->is_null())
     return defaultValue;
   try
   {
-    const nlohmann::json& value = item[key];
+    const nlohmann::json& value = *it;
     if constexpr (std::is_integral<T>::value)
     {
       if (value.is_number_float())

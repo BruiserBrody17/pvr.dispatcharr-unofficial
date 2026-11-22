@@ -70,7 +70,7 @@ pulled out of `WebSocketClient.cpp`/`DispatcharrClient.cpp`
 specifically so this small,
 widely-used logic (Base64/lowercasing, the IPv6-literal-bracketing
 `FormatHostForUrl()` every "host:port" URL/Host header this addon
-builds shares (`DispatcharrClient::BaseUrl()`, `BuildTimeshiftPlaylistUrl()`/
+builds shares (`DispatcharrClient::BaseUrl()`,
 `BuildTimeshiftSegmentBaseUrl()` in `PluginUrlUtil.h`, and
 `BuildWebSocketHandshakeRequest()`'s own `Host:` header in
 `WebSocketHandshake.h`), Dispatcharr's own date-time
@@ -1085,6 +1085,10 @@ one carrying the start token.
 
 ### `PluginUrlUtil`
 
+2026-11-22: the playlist URL builder and its five tests were removed (the 2026-11-22 refactoring sweep): the
+only caller, `DispatcharrClient::StartTimeshiftBuffer()`, handed the URL to `OpenLiveTimeshiftStream()`, which discarded
+it. The port-is-used case moved to `BuildTimeshiftSegmentBaseUrl()`'s tests, which already covered the IPv6 brackets.
+
 2026-11-04: `BuildTimeshiftSegmentUrl()` builds the live segment URL with the buffer's token and `&viewer_id=<id>`
 (`docs/CLOSED_ITEMS.md`'s "timeshift_buffer: a stop from the last listed viewer ends a buffer another viewer is still
 reading"). Unit-tested: the token and the id are both carried, the redacted form replaces only the token, and an empty id
@@ -1958,7 +1962,9 @@ each committed independently based on its own fetch's own success --
 `GetTimersAmount()`/`GetTimers()` now gate only on
 `m_seriesRulesCachedAt` (recurring rules stay best-effort, exactly as
 before pass 40), matching the same channels-vs-groups split
-`m_groupsLoadedAt` already established one pass earlier.
+`m_groupsLoadedAt` already established one pass earlier. (The
+recurring-rules timestamp, written but never read, was removed on
+2026-11-22.)
 `GetEPGForChannel()` also gained the same `HasNeverLoadedSuccessfully()`
 guard (added 2026-09-27, a 43rd-pass audit, fixing a real, confirmed
 bug found via a project-wide review, confirmed against Kodi's own real

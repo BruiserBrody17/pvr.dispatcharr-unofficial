@@ -6,6 +6,94 @@
 
 ### Fixed
 
+#### An out-of-memory in-progress segment read leaks its request header list
+
+**Opened 2026-11-22, from the 2026-11-22 refactoring and optimization sweep; LOW (negligible).**
+`ReadInProgressRecordingStreamImpl()` builds the `X-API-Key` header list before allocating the segment buffer, and the
+`bad_alloc` return in between skips the one `curl_slist_free_all()`, so each out-of-memory segment read leaks one small
+list when an API key is set. Fix: free it on that return (or an RAII holder, as the HEAD refactor below proposes).
+
+**Fixed 2026-11-22 (branch `addon-tier1-tidy`).** The `bad_alloc` return frees the list. Not reproduced (it needs an
+allocation failure on the read thread); the change is the one call.
+
+#### The XMLTV parser copies the whole guide before parsing it
+
+**Opened 2026-11-22, from the 2026-11-22 refactoring and optimization sweep; memory, measured.** `XmlTvParser::Parse()`
+uses pugixml's `load_buffer`, which copies the document before building the DOM, though the caller's string
+(`EnsureEpgLoaded()`) is a local not read again. That is the step the comment there names as where a large guide runs
+out of memory on a constrained or 32-bit address space. Proposal: a consuming overload using `load_buffer_inplace`, the
+const one kept as a copying wrapper for the tests, the caller passing `std::move`. Prototype: peak RSS about 15% lower
+for a large guide, identical output, time unchanged. Test: the in-place overload gives the same map for a document
+with entities and CDATA.
+
+**Fixed 2026-11-22 (branch `addon-tier1-tidy`).** `XmlTvParser::Parse()` has a consuming overload that parses with
+pugixml's `load_buffer_inplace`; the const one copies and calls it, and `EnsureEpgLoaded()` passes `std::move(xml)`.
+Tests: the in-place parse gives the same entries as a copy for a document with entities, a character reference and
+CDATA (the parts pugixml rewrites in its buffer), and reports a malformed document the same way. The glue scenarios
+(CI) load guides through it.
+
+**Live-checked 2026-11-22 on Kodi 22.0 RC2 (Linux)** with a large guide from a real Dispatcharr 0.34.1, the same
+profile restored before each run: Kodi's peak resident memory fell by about a twelfth from a build of `Piers` to the
+branch, the guide loading at the same point (27 s and 29 s after start). Titles with `&` and with non-ASCII characters
+matched the server's XMLTV.
+
+#### `FieldOr()` looks each JSON key up three times
+
+**Opened 2026-11-22, from the 2026-11-22 refactoring and optimization sweep; optimization, measured.** `FieldOr()`
+(`JsonFieldUtil.h`) does `contains(key)`, then `item[key].is_null()`, then `item[key]` again for every field read. One
+`find()` (which returns `end()` on a non-object, as `contains` is false today) halves extraction: `ParseChannelJson()`
+x5000 11.5 ms to 5.9 ms, `ParseRecordingFields()` x2000 5.3 ms to 3.7 ms. Small next to the JSON parse and the fetch,
+but a four-line change.
+
+**Fixed 2026-11-22 (branch `addon-tier1-tidy`).** One `find()`, `*it` as the value. New test: the default for an
+item that is an array, a string, a number or null.
+
+#### The old guide, channel list and caches are freed while `m_dataMutex` is held
+
+**Opened 2026-11-22, from the 2026-11-22 refactoring and optimization sweep; lock scope, measured.** `EnsureEpgLoaded()`
+replaces `m_epgByChannelNumber` by move-assignment inside the `m_dataMutex` section, so the old guide's entries are
+destroyed under the lock every channel switch, `IsEPGTagPlayable()` and stream open also take; `EnsureChannelsLoaded()`
+`clear()`s it there on a renumbering. Measured with the real `EpgEntry`: 11.7 ms at 80,000 entries, 66 ms at 400,000,
+312 ms at 1,500,000; a `swap` with a local declared outside the locked block takes microseconds and readers see the same
+states. The same shape, smaller, for the channel, group, recording and rule caches.
+
+**Fixed 2026-11-22 for the guide (branch `addon-tier1-tidy`), the measured case.** `EnsureEpgLoaded()` swaps the new
+guide in under the lock and frees the old one after it, and `EnsureChannelsLoaded()`'s renumbering branch swaps it into a
+local destroyed outside the lock; readers see the same states as before. The channel, group, recording and rule
+caches were left as they are: thousands of small entries at most, and each changed lock section is untested-side code.
+Checked by the glue scenarios (CI), which load and reload guides and renumber channels.
+
+**Live-checked 2026-11-22 on Kodi 22.0 RC2 (Linux) against a real Dispatcharr 0.34.1**, the branch's CI build against
+one of the same source as `Piers`: two EPG refreshes were triggered on the server and the addon replaced its guide
+while a script changed channels every 40 s for 10 minutes; all 15 changes, one of them 5 s after the replacement,
+played within 4.3-5.5 s and the position never dropped out.
+
+#### Dead and duplicated definitions in the addon
+
+**Opened 2026-11-22, from the 2026-11-22 refactoring and optimization sweep; dead code.** Each checked with a grep
+of `src/`:
+- `m_recurringRulesCachedAt` is written in `EnsureTimerRulesLoaded()` and `InvalidateAndTriggerTimerUpdate()` and never
+  read (staleness is decided from `m_seriesRulesCachedAt`, the Timers list gated on `m_seriesRulesEverLoaded`), and
+  `m_recurringRulesGeneration` exists only to guard that write. Both go, with the header comment that presents them
+  as load-bearing.
+- The live-timeshift mode constants are defined twice, as `PVRDispatcharr` statics and in `StreamPropertyUtil.h`; the
+  class copies shadow the namespace ones in member functions that also call helpers using the namespace ones. Keep
+  the namespace copy and move the "why value 1 is unused" comment beside it.
+- `StartTimeshiftBuffer()` returns a playlist URL its only caller, `OpenLiveTimeshiftStream()`, discards, and
+  `CallTimeshiftPluginAction()` takes an action string with one possible value. Fold the second into the first, drop
+  the out-parameter, keep the `http_port`/`playlist_route` answer validation.
+- Five stream tuning constants are each defined twice as function locals with the same value
+  (`kTransientReadBudget`, `kMinRefreshInterval`, `kCatchUpSleepMs`, `kSeekProbeWindow`, `kColdStartSleepMs`), one
+  per stream path; one definition each.
+
+**Fixed 2026-11-22 (branch `addon-tier1-tidy`).** The recurring-rules timestamp and generation are gone (the header
+comment now says only the series rules decide staleness, and why); the live-timeshift mode constants live only in
+`StreamPropertyUtil.h`, with the "value 1" history beside them; `StartTimeshiftBuffer()` and `CallTimeshiftPluginAction()`
+no longer return a playlist URL, and the URL builder and its five tests went with it (`http_port` and `playlist_route`
+are still required and checked, so the same answers are accepted; the two functions stay separate, as their header
+comment explains); `kMinRefreshInterval`, `kCatchUpSleepMs`, `kSeekProbeWindow` and `kTransientReadBudget` are defined
+once at file scope. The two `kColdStartSleepMs` copies were left: each pairs with its own attempt count (90 for an
+in-progress recording, 30 or 60 for a live buffer), so they are two budgets, not one value.
 #### `recording_edl`'s orphaned-sidecar scrub re-lists the directory for every sidecar
 
 **Opened 2026-11-22, from the 2026-11-22 refactoring and optimization sweep; optimization, measured.**

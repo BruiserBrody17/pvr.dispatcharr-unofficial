@@ -443,15 +443,14 @@ public:
   // Starts (or, if already running, confirms) a server-side rolling live
   // buffer for a channel via this addon's companion Dispatcharr plugin
   // (dispatcharr-plugin/timeshift_buffer/ in this repo -- not built into
-  // Dispatcharr itself, must be installed and enabled separately). Returns
-  // a fully-qualified URL to the buffer's rolling HLS playlist, built from
-  // this client's own configured host plus the port/path the plugin
-  // reports back for its own file server -- deliberately always http://
-  // regardless of the use_https setting, since the plugin's minimal file
-  // server has no TLS of its own and isn't assumed to sit behind whatever
-  // reverse proxy/TLS termination the main API port might (see
-  // docs/API_NOTES.md for the limitation this implies if your setup splits
-  // those differently). Requires the Dispatcharr account this addon is
+  // Dispatcharr itself, must be installed and enabled separately), and
+  // keeps the buffer's access token (and, from timeshift_buffer 0.8.19, its
+  // file-server route) for the reads that follow. The file server is always
+  // reached over http:// regardless of the use_https setting, since the
+  // plugin's minimal file server has no TLS of its own and isn't assumed to
+  // sit behind whatever reverse proxy/TLS termination the main API port
+  // might (see docs/API_NOTES.md for the limitation this implies if your
+  // setup splits those differently). Requires the Dispatcharr account this addon is
   // configured with to be an admin account -- confirmed against
   // Dispatcharr's own source (apps/accounts/permissions.py) that the
   // plugin run endpoint requires IsAdmin (user_level >= 10) for POST, not
@@ -467,8 +466,7 @@ public:
   // _stop_ffmpeg's own ~2s SIGTERM deadline plus file removal), but a
   // caller opening the same channel inside it used to get a hard,
   // non-retried failure.
-  bool StartTimeshiftBuffer(const std::string& channelUuid, std::string& playlistUrlOut, std::string& error,
-                            bool* retryableOut = nullptr);
+  bool StartTimeshiftBuffer(const std::string& channelUuid, std::string& error, bool* retryableOut = nullptr);
   // Tells the plugin this specific viewer (m_liveTimeshiftStream.viewerId)
   // is done with the channel's buffer -- NOT an unconditional stop. The
   // plugin reference-counts viewers per buffer (registered by
@@ -1357,7 +1355,8 @@ private:
                         long* httpStatusOut = nullptr, long timeoutMsOverride = 0);
 
   // Calls the timeshift_buffer plugin's run/ endpoint for `action` and
-  // unwraps a {status, http_port, playlist_route} response shape. Only
+  // unwraps a {status, http_port, playlist_route} response shape, storing
+  // the buffer's access token and, from 0.8.19, its manifest route. Only
   // StartTimeshiftBuffer() uses this now (SnapshotTimeshiftBuffer(), the
   // other original caller, was removed once server-side timeshift stopped
   // using STREAMURL+ffmpegdirect -- see docs/TIMESHIFT.md). Left as its own
@@ -1371,8 +1370,8 @@ private:
   // own fatalOut already uses for "fatal" -- see StartTimeshiftBuffer()'s
   // own comment for why this exists (a caller opening a channel while its
   // buffer is mid-teardown gets this instead of a permanent failure).
-  bool CallTimeshiftPluginAction(const std::string& action, const std::string& channelUuid, std::string& playlistUrlOut,
-                                 std::string& error, const nlohmann::json& extraParams, bool* retryableOut = nullptr);
+  bool CallTimeshiftPluginAction(const std::string& action, const std::string& channelUuid, std::string& error,
+                                 const nlohmann::json& extraParams, bool* retryableOut = nullptr);
 
   Config m_config;
   // Guards only m_config.apiKey -- every other Config field is set once in

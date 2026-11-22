@@ -15,6 +15,7 @@ docs/BUILDING.md|function|target_link_libraries
 docs/CATCHUP.md|setting|tv_archive_duration
 docs/CLOSED_ITEMS.md|function|ADDONBASE_CreateInstance
 docs/CLOSED_ITEMS.md|function|AbortDemux
+docs/CLOSED_ITEMS.md|function|BuildTimeshiftPlaylistUrl
 docs/CLOSED_ITEMS.md|function|CanExtract
 docs/CLOSED_ITEMS.md|function|CloseFile
 docs/CLOSED_ITEMS.md|function|CloseInProgressRecordingStream

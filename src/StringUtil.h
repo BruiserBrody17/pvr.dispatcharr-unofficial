@@ -37,7 +37,7 @@ std::string ToLower(std::string s);
 // colon, so detecting one by the presence of ':' is sufficient to tell
 // the two apart; already-bracketed input (starts with '[') is returned
 // unchanged rather than double-wrapped. Shared by every "host:port" URL
-// this addon builds: DispatcharrClient::BaseUrl(), BuildTimeshiftPlaylistUrl()/
+// this addon builds: DispatcharrClient::BaseUrl(),
 // BuildTimeshiftSegmentBaseUrl() (PluginUrlUtil.h), and
 // BuildWebSocketHandshakeRequest()'s own Host: header (WebSocketHandshake.h).
 std::string FormatHostForUrl(const std::string& host);

@@ -201,7 +201,7 @@ bool WebSocketClient::Connect(const std::string& host, int port, bool useTls, co
   // FormatHostForUrl() brackets a bare IPv6 literal (StringUtil.h) -- the
   // same fix already applied to every other host:port URL/Host header
   // this addon builds (DispatcharrClient::BaseUrl(),
-  // BuildTimeshiftPlaylistUrl()/BuildTimeshiftSegmentBaseUrl(),
+  // BuildTimeshiftSegmentBaseUrl(),
   // BuildWebSocketHandshakeRequest()'s own Host: header below) had missed
   // this one: curl can't parse "http://::1:9191/" back into an address
   // and a port.

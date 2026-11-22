@@ -19,6 +19,17 @@ TEST_CASE("FieldOr returns the default when the key is absent", "[JsonFieldUtil]
   CHECK(FieldOr<std::string>(item, "logo_id", "fallback") == "fallback");
 }
 
+TEST_CASE("FieldOr returns the default when the item is not an object", "[JsonFieldUtil]")
+{
+  // An array, a string, a number or null where an object was expected: a server answer of the wrong shape.
+  for (const nlohmann::json& item :
+       {nlohmann::json::array({1, 2}), nlohmann::json("Channel A"), nlohmann::json(7), nlohmann::json(nullptr)})
+  {
+    CHECK(FieldOr<int>(item, "channel_number", -1) == -1);
+    CHECK(FieldOr<std::string>(item, "name", "fallback") == "fallback");
+  }
+}
+
 TEST_CASE("FieldOr returns the default for an explicit JSON null, not throw", "[JsonFieldUtil]")
 {
   // The exact documented case this exists for: Django REST Framework
