@@ -27,23 +27,21 @@ case $V in
 esac
 O=$ROOT/build-glue/$V; mkdir -p "$O/obj"
 # A stale object left by an earlier build would be linked in if its source failed to compile this time.
-rm -f "$O"/obj/*.o
+rm -f "$O"/obj/*.o "$O"/*.o
 INC=(-I"$KI" -I"$DEPS/json-src/single_include" -I"$DEPS/pugixml-src/src" -I"$ROOT/src")
 CXX=(g++ -std=c++17 "${FLAGS[@]}" "${INC[@]}")
-# addon.cpp registers the real addon entry point, which the drivers replace.
-SRCS=()
-for f in "$ROOT"/src/*.cpp; do [ "${f##*/}" = addon.cpp ] || SRCS+=("$f"); done
-# shellcheck disable=SC2016 # the inner bash expands them, once per source file
-printf '%s\0' "${SRCS[@]}" | xargs -0 -P"$(nproc)" -I{} bash -c \
-  'src=$1 o=$2; shift 2; n=$(basename "$src" .cpp); "$@" -c "$src" -o "$o/obj/$n.o" || { echo "FAILED $n"; exit 255; }' \
-  _ {} "$O" "${CXX[@]}"
-g++ -std=c++17 "${FLAGS[@]}" -c "$DEPS/pugixml-src/src/pugixml.cpp" -o "$O/obj/pugixml.o"
+# addon.cpp registers the real addon entry point, which the drivers replace. Every object compiles in one parallel
+# pool, as source/output pairs; the drivers and stubs go beside obj/, which holds what both harnesses link.
+UNITS=()
+for f in "$ROOT"/src/*.cpp; do [ "${f##*/}" = addon.cpp ] || UNITS+=("$f" "$O/obj/$(basename "$f" .cpp).o"); done
+UNITS+=("$DEPS/pugixml-src/src/pugixml.cpp" "$O/obj/pugixml.o")
+for f in stream_driver kodi_stub pvr_driver pvr_stub; do UNITS+=("$HERE/$f.cpp" "$O/$f.o"); done
+# shellcheck disable=SC2016 # the inner bash expands them, once per source/output pair
+printf '%s\0' "${UNITS[@]}" | xargs -0 -n2 -P"$(nproc)" bash -c \
+  'src=${*: -2:1} o=${*: -1}; set -- "${@:1:$#-2}"; "$@" -c "$src" -o "$o" || { echo "FAILED ${src##*/}"; exit 255; }' \
+  _ "${CXX[@]}"
 OBJS=()
 for f in "$O"/obj/*.o; do [ "${f##*/}" = PVRDispatcharr.o ] || OBJS+=("$f"); done
-"${CXX[@]}" -c "$HERE/stream_driver.cpp" -o "$O/stream_driver.o"
-"${CXX[@]}" -c "$HERE/kodi_stub.cpp" -o "$O/kodi_stub.o"
 g++ "${FLAGS[@]}" -o "$O/stream_harness" "$O/stream_driver.o" "$O/kodi_stub.o" "${OBJS[@]}" -lcurl -lpthread
-"${CXX[@]}" -c "$HERE/pvr_driver.cpp" -o "$O/pvr_driver.o"
-"${CXX[@]}" -c "$HERE/pvr_stub.cpp" -o "$O/pvr_stub.o"
 g++ "${FLAGS[@]}" -o "$O/pvr_harness" "$O/pvr_driver.o" "$O/pvr_stub.o" "$O"/obj/*.o -lcurl -lpthread
 echo "built $O/stream_harness and $O/pvr_harness"
