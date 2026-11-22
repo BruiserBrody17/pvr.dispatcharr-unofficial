@@ -112,6 +112,17 @@ to the addon. **What would settle it:** if it happens again, take a gdb backtrac
 (as was done for the GUI deadlock under "Upstream ... or documentation accuracy") rather than only the wait channels;
 a stack outside the addon makes it a Kodi 22 report, one inside it makes it a bug here.
 
+**Not reproduced in 24 more tries, 2026-11-22, Kodi 22.0 RC2 on the same Linux client with the CI build of `Piers`
+`2eef041`.** The tries were a real in-progress recording opened over JSON-RPC, played until its position advanced, then
+stopped: 18 times in one Kodi session (alternately about 25 s in and after a seek to the tail), and 6 times after a
+fresh start on a restored profile (the open about 40 s after launch, right after the guide load), each stop followed by
+90 s or 4 minutes of watching. A watcher sampled the main thread's CPU time and wait channel every second and kept an
+`XBMC.GetInfoLabels` probe (which needs the UI thread) going over JSON-RPC, set to take a gdb backtrace of every thread
+if a probe went 12 s unanswered. It never fired: the main thread never went 3 s without CPU time, and the slowest
+answer was about 1.5 s, just after a stop. gdb does not need root for this: on the client it attaches to the Flatpak's
+`kodi.bin` from outside the sandbox, as the same user, with `set sysroot /proc/<pid>/root` for symbols. Still open,
+since one sighting is not explained; the watcher is the way to catch it if it happens again.
+
 ### Fix known, not yet done
 
 #### A cold open of an in-progress recording can block for many minutes while segment probes hang
