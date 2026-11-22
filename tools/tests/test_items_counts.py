@@ -37,6 +37,13 @@ def _table() -> dict[tuple[str, str], int]:
     return {(kind, name): int(n) for kind, name, n in _TABLE_ROW.findall(OPEN_ITEMS.read_text(encoding="utf-8"))}
 
 
+def test_table_names_each_section_once():
+    # _table() keys rows by section, so a second row for one section (a stale count left beside the new one, as on
+    # 2026-11-22) was silently dropped and every other check here still passed.
+    rows = [(kind, name) for kind, name, _ in _TABLE_ROW.findall(OPEN_ITEMS.read_text(encoding="utf-8"))]
+    assert len(rows) == len(set(rows)), sorted({row for row in rows if rows.count(row) > 1})
+
+
 def test_open_table_matches_open_entries():
     actual = _entries_per_section(OPEN_ITEMS.read_text(encoding="utf-8"), "Open")
     table = {name: n for (kind, name), n in _table().items() if kind == "Open"}

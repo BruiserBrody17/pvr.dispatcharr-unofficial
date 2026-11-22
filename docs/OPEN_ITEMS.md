@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**34 open, 453 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**35 open, 453 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -24,6 +24,7 @@ confirmed. The open ones came from:
 - Eleven from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
   against the code), in a section of their own at the end of the list; nine more (the three CI test-speed items, the
   `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day.
+- One from that sweep's 2026-11-22 live checks on Kodi 22: a single four-minute stall of Kodi's main thread.
 
 Nothing is left from the 2026-10-18 read-only audit of the whole project (28 findings), from the 2026-10-23 sweep
 (five read-only reviews by area, 17 findings, the last fixed on 2026-11-04), from the 2026-10-24 sweep
@@ -36,7 +37,7 @@ the design question on 2026-11-15, the other seven on 2026-11-16).
 
 | Section | Entries |
 |---|---|
-| Open: Needs a live check | 1 |
+| Open: Needs a live check | 2 |
 | Open: Fix known, not yet done | 7 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 0 |
@@ -44,7 +45,6 @@ the design question on 2026-11-15, the other seven on 2026-11-16).
 | Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 5 |
-| Open: Refactoring and optimization | 15 |
 | Open: Refactoring and optimization | 11 |
 | Closed (in CLOSED_ITEMS.md): Fixed | 398 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 45 |
@@ -99,6 +99,18 @@ format setting; if it is added, the fork commit needs the tests updated (the sig
 taught about HLS (it takes the 302 as a final answer), the setting hidden in Server-side mode, and a decision on making
 `inputstream.ffmpegdirect` (an optional import) required in Off mode. If the log shows a dropped connection, ffmpeg's
 own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparing with HLS.
+
+#### Kodi 22: the main thread once went quiet for four minutes after an in-progress recording was closed
+
+**Opened 2026-11-22, from the live check of the guide-parsing cleanup (`CLOSED_ITEMS.md`, "The XMLTV parser copies
+the whole guide before parsing it"); seen once on Kodi 22 RC2, not reproduced.** On the Linux test client, right after
+playback of an in-progress recording was stopped, Kodi's main thread logged nothing for about four minutes. Its kernel
+wait channel during the silence was `hrtimer_nanosleep` (asleep, not waiting on a lock), the addon's own threads kept
+working throughout, and no frame on the main thread was in the addon. Two repeats of the same sequence with the same
+build did not show it, and the baseline build was not put through that sequence, so nothing ties it to that change or
+to the addon. **What would settle it:** if it happens again, take a gdb backtrace of every thread while it is quiet
+(as was done for the GUI deadlock under "Upstream ... or documentation accuracy") rather than only the wait channels;
+a stack outside the addon makes it a Kodi 22 report, one inside it makes it a bug here.
 
 ### Fix known, not yet done
 
