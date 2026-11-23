@@ -22,6 +22,13 @@ guaranteed bug):
    other, and neither the "section"-suffixed check above nor check 2 looked
    at them, so a renamed or removed heading left a dangling pointer in a
    comment that nothing flagged (found 2026-10-04, a hardening sweep).
+5. Any mention of a docs/X.md file (or a relative [text](X.md) link from a
+   markdown file) whose file does not exist, over the same files as check 4
+   plus the README files. Checks 1 and 4 skip a citation whose target file is
+   missing (there are no headings to compare), so a renamed or removed doc
+   left every mention of it dangling unseen (found 2026-11-21, a bug-hunting
+   sweep: renaming docs/RECORDING_EDL.md left 17 mentions behind and the run
+   still passed).
 
 Baselined against tools/doc_refs_baseline.txt: a first run against docs
 that had never been checked before flagged 76 hits, almost all legitimate
@@ -59,6 +66,8 @@ EXTRA_CITING_FILES = (
     + sorted((REPO_ROOT / "tests" / "glue").glob("*.py"))
     + sorted((REPO_ROOT / "tests" / "glue").glob("*.sh"))
 )
+# The user-facing READMEs point at docs/TROUBLESHOOTING.md and friends; only the file check (5) reads them.
+README_FILES = [REPO_ROOT / "README.md"] + sorted((REPO_ROOT / "dispatcharr-plugin").glob("*/README.md"))
 SRC_DIR = REPO_ROOT / "src"
 PLUGIN_FILES = sorted((REPO_ROOT / "dispatcharr-plugin").glob("*/plugin.py"))
 SETTINGS_XML = REPO_ROOT / "pvr.dispatcharr-unofficial" / "resources" / "settings.xml"
@@ -74,6 +83,10 @@ POSSESSIVE_CITATION_RE = re.compile(r'`?docs/(\w+\.md)`?(?:\'s(?:\s+own)?|,|:)\s
 # common citation form within docs/ itself (no "docs/" prefix needed
 # there), not just "docs/X.md" written out in prose.
 DOC_FILE_REF_RE = re.compile(r"docs/(\w+\.md)|\]\((\w+\.md)\)")
+# For check 5: a docs/X.md mention that is this repo's own (optionally reached through ../), not the tail of a URL or of
+# another project's path ("github.com/.../docs/X.md"), and a relative markdown link to a local .md file.
+DOC_FILE_MENTION_RE = re.compile(r"(?<![\w/.-])(?:\.\./)*docs/(\w+\.md)")
+MARKDOWN_MD_LINK_RE = re.compile(r"\]\(((?:\.\./)*\w+\.md)(?:#[^)\s]*)?\)")
 FUNCTION_REF_RE = re.compile(r"`([A-Za-z_][A-Za-z0-9_:]*)\(\)`")
 SETTING_REF_RE = re.compile(r"`([a-z][a-z0-9_]*_[a-z0-9_]*)`")
 
@@ -81,6 +94,8 @@ SETTING_REF_RE = re.compile(r"`([a-z][a-z0-9_]*_[a-z0-9_]*)`")
 # pointing at "whatever section was already under discussion" rather than
 # naming a real heading -- not a real citation to check.
 GENERIC_TITLES = {"same", "...", "Section Title"}
+# The prose placeholder for "some doc" ("a docs/X.md citation"), not a real file name.
+GENERIC_DOC_FILES = {"X.md"}
 
 HEADING_RE = re.compile(r"^#{1,6}\s+(.*)")
 # This project's docs use a bold-leading paragraph/bullet as a pseudo-
@@ -196,7 +211,7 @@ def check_section_titles() -> list[tuple[str, str]]:
                     continue
                 target_name = (file_match.group(1) or file_match.group(2)) if file_match else last_doc_file
                 target_path = DOCS_DIR / target_name if target_name else doc
-                if not target_path.exists():
+                if not target_path.exists():  # a missing file is check_doc_files()'s finding, reported once there
                     continue
                 if target_path not in heading_cache:
                     heading_cache[target_path] = get_headings(target_path)
@@ -239,7 +254,7 @@ def check_possessive_citations() -> list[tuple[str, str]]:
             if title in GENERIC_TITLES:
                 continue
             target_path = DOCS_DIR / m.group(1)
-            if not target_path.exists():
+            if not target_path.exists():  # reported by check_doc_files()
                 continue
             if target_path not in heading_cache:
                 heading_cache[target_path] = get_headings(target_path)
@@ -248,6 +263,40 @@ def check_possessive_citations() -> list[tuple[str, str]]:
                 key = f"{citing_rel}|possessive|{title}|{target_rel}"
                 message = f'{citing_rel}: cites {target_rel}\'s "{title}", no matching heading found'
                 errors.append((key, message))
+    return errors
+
+
+def check_doc_files() -> list[tuple[str, str]]:
+    """Check 5: every docs/X.md mention and relative .md link must name a file that exists. One finding per citing
+    file and missing target, so the baseline key does not move with line numbers or with how often the file is named."""
+    errors = []
+    seen: set[str] = set()
+    citing_files = (
+        DOC_FILES
+        + [f for f in EXTRA_CITING_FILES + README_FILES if f.exists()]
+        + sorted(SRC_DIR.glob("*.cpp"))
+        + sorted(SRC_DIR.glob("*.h"))
+        + PLUGIN_FILES
+    )
+    for citing in citing_files:
+        citing_rel = rel(citing)
+        text = citing.read_text(encoding="utf-8")
+        targets = [(m.start(), DOCS_DIR / m.group(1)) for m in DOC_FILE_MENTION_RE.finditer(text)]
+        if citing.suffix == ".md":
+            targets += [(m.start(), citing.parent / m.group(1)) for m in MARKDOWN_MD_LINK_RE.finditer(text)]
+        for start, target in sorted(targets, key=lambda t: t[0]):
+            if target.exists() or target.name in GENERIC_DOC_FILES:
+                continue
+            try:
+                target_rel = target.resolve().relative_to(REPO_ROOT.resolve()).as_posix()
+            except ValueError:
+                target_rel = target.as_posix()
+            key = f"{citing_rel}|file|{target_rel}"
+            if key in seen:
+                continue
+            seen.add(key)
+            lineno = text.count("\n", 0, start) + 1
+            errors.append((key, f"{citing_rel}:{lineno}: mentions {target_rel}, which does not exist"))
     return errors
 
 
@@ -317,7 +366,9 @@ def write_baseline(keys: set[str]) -> None:
 
 
 def main() -> int:
-    findings = check_section_titles() + check_possessive_citations() + check_functions() + check_settings()
+    findings = (
+        check_section_titles() + check_possessive_citations() + check_doc_files() + check_functions() + check_settings()
+    )
 
     if "--update-baseline" in sys.argv[1:]:
         write_baseline({key for key, _ in findings})

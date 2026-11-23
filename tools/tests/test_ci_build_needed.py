@@ -31,6 +31,8 @@ _spec.loader.exec_module(gate)
         "FindCURL.cmake",  # the root is on CMAKE_MODULE_PATH
         ".gitattributes",  # line endings in the Windows build's checkout
         ".gitmodules",
+        # the 2026-11-21 sweep's finding: Kodi's addon build harness reads <addon source>/depends
+        "depends/common/curl/curl.txt",
     ],
 )
 def test_a_path_the_build_reads_triggers_it(path):
@@ -52,6 +54,7 @@ def test_a_path_the_build_reads_triggers_it(path):
         "CMakeLists.txt.bak",
         "docs/notes.cmake",  # only the root is on CMAKE_MODULE_PATH
         "packaging/coreelec/.gitattributes",
+        "docs/depends/notes.txt",  # only the root depends/ is read
     ],
 )
 def test_a_path_no_build_step_reads_does_not(path):
