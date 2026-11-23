@@ -163,3 +163,47 @@ TEST_CASE("IndexToArmTrackerAfterMerge never reads an unprobed entry as a failur
   CHECK(IndexToArmTrackerAfterMerge({100, 100, -1, -1}, 2, false, 3) == 2);
   CHECK(IndexToArmTrackerAfterMerge({100, 100, -1, -1}, 2, false, 2) == 4);
 }
+
+TEST_CASE("ShouldProbeNextBatch stops after a failed probe and past the deadline", "[UnprobeableSegment]")
+{
+  CHECK(ShouldProbeNextBatch(false, At(10), At(50)));
+  CHECK_FALSE(ShouldProbeNextBatch(true, At(10), At(50)));  // a later batch could not be merged this refresh
+  CHECK_FALSE(ShouldProbeNextBatch(false, At(50), At(50))); // the open's budget is used up
+  CHECK_FALSE(ShouldProbeNextBatch(false, At(65), At(50)));
+  CHECK(ShouldProbeNextBatch(false, At(100000), Clock::time_point::max())); // no deadline outside an open
+}
+
+TEST_CASE("ProbedPrefixLength ends at the first entry the fan-out never probed", "[UnprobeableSegment]")
+{
+  // Everything to probe was run: the whole probed range.
+  CHECK(ProbedPrefixLength({0, 1, 2, 3}, 4, 4) == 4);
+  CHECK(ProbedPrefixLength({}, 0, 5) == 5); // all five sized from the cache
+  // Entries 0-1 came from the cache, 2-17 were probed, 18 onwards never were.
+  std::vector<size_t> toProbe;
+  for (size_t i = 2; i < 40; ++i)
+    toProbe.push_back(i);
+  CHECK(ProbedPrefixLength(toProbe, 16, 40) == 18);
+  CHECK(ProbedPrefixLength(toProbe, 0, 40) == 2);
+  // The probe-the-leading-one-alone refresh: one entry in range, run.
+  CHECK(ProbedPrefixLength({0}, 1, 1) == 1);
+}
+
+TEST_CASE("A fan-out stopped by its deadline arms the tracker for nothing", "[UnprobeableSegment]")
+{
+  // 16 probed and sized, the rest never probed (-1): reading those as failures would arm the tracker for segment 16,
+  // and the next refresh would probe it alone and merge one segment per refresh (the fifteenth sweep's cascade).
+  std::vector<int64_t> sizes(40, -1);
+  std::vector<size_t> toProbe;
+  for (size_t i = 0; i < 40; ++i)
+    toProbe.push_back(i);
+  for (size_t i = 0; i < 16; ++i)
+    sizes[i] = 100;
+  const size_t merged = CountMergeableSegments(sizes, false);
+  CHECK(merged == 16);
+  CHECK(IndexToArmTrackerAfterMerge(sizes, merged, false, ProbedPrefixLength(toProbe, 16, 40)) == sizes.size());
+  // Stopped by a failure in that batch instead: the failed one is armed.
+  sizes[9] = -1;
+  const size_t merged2 = CountMergeableSegments(sizes, false);
+  CHECK(merged2 == 9);
+  CHECK(IndexToArmTrackerAfterMerge(sizes, merged2, false, ProbedPrefixLength(toProbe, 16, 40)) == 9);
+}

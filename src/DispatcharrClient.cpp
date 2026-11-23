@@ -2838,7 +2838,8 @@ void DispatcharrClient::MaybeSendInProgressHlsKeepAlive(InProgressRecordingStrea
 
 bool DispatcharrClient::RefreshInProgressRecordingManifest(InProgressRecordingStreamState& st, bool force,
                                                            std::string& error, bool* coldStartRetryableOut,
-                                                           bool coldStart)
+                                                           bool coldStart,
+                                                           std::chrono::steady_clock::time_point probeDeadline)
 {
   if (coldStartRetryableOut)
     *coldStartRetryableOut = false;
@@ -3138,9 +3139,32 @@ bool DispatcharrClient::RefreshInProgressRecordingManifest(InProgressRecordingSt
   }
   stateLock.unlock(); // the probes are network calls
   constexpr size_t kMaxConcurrentProbes = 16;
-  RunInBoundedBatches(toProbe.size(), kMaxConcurrentProbes,
-                      [this, &pending, &probedSizes, &toProbe, requestTimeoutMs](size_t k)
-                      { probedSizes[toProbe[k]] = ProbeSegmentByteSize(pending[toProbe[k]].url, requestTimeoutMs); });
+  // No further batch after a failed probe or past the deadline: see dispatcharr::ShouldProbeNextBatch(). A steady-state
+  // refresh runs inside one of Kodi's stream calls (a read, the length, the times), so it gets one short bound of
+  // probing: a cold open its budget cut short against a slow server left the rest of the backlog to the next refresh,
+  // which sized it all in one call (48 s of 4 s HEADs after a 52 s open, found by the branch's review). The first batch
+  // always runs, so a long backlog still merges, a batch or two per refresh.
+  const auto batchDeadline =
+      steadyState ? std::min(probeDeadline, probeStart + std::chrono::milliseconds(ShortRequestTimeoutMs()))
+                  : probeDeadline;
+  std::atomic<bool> anyProbeFailed{false};
+  const size_t probesRun = RunInBoundedBatches(
+      toProbe.size(), kMaxConcurrentProbes,
+      [this, &pending, &probedSizes, &toProbe, &anyProbeFailed, requestTimeoutMs](size_t k)
+      {
+        probedSizes[toProbe[k]] = ProbeSegmentByteSize(pending[toProbe[k]].url, requestTimeoutMs);
+        if (probedSizes[toProbe[k]] <= 0)
+          anyProbeFailed = true;
+      },
+      ThreadSpawner(), [&anyProbeFailed, batchDeadline]()
+      { return ShouldProbeNextBatch(anyProbeFailed.load(), std::chrono::steady_clock::now(), batchDeadline); });
+  const size_t probedPrefix = ProbedPrefixLength(toProbe, probesRun, probeCount);
+  if (probesRun < toProbe.size())
+    kodi::Log(ADDON_LOG_DEBUG,
+              "pvr.dispatcharr-unofficial: in-progress recording %d: probed %zu of %zu new segments, stopping (%s)",
+              recordingId, probesRun, toProbe.size(),
+              anyProbeFailed.load() ? "a probe failed"
+                                    : (steadyState ? "the refresh's time is up" : "the open's time is up"));
   double probeSegmentsSec = std::chrono::duration<double>(std::chrono::steady_clock::now() - probeStart).count();
   stateLock.lock();
   if (!stillSameStream())
@@ -3188,6 +3212,8 @@ bool DispatcharrClient::RefreshInProgressRecordingManifest(InProgressRecordingSt
   }
   size_t mergedCount = CountMergeableSegments(probedSizes, gaveUpOnLeadingSegment);
   size_t failedProbeCount = 0;
+  // Over the whole pending list, including entries this refresh never probed: `finished` below must not go true
+  // while any segment is still unmerged.
   for (size_t i = mergedCount; i < probedSizes.size(); ++i)
   {
     if (probedSizes[i] <= 0)
@@ -3196,7 +3222,7 @@ bool DispatcharrClient::RefreshInProgressRecordingManifest(InProgressRecordingSt
   // The first segment that could not be sized, behind ones that could, is the leading one of the next refresh:
   // arm the tracker for it now, so that refresh probes it alone instead of the whole tail again.
   {
-    const size_t armIndex = IndexToArmTrackerAfterMerge(probedSizes, mergedCount, gaveUpOnLeadingSegment, probeCount);
+    const size_t armIndex = IndexToArmTrackerAfterMerge(probedSizes, mergedCount, gaveUpOnLeadingSegment, probedPrefix);
     if (armIndex < pending.size())
       UpdateUnprobeableSegmentTracker(st.unprobeableSegment, pending[armIndex].url,
                                       /*leadingFailed=*/true, std::chrono::steady_clock::now());
@@ -3397,8 +3423,8 @@ bool DispatcharrClient::OpenInProgressRecordingStream(int recordingId, time_t st
     kodi::Log(ADDON_LOG_DEBUG, "pvr.dispatcharr-unofficial: OpenInProgressRecordingStream: cold-start attempt=%d",
               attempt);
     bool retryable = false;
-    const bool refreshOk =
-        RefreshInProgressRecordingManifest(st, /*force=*/true, error, &retryable, /*coldStart=*/true);
+    const bool refreshOk = RefreshInProgressRecordingManifest(st, /*force=*/true, error, &retryable,
+                                                              /*coldStart=*/true, coldStartBegan + coldStartBudget);
     bool haveSegments = false, finished = false;
     {
       std::lock_guard<std::mutex> stateLock(st.stateMutex);

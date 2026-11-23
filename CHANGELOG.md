@@ -18,6 +18,13 @@ compare against.
   a 32-bit device), and replacing a large guide no longer holds up a channel change or the guide screen for the
   moment it took to free the old one (up to a few hundred milliseconds for a very large guide).
 
+### Fixed
+
+- Opening a recording that is still in progress no longer hangs for minutes when the server stops answering partway
+  through the open (a Wi-Fi drop, a busy or sleeping server), and a slow server no longer makes the open take longer
+  the further the recording has got. It now gives up, or starts playing, within about a minute and a half at the
+  default 30-second timeout. Before, the wait grew with the recording: about half an hour for one an hour in.
+
 ## `recording_edl` [0.2.4] - Unreleased
 
 Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**

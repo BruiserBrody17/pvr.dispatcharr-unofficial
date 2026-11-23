@@ -2389,6 +2389,16 @@ against the same fault: 47 probes of the one segment in 30 s, playback to the re
 `ClampSeekToTail()` (same day, the other open item from those checks): a seek past the tail target lands on it, or on the current position when the reader
 is already past it, so a forward seek at the tail never moves backward (live: 262,144 to 1,310,720 bytes back before, 0 in ten of ten after).
 
+2026-11-23: `ShouldProbeNextBatch()` and `ProbedPrefixLength()` (the 2026-11-21 sweep's MEDIUM, `docs/CLOSED_ITEMS.md`'s "A cold open of an
+in-progress recording can block for many minutes while segment probes hang"): the probe fan-out starts no batch after one with a failed probe or
+past the open's budget, and the tracker is armed only within the entries it probed. Tests: both stop conditions and no deadline; the prefix with
+cache-sized leading entries, nothing run and the leading-alone refresh; a fan-out stopped by its deadline arms nothing (reading its unprobed
+entries as failures would bring back the fifteenth sweep's one-segment-per-refresh cascade) and one stopped by a failure arms the failed entry.
+`RunInBoundedBatches()` (`BoundedParallel`) gained the `keepGoing` check before each batch after the first and returns how many indices ran
+(`tests/test_bounded_parallel.cpp`: asked once per later batch, never before the first; a stop mid-way runs whole batches only). The glue
+harness's `ip_cold_probe_stall hang` and `slow` (CI) and `heads` (by hand) fail on the code before; `slow` also fails on the branch's first
+version, whose steady-state refreshes had no probe deadline (a 48 s length call after the open).
+
 ### `WebSocketClient`
 
 `WebSocketClient` reads now run against absolute deadlines -- one per

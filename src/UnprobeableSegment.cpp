@@ -1,5 +1,7 @@
 #include "UnprobeableSegment.h"
 
+#include <algorithm>
+
 #include "M3u8SegmentParser.h"
 
 namespace dispatcharr
@@ -48,6 +50,17 @@ size_t IndexToArmTrackerAfterMerge(const std::vector<int64_t>& probedSizes, size
   if (leadingGivenUp || mergedCount == 0 || mergedCount >= probedSizes.size() || mergedCount >= probedCount)
     return probedSizes.size();
   return probedSizes[mergedCount] <= 0 ? mergedCount : probedSizes.size();
+}
+
+bool ShouldProbeNextBatch(bool anyProbeFailed, std::chrono::steady_clock::time_point now,
+                          std::chrono::steady_clock::time_point deadline)
+{
+  return !anyProbeFailed && now < deadline;
+}
+
+size_t ProbedPrefixLength(const std::vector<size_t>& toProbe, size_t dispatched, size_t probeCount)
+{
+  return dispatched < toProbe.size() ? std::min(toProbe[dispatched], probeCount) : probeCount;
 }
 
 size_t CountMergeableSegments(const std::vector<int64_t>& probedSizes, bool leadingGivenUp)

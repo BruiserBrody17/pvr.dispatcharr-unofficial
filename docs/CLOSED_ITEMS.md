@@ -6,6 +6,57 @@
 
 ### Fixed
 
+#### A cold open of an in-progress recording can block for many minutes while segment probes hang
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep (six read-only reviews by area, each finding checked against
+the code before it was filed); MEDIUM, reproduced in the glue harness.** On a cold start
+`RefreshInProgressRecordingManifest()` gives each segment HEAD the configured timeout (`requestTimeoutMs` is 0 unless
+`IsInProgressSteadyState()`), and `RunInBoundedBatches()` probes every pending segment 16 at a time with no deadline
+and no early stop. `OpenInProgressRecordingStream()` checks `ColdStartWallClockBudgetMs()` (about 50 s at the default
+timeout) only between refreshes, so one refresh is unbounded. If the server stops answering after the lookup and the
+playlist succeeded (a Wi-Fi gap, a host going dark, a saturated server), the open blocks for ceil(backlog / 16) x the
+timeout. Dispatcharr writes 4 s segments (`-hls_time 4`, `hls_list_size 0`, `apps/channels/tasks.py` in 0.34.1), so a
+recording an hour in has about 900 and blocks for about 28 minutes at the default 30 s timeout, then fails with the
+misleading "recording hasn't produced any segments yet". The probes after the first failed batch are wasted anyway:
+`CountMergeableSegments()` merges only up to the first failure. A reopen seeded from the segment cache probes only
+what the cache does not have. Repro: a fake knob that makes segment HEADs sleep, 200 segments of backlog and a 5 s
+timeout: the open failed after 65.4 s against a 50 s budget, with all 200 HEADs sent, and the overshoot grows with the
+backlog. Fix: stop dispatching batches once one has failed and/or pass a deadline into `RunInBoundedBatches()`;
+possibly give cold-start HEADs the short bound, since a HEAD of a file on disk is cheap even on a slow server.
+
+**Fixed 2026-11-23 (branch `cold-open-probe-deadline`).** The probe fan-out starts no batch after one in which a probe
+failed (only segments before the first failure are merged, so the rest were wasted) and none past the open's own
+wall-clock budget, which the cold-start loop now passes into `RefreshInProgressRecordingManifest()`
+(`ShouldProbeNextBatch()` in `UnprobeableSegment.h`; `RunInBoundedBatches()` gained a check before each batch after the
+first and returns how many indices it ran). The unprobeable-segment tracker is armed only within the entries a refresh
+actually probed (`ProbedPrefixLength()`), so a fan-out cut short by its deadline does not read the unprobed rest as
+failures; `finished` still counts every unmerged entry. Cold-start HEADs keep the configured timeout: a slow server
+must still be able to answer one. Catch2 covers the two helpers and the batch stop. The glue harness's new
+`ip_cold_probe_stall` cold-opens a 400-segment backlog with `TMO=5` (budget 50 s), each mode failing on the code before
+and passing after: `hang` (the server silent after the playlist) 125.2 s and 400 HEADs before, 15.5 s and 16 HEADs
+after, the playlist fetch of the second try timing out (which ends a cold open at once); `heads` (only segment HEADs
+silent) 125.2 s and 400 HEADs before, 38.1 s and 22 HEADs after, opening on the leading segment given up as an empty
+placeholder after five failed refreshes over 30 s (that existing rule, `UnprobeableSegment.h`, was never reached
+before, the first refresh outlasting the budget); `slow` (every HEAD 4 s) opening in 100.3 s with all 400 sized before
+and 52.2 s with 208 after. The branch's review found that the rest then went to the first steady-state refresh, which
+had no deadline and sized all of it inside one length call (48.1 s, measured): a steady-state refresh now probes for at
+most one short bound (the first batch always runs), and `slow` keeps its HEADs slow after the open and polls the
+length, the rest merging 49.2 s after the open with no call over 8.0 s. Accepted limit: a resume to a point the open
+did not size, while those refreshes are still catching up, lands at the end of what is merged; it happens only when the
+budget cut the open short, which before meant waiting out the whole backlog in the open. At the default timeout a try
+that starts just inside the budget can still overrun it by its lookup, playlist and first batch (about 90 s in all when
+the server goes silent mid-open). CI runs `hang` and `slow`.
+
+**Live-checked 2026-11-23 on Kodi 22.0 RC2** (the Linux test client, CI builds of `Piers` and of the branch, the real
+Dispatcharr 0.34.1 behind an HTTP-aware proxy on the client, the default 30 s timeout), cold-opening a disposable
+in-progress recording with a growing backlog while the proxy held the first segment HEAD and every request after it
+(the server going silent after the lookup and the playlist): `Piers` with 218 segments of backlog gave up after 421.8 s,
+logging "no segment after 1 tries and 50s" (one try of seven minutes against the 50 s budget), with 219 HEADs held; the
+branch with 341 gave up after 91.9 s, logging "probed 16 of 341 new segments, stopping (a probe failed)", the second
+try's playlist fetch timing out, with 16 HEADs held. Kodi showed its playback-failed dialog both times. A healthy open
+of the same recording through the proxy played after 3.4 s with no early stop logged. The slow-server case was not
+reproduced live (the glue's `slow` covers it).
+
 #### The release gate follows a symlink to the library `addon.xml` names, but Kodi installs a symlink entry as a text file
 
 **Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, the gate side reproduced with a crafted zip, the Kodi

@@ -1066,6 +1066,11 @@ class H(BaseHTTPRequestHandler):
                     if s >= ip_count():
                         return self.send(404, b"nf")
                     if method == "HEAD":
+                        # ip_head_delay_ms: every segment HEAD answers only after that long (a huge value for a server
+                        # that stopped answering after the lookup and the playlist); clearing it releases those waiting
+                        end = time.time() + ctl_int("ip_head_delay_ms", 0) / 1000.0
+                        while time.time() < end and ctl_int("ip_head_delay_ms", 0):
+                            time.sleep(0.05)
                         hs = ctl_int("ip_head_status", 0)
                         if hs and (CTL["ip_head_seq"] == "" or ctl_int("ip_head_seq") == s):
                             return self.send(hs, b"", head=True)

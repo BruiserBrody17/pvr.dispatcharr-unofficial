@@ -1985,8 +1985,12 @@ private:
   // it was seeded with segments from a previous open of the same recording (dispatcharr::IsInProgressSteadyState()).
   // With two streams of one recording open, one may use the lookup and playlist the other has just fetched
   // (m_inProgressManifestSnapshots), and the sizes it has just probed (m_inProgressSegmentCache).
-  bool RefreshInProgressRecordingManifest(InProgressRecordingStreamState& st, bool force, std::string& error,
-                                          bool* coldStartRetryableOut = nullptr, bool coldStart = false);
+  // `probeDeadline` is the open's own wall-clock budget: no new batch of segment probes starts past it (see
+  // dispatcharr::ShouldProbeNextBatch()). A steady-state refresh bounds its own probing to one short bound.
+  bool RefreshInProgressRecordingManifest(
+      InProgressRecordingStreamState& st, bool force, std::string& error, bool* coldStartRetryableOut = nullptr,
+      bool coldStart = false,
+      std::chrono::steady_clock::time_point probeDeadline = std::chrono::steady_clock::time_point::max());
 
   // Sends the periodic HEAD on the newest known segment that keeps
   // Dispatcharr from removing a finished recording's HLS directory out from
