@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**23 open, 465 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**22 open, 466 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -17,12 +17,12 @@ confirmed. The open ones came from:
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Three from the 2026-11-21 bug-hunting sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
-  each finding checked against the code before it was filed), all LOW, in "Fix known" (two) and "Release, CI and
-  manual testing" (one); its one MEDIUM (a cold open of an in-progress recording blocking while segment probes hang)
-  and its five "Tooling" findings were fixed on 2026-11-23, and the same day its three `timeshift_buffer` findings
-  (the disable race, settings reaching every worker and the README's segment deletion), the EDL fetch's timeout and
-  the series-rule parser's two 0.34 rules.
+- Two from the 2026-11-21 bug-hunting sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
+  each finding checked against the code before it was filed), both LOW, in "Fix known"; its one MEDIUM (a cold open of
+  an in-progress recording blocking while segment probes hang) and its five "Tooling" findings were fixed on
+  2026-11-23, and the same day its three `timeshift_buffer` findings (the disable race, the README's segment deletion
+  and settings reaching every worker), the EDL fetch's timeout, the series-rule parser's two 0.34 rules and the glue
+  fake's manifest route answer.
 - Eleven from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
   against the code), in a section of their own at the end of the list; nine more (the three CI test-speed items, the
   `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day.
@@ -42,12 +42,12 @@ the design question on 2026-11-15, the other seven on 2026-11-16).
 | Open: Fix known, not yet done | 2 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 0 |
-| Open: Release, CI and manual testing | 2 |
+| Open: Release, CI and manual testing | 1 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 11 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 409 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 410 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -161,20 +161,6 @@ channel carrying two audio languages, DVB subtitles and teletext: Server-side mo
 subtitle and teletext, drew the subtitle, and kept it through a 20 s pause, the resume and a 30 s seek back; Off mode
 showed the same streams and drew the subtitle. The burst of "GetEPGForChannel ... server error" lines in the first
 seconds after start is the addon's deliberate answer before the guide has loaded once, and RC1 logs the same.
-
-#### The glue fake answers the manifest route with a 200 "fatal" for a reaped or replaced buffer; the real plugin answers 403
-
-**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (test coverage, not runtime), confirmed by reading both
-and by the plugin's own test.** `tests/glue/fake_dispatcharr.py` serves the manifest route from `live_manifest_answer()`,
-which returns `{"status": "error", "fatal": true}` when `live_fatal` is set or the buffer has been reaped. The real
-`_serve_manifest()` calls `_authorize()` first and answers 403 when there is no state or the token is not the current
-buffer's (`test_http_handler.py::test_the_manifest_route_needs_the_buffers_token`), so the route can never give the
-"replaced" or "no buffer running" fatal answer. `ci.sh`'s "paused viewer whose buffer was replaced, manifest route"
-scenario and the reaped case of `live_fatal_ends` therefore pass on a path that cannot happen; the real sequence is a
-route 403, the fallback `get_live_manifest` action answering fatal, and the route's 10 s back-off. The fallback itself is
-covered (`route_status=503`), so nothing is broken today, but a change that treats a route 403 differently from a 503
-would go untested. Fix: make the fake's route answer 403 for a reaped or replaced buffer, keep the 200 fatal only for
-the dead-ffmpeg case the real route does produce, and run those two scenarios with `plugin_v034_errors=1` too.
 
 ### Upstream (Dispatcharr) or documentation accuracy
 

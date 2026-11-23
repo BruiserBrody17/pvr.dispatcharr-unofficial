@@ -1074,7 +1074,12 @@ route is known and the file server answered within the interval. In the glue har
 action and the route naming the viewer, pauses 12 s with no action and no keep-alive HEAD, then sees the action answer
 while the route answers 503 (one route attempt in 5 s, reads going on) and the polls go back to the route after the
 delay. With an unsafe route name (`manifest_route_name=..%2Fx`) it fails as an older plugin would, every poll on the
-action. CI also runs `live_fatal_ends` (both), `live_paused_replaced` and `live_paused_queue_stall` with the route on.
+action. CI also runs `live_fatal_ends` (both), `live_paused_replaced` and `live_paused_queue_stall` with the route on,
+and `live_fatal_ends behind` and `live_paused_replaced` with the route and 0.34's error replies together. For a buffer
+that is gone (reaped, or replaced by another start: the fake's `live_gone`) the route answers 403 as the real file
+server's token check does, so those runs take the real path: a route 403, the fallback `get_live_manifest` action
+answering fatal (one call each), and the stream ending (2026-11-23; `docs/CLOSED_ITEMS.md`, the entry on the glue
+fake's manifest route answer).
 Since the fake's `start_buffer` names the route too, `live_manifest_route`'s open must poll no action, and
 `live_route_cold_start` (a first segment 6 s late) must make every "not ready" poll on the route (13 in the run, no
 `get_live_manifest`), wait for the segment and read; with the addon's reading of `start_buffer`'s route switched off it
@@ -2580,8 +2585,9 @@ stamps, are Kodi-settings glue and stay untested ("Two small unsynchronised spot
 A fatal live stream answers 0, not -1 (2026-10-20, `docs/CLOSED_ITEMS.md`'s "A live stream marked fatal leaves Kodi
 buffering instead of ending"): Kodi retries a channel's -1 until end of file, so only a 0 ends it. Member state and a
 Kodi notification, so not a unit test: the glue scenario `live_fatal_ends` (in CI, `tail` and `behind`) turns the fake's
-manifest fatal with the reader at the live edge, or behind it with its next segment answering 403, and requires a 0
-within 5 s, a 0 at once on every later read, and exactly one notification about the timeshift buffer (the stream
+manifest fatal with the reader at the live edge, or behind it with the buffer gone (its segments and the manifest
+route answering 403, the action fatal), and requires a 0 within 5 s, a 0 at once on every later read, and exactly one
+notification about the timeshift buffer (the stream
 harness's stub now counts notifications, as the PVR one does).
 
 A recycled live segment (a 404) goes to the bounded retry handler instead of answering 0 (2026-10-29,

@@ -61,6 +61,8 @@ run "live (manifest from the file server)" TMO=30 T=120 -- live_manifest_route
 run "live (buffer dies at the tail, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_fatal_ends tail
 run "live (buffer dies behind the tail, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_fatal_ends behind
 run "live (paused viewer whose buffer was replaced, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_paused_replaced
+run "live (buffer dies behind the tail, manifest route, 0.34 error replies)" TMO=30 T=120 CTL="manifest_route=1&plugin_v034_errors=1" -- live_fatal_ends behind
+run "live (paused viewer whose buffer was replaced, manifest route, 0.34 error replies)" TMO=30 T=120 CTL="manifest_route=1&plugin_v034_errors=1" -- live_paused_replaced
 run "live (paused through a busy task pool, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_paused_queue_stall
 run "live (first segment after 6 s, manifest route)" TMO=30 T=120 -- live_route_cold_start
 run "live (first segment after 25 s, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_late_start

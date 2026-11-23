@@ -683,7 +683,8 @@ static long action_count(const char* action)
 // still sends (GetStreamTimes()) are answered fatal, the resume must end the stream at once, with one notice, without
 // sending the overdue heartbeat that registered the viewer on the replacement. The fake stops answering fatal before
 // the resume, so only the addon's own fatal mark can end it. With the manifest route no heartbeat action is sent at all
-// (the route's polls refresh the viewer), and the fatal answers come from the route.
+// (the route's polls refresh the viewer). The route itself answers 403 to a replaced buffer's token, as the real file
+// server does, so the fatal answer comes from the get_live_manifest action the addon falls back to.
 static void live_paused_replaced(DispatcharrClient& cl)
 {
   std::string err;
@@ -711,7 +712,7 @@ static void live_paused_replaced(DispatcharrClient& cl)
     FAIL("the heartbeat carried access_token %s, not the start_buffer token", heartbeat.dump().c_str());
 
   // Paused: no reads, only the polls, past the 10 s heartbeat interval so the resume's first read would send one.
-  ctl("live_fatal=1");
+  ctl("live_gone=1");
   const long start = ms();
   while (ms() - start < 10500)
   {
@@ -719,7 +720,7 @@ static void live_paused_replaced(DispatcharrClient& cl)
     cl.GetLiveTimeshiftStreamDurationMs();
     sleep_ms(250);
   }
-  ctl("live_fatal=0");
+  ctl("live_gone=0");
   const long heartbeatsBefore = action_count("heartbeat");
   const long notifiesBefore = g_notifyCount;
   const long t0 = ms();
@@ -866,8 +867,10 @@ static void live_edge_queue_stall(DispatcharrClient& cl)
 // on a 0, and treats -1 as a read to try again, so a fatal stream that answered -1 left the player buffering with no
 // message until someone stopped it (seen live on Kodi 22.0 RC1, docs/CLOSED_ITEMS.md). `tail`: the reader is waiting
 // at the live edge when the manifest turns fatal. `behind`: the reader is behind the edge, its next segment answers
-// 403 and the manifest says the buffer is gone, as when the server reaps a buffer during a long pause. Either way the
-// read must answer 0 within a few seconds, every later read must answer 0 at once, and the viewer is told once.
+// 403 and the manifest says the buffer is gone, as when the server reaps a buffer during a long pause (live_gone: the
+// manifest route answers 403 too and only the action says fatal; at the tail ffmpeg died, and the route says so
+// itself). Either way the read must answer 0 within a few seconds, every later read must answer 0 at once, and the
+// viewer is told once.
 static void live_fatal_ends(DispatcharrClient& cl, const std::string& where)
 {
   std::string err;
@@ -891,10 +894,7 @@ static void live_fatal_ends(DispatcharrClient& cl, const std::string& where)
     ctl("live_fatal=1");
   }
   else
-  {
-    ctl("seg_status=403");
-    ctl("live_fatal=1");
-  }
+    ctl("live_gone=1");
   fatalAt = ms();
   int n = 1;
   long zeroAt = -1;
@@ -918,7 +918,7 @@ static void live_fatal_ends(DispatcharrClient& cl, const std::string& where)
       break;
   }
   ctl("live_fatal=0");
-  ctl("seg_status=0");
+  ctl("live_gone=0");
   ctl("live_freeze=0");
   const long notified = g_notifyCount - notifiesBefore;
   std::string message;

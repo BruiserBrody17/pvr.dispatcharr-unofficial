@@ -6,6 +6,32 @@
 
 ### Fixed
 
+#### The glue fake answers the manifest route with a 200 "fatal" for a reaped or replaced buffer; the real plugin answers 403
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (test coverage, not runtime), confirmed by reading both
+and by the plugin's own test.** `tests/glue/fake_dispatcharr.py` serves the manifest route from `live_manifest_answer()`,
+which returns `{"status": "error", "fatal": true}` when `live_fatal` is set or the buffer has been reaped. The real
+`_serve_manifest()` calls `_authorize()` first and answers 403 when there is no state or the token is not the current
+buffer's (`test_http_handler.py::test_the_manifest_route_needs_the_buffers_token`), so the route can never give the
+"replaced" or "no buffer running" fatal answer. `ci.sh`'s "paused viewer whose buffer was replaced, manifest route"
+scenario and the reaped case of `live_fatal_ends` therefore pass on a path that cannot happen; the real sequence is a
+route 403, the fallback `get_live_manifest` action answering fatal, and the route's 10 s back-off. The fallback itself is
+covered (`route_status=503`), so nothing is broken today, but a change that treats a route 403 differently from a 503
+would go untested. Fix: make the fake's route answer 403 for a reaped or replaced buffer, keep the 200 fatal only for
+the dead-ffmpeg case the real route does produce, and run those two scenarios with `plugin_v034_errors=1` too.
+
+**Fixed 2026-11-23 (branch `glue-fake-route-403`).** The fake has a separate knob for a buffer that is gone,
+`live_gone=1` (its state reaped, or its token replaced by another start), and a buffer its idle reaper ended counts as
+gone too: the whole file server, the manifest route and the keep-alive HEAD included, then answers 403, as the real
+`_authorize()` does before anything else, and only the `get_live_manifest` action answers fatal. `live_fatal=1` keeps
+the one case where the route itself answers fatal, a buffer whose ffmpeg died while its state is still there.
+`live_paused_replaced` and `live_fatal_ends behind` (which used `live_fatal` plus a segment 403 before) set
+`live_gone`, and CI runs both a further time with `CTL="manifest_route=1&plugin_v034_errors=1"`. With the route on, the
+fake's counters now show the real sequence in both: the route answering 403 once the buffer is gone, then one
+`get_live_manifest` call answered fatal, and the stream ends as before (a 0 at once on the resume, within 7 ms behind
+the edge, one notice), where the old fake's route answered fatal itself and no action was needed. `live_fatal_ends tail` still gets its fatal
+answer from the route itself (seven route polls, no action). The addon needed no change.
+
 #### Fetching a recording's EDL uses the full request timeout, so a busy 0.34 task pool stalls playback start
 
 **Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (more for `recording_edl` users), timing reproduced
