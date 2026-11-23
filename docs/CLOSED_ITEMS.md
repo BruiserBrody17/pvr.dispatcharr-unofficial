@@ -10452,6 +10452,31 @@ N2+ and confirming Kodi loads it normally despite the blank tag.
 
 ### Closed without a change (refuted, explained or harmless)
 
+#### Kodi 22: the main thread once went quiet for four minutes after an in-progress recording was closed
+
+**Opened 2026-11-22, from the live check of the guide-parsing cleanup (`CLOSED_ITEMS.md`, "The XMLTV parser copies
+the whole guide before parsing it"); seen once on Kodi 22 RC2, not reproduced.** On the Linux test client, right after
+playback of an in-progress recording was stopped, Kodi's main thread logged nothing for about four minutes. Its kernel
+wait channel during the silence was `hrtimer_nanosleep` (asleep, not waiting on a lock), the addon's own threads kept
+working throughout, and no frame on the main thread was in the addon. Two repeats of the same sequence with the same
+build did not show it, and the baseline build was not put through that sequence, so nothing ties it to that change or
+to the addon. **What would settle it:** if it happens again, take a gdb backtrace of every thread while it is quiet
+(as was done for the GUI deadlock under "Upstream ... or documentation accuracy") rather than only the wait channels;
+a stack outside the addon makes it a Kodi 22 report, one inside it makes it a bug here.
+
+**Not reproduced in 24 more tries, 2026-11-22, Kodi 22.0 RC2 on the same Linux client with the CI build of `Piers`
+`2eef041`.** The tries were a real in-progress recording opened over JSON-RPC, played until its position advanced, then
+stopped: 18 times in one Kodi session (alternately about 25 s in and after a seek to the tail), and 6 times after a
+fresh start on a restored profile (the open about 40 s after launch, right after the guide load), each stop followed by
+90 s or 4 minutes of watching. A watcher sampled the main thread's CPU time and wait channel every second and kept an
+`XBMC.GetInfoLabels` probe (which needs the UI thread) going over JSON-RPC, set to take a gdb backtrace of every thread
+if a probe went 12 s unanswered. It never fired: the main thread never went 3 s without CPU time, and the slowest
+answer was about 1.5 s, just after a stop. gdb does not need root for this: on the client it attaches to the Flatpak's
+`kodi.bin` from outside the sandbox, as the same user, with `set sysroot /proc/<pid>/root` for symbols. Still open,
+since one sighting is not explained; the watcher is the way to catch it if it happens again.
+
+**Closed without a change 2026-11-22: not reproduced.** One sighting in 27 tries (the original check's three and the 24 above), and nothing tied it to the addon: its own threads kept working through the silence and no frame on Kodi's main thread was in it. Reopen it with the watcher's backtraces if it happens again.
+
 #### Dispatcharr 0.34 runs plugin actions in Celery workers, so `timeshift_buffer`'s file server and ffmpeg move there
 
 **Opened 2026-11-17, from a source review of Dispatcharr 0.34.0 against 0.33.0; partly checked live the same day
