@@ -3,6 +3,9 @@
 # Content is self-describing: every 8-byte record is struct('>II', tag, index) so the harness can
 # verify every byte it reads.  Runtime knobs via GET /__ctl?k=v ; counters via GET /__stats.
 # idle_reap_ms: the plugin's idle reaper (LIVE_IDLE below); a reaped buffer counts "tsbuf reaped".
+# live_fatal=1: the buffer's ffmpeg has died but its state is still there, so the manifest (action or route) answers
+# fatal. live_gone=1: the state is gone or names another buffer's token (reaped, or replaced by another start): the
+# action answers fatal, and the file server, manifest route included, answers 403 as the real _authorize() does.
 import base64
 import contextlib
 import datetime
@@ -72,24 +75,41 @@ def rec_bytes(start, end):  # [start, end) of the completed recording
     return bytes(out[off : off + (end - start)])
 
 
+def _reap_if_idle(now):
+    """The reaper's rule, applied lazily: no sign of interest for idle_reap_ms ends the buffer. Hold `lock`."""
+    reap_ms = ctl_int("idle_reap_ms")
+    if reap_ms and LIVE_IDLE["last"] is not None and (now - LIVE_IDLE["last"]) * 1000 > reap_ms:
+        if not LIVE_IDLE["reaped"]:
+            counts["tsbuf reaped"] += 1
+        LIVE_IDLE["reaped"] = True
+
+
 def touch_live():
     """One sign of interest in the live buffer; False once the reaper has ended it."""
-    reap_ms = ctl_int("idle_reap_ms")
     now = time.time()
     with lock:
-        if reap_ms and LIVE_IDLE["last"] is not None and (now - LIVE_IDLE["last"]) * 1000 > reap_ms:
-            if not LIVE_IDLE["reaped"]:
-                counts["tsbuf reaped"] += 1
-            LIVE_IDLE["reaped"] = True
+        _reap_if_idle(now)
         LIVE_IDLE["last"] = now
         return not LIVE_IDLE["reaped"]
+
+
+def live_gone():
+    """Whether the buffer's state is gone (reaped) or no longer holds the viewer's token (replaced, live_gone=1). The
+    real file server checks the token against that state before anything else, so it then answers 403 to every
+    request, the manifest route included (timeshift_buffer's test_the_manifest_route_needs_the_buffers_token); only
+    the get_live_manifest action can still say why. Not a sign of interest."""
+    if CTL["live_gone"] == "1":
+        return True
+    with lock:
+        _reap_if_idle(time.time())
+        return LIVE_IDLE["reaped"]
 
 
 def live_manifest_answer():
     """The timeshift_buffer plugin's answer to one manifest poll, whether it came as the get_live_manifest action or
     as a GET of the file server's manifest route: ("ok", result) or ("error", result). Counts as interest in the
     buffer (touch_live())."""
-    if CTL["live_fatal"] == "1" or not touch_live():
+    if CTL["live_fatal"] == "1" or CTL["live_gone"] == "1" or not touch_live():
         return "error", {"status": "error", "fatal": True, "message": "dead"}
     # A channel whose provider is slow to deliver its first segment: the plugin answers "not there yet", without
     # `fatal`, for this many ms after the buffer started.
@@ -930,8 +950,8 @@ class H(BaseHTTPRequestHandler):
                 return self.J(200, {"success": True, "result": result})
             return self.J(200, {"success": True, "result": {"status": "ok"}})
         if p.startswith("/tsbuf/"):
-            if q.get("token", [""])[0] != TOKEN["v"]:
-                return self.send(403, b"bad token")
+            if q.get("token", [""])[0] != TOKEN["v"] or live_gone():
+                return self.send(403, b"bad token", head=method == "HEAD")
             if p.endswith("/manifest.json"):  # the manifest route (timeshift_buffer 0.8.19)
                 with lock:
                     LAST_ROUTE_VIEWER["v"] = q.get("viewer_id", [None])[0]
@@ -943,11 +963,8 @@ class H(BaseHTTPRequestHandler):
             LAST_SEGMENT_VIEWER["v"] = q.get("viewer_id", [None])[0]
             if p.endswith("/live.m3u8"):  # only ever asked for by the keep-alive's HEAD
                 LAST_KEEPALIVE_VIEWER["v"] = q.get("viewer_id", [None])[0]
-                if not touch_live():
-                    return self.send(404, b"nf", head=method == "HEAD")
+                touch_live()
                 return self.send(200, b"#EXTM3U\n", "application/vnd.apple.mpegurl", head=method == "HEAD")
-            if LIVE_IDLE["reaped"]:
-                return self.send(404, b"nf")
             st = ctl_int("seg_status", 0)
             if st:
                 return self.send(st, b"x")

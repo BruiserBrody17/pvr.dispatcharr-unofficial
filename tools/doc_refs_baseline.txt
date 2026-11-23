@@ -79,6 +79,7 @@ docs/CLOSED_ITEMS.md|function|discover_plugins
 docs/CLOSED_ITEMS.md|function|gmtime_r
 docs/CLOSED_ITEMS.md|function|library_kind
 docs/CLOSED_ITEMS.md|function|line_version
+docs/CLOSED_ITEMS.md|function|live_manifest_answer
 docs/CLOSED_ITEMS.md|function|log_system_event
 docs/CLOSED_ITEMS.md|function|needs_build
 docs/CLOSED_ITEMS.md|function|run_action
@@ -112,7 +113,6 @@ docs/OPEN_ITEMS.md|function|GetWindow
 docs/OPEN_ITEMS.md|function|WaitForUpdateFinish
 docs/OPEN_ITEMS.md|function|_dvr_capture_url
 docs/OPEN_ITEMS.md|function|_ghost_timeout_for_client
-docs/OPEN_ITEMS.md|function|live_manifest_answer
 docs/PVR_HTS_COMPARISON.md|function|SendSubscribe
 docs/PVR_HTS_COMPARISON.md|function|SwitchToChannel
 docs/PVR_HTS_COMPARISON.md|function|profile_chain_work
