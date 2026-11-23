@@ -1731,6 +1731,101 @@ static void ip_cascade(DispatcharrClient& cl)
   cl.CloseInProgressRecordingStream();
 }
 
+// A cold open of a 400-segment in-progress backlog where, once the lookup and the playlist have answered, the server
+// goes silent (`hang`: segment HEADs and then the whole API), only the segment HEADs never answer (`heads`), or they
+// answer after four fifths of the timeout (`slow`). The open's sizing probed every segment 16 at a time, each batch
+// waiting out its HEADs, and the open's budget was checked only between refreshes, so one refresh took 25 batches of
+// the timeout (2026-11-21 sweep: 65.4 s against a 50 s budget at 200 segments). Now no batch starts after one with a
+// failed probe or past the open's budget, so every case ends within the budget plus one timeout: `hang` failing,
+// `slow` opening with what it sized, and `heads` either way (five failed refreshes of the leading segment over 30 s
+// give it up as an empty placeholder, UnprobeableSegment.h, which the budget now leaves room for).
+static void ip_cold_probe_stall(DispatcharrClient& cl, const std::string& mode)
+{
+  const long timeoutMs = configuredTimeout() * 1000L;
+  const long budgetMs = dispatcharr::ColdStartWallClockBudgetMs(90, 500, configuredTimeout());
+  auto heads = []()
+  {
+    const auto stats = nlohmann::json::parse(http("/__stats"), nullptr, false);
+    return stats.is_object() && stats.contains("HEAD /hls/seg") ? stats["HEAD /hls/seg"].get<long>() : 0L;
+  };
+  ctl("ip_reset=120");
+  ctl("ip_freeze=1");
+  ctl(mode == "slow" ? "ip_head_delay_ms=" + std::to_string(timeoutMs * 4 / 5)
+                     : std::string("ip_head_delay_ms=600000"));
+  const long heads0 = heads();
+  std::atomic<bool> opened{false};
+  std::thread silencer;
+  if (mode == "hang")
+    silencer = std::thread(
+        [&]()
+        {
+          while (!opened && heads() == heads0)
+            sleep_ms(20);
+          ctl("api_hang=1");
+        });
+  std::string err;
+  const long t0 = ms();
+  const bool ok = cl.OpenInProgressRecordingStream(7, time(nullptr) - 600, err);
+  const long took = ms() - t0;
+  opened = true;
+  if (silencer.joinable())
+    silencer.join();
+  ctl("api_hang=0");
+  // `slow` keeps its HEADs slow after the open: the backlog the budget left unsized must come in over later refreshes,
+  // none of which may hold a stream call for more than one short bound plus one batch (one refresh sized all of it
+  // inside the first length call, 48 s, before a steady-state refresh had a deadline of its own).
+  long worstCallMs = 0, fullAfterMs = -1;
+  if (mode == "slow" && ok)
+  {
+    int64_t expect = 0;
+    for (int s = 0; s < 400; s++)
+      expect += seg_size(s);
+    const long p0 = ms();
+    while (ms() - p0 < 120000)
+    {
+      const long c0 = ms();
+      const int64_t len = cl.GetInProgressRecordingStreamLength();
+      worstCallMs = std::max(worstCallMs, ms() - c0);
+      if (len >= expect)
+      {
+        fullAfterMs = ms() - p0;
+        break;
+      }
+      sleep_ms(200);
+    }
+  }
+  ctl("ip_head_delay_ms=0");
+  const long sent = heads() - heads0;
+  INFO("cold probe %s: ok=%d in %ld ms (budget %ld ms, timeout %ld ms), %ld segment HEADs, err=%s", mode.c_str(), ok,
+       took, budgetMs, timeoutMs, sent, err.c_str());
+  if (mode == "hang" && ok)
+    FAIL("the open succeeded against a server that went silent after the playlist");
+  if (mode == "slow" && !ok)
+    FAIL("the open failed against a slow but answering server: %s", err.c_str());
+  if (took > budgetMs + timeoutMs + 3000)
+    FAIL("the open took %ld ms (budget %ld ms, timeout %ld ms): one refresh's probes are not bounded by it", took,
+         budgetMs, timeoutMs);
+  if (mode == "slow" && ok)
+  {
+    const long shortMs = dispatcharr::ShortRequestTimeoutMs(configuredTimeout());
+    INFO("cold probe slow: the rest merged %ld ms after the open, longest length call %ld ms", fullAfterMs,
+         worstCallMs);
+    if (worstCallMs > shortMs + timeoutMs * 4 / 5 + 3000)
+      FAIL("a length call took %ld ms sizing the rest of the backlog (bound %ld ms)", worstCallMs,
+           shortMs + timeoutMs * 4 / 5 + 3000);
+    if (fullAfterMs < 0)
+      FAIL("the rest of the backlog never merged within 120 s of the open");
+  }
+  if (mode != "slow" && sent > 100)
+    FAIL("%ld segment HEADs against a server that answers none: batches went on after one failed", sent);
+  if (ok)
+  {
+    if (mode == "slow" && cl.GetInProgressRecordingStreamLength() <= 0)
+      FAIL("the open succeeded with nothing merged");
+    cl.CloseInProgressRecordingStream();
+  }
+}
+
 static long live_manifest_requests()
 {
   const auto stats = nlohmann::json::parse(http("/__stats"), nullptr, false);
@@ -2385,6 +2480,8 @@ int main(int argc, char** argv)
       live_start_retryable(*cl);
     else if (what == "ip_cascade")
       ip_cascade(*cl);
+    else if (what == "ip_cold_probe_stall")
+      ip_cold_probe_stall(*cl, arg ? arg : "hang");
     else if (what == "live_reopen")
     {
       for (int i = 0; i < 5; i++)

@@ -22,13 +22,16 @@ void RunGuarded(const std::function<void(size_t)>& task, size_t index)
 
 } // namespace
 
-void RunInBoundedBatches(size_t count, size_t batchSize, const std::function<void(size_t)>& task,
-                         const ThreadSpawner& spawn)
+size_t RunInBoundedBatches(size_t count, size_t batchSize, const std::function<void(size_t)>& task,
+                           const ThreadSpawner& spawn, const std::function<bool()>& keepGoing)
 {
   if (batchSize == 0)
     batchSize = 1;
-  for (size_t batchStart = 0; batchStart < count; batchStart += batchSize)
+  size_t batchStart = 0;
+  for (; batchStart < count; batchStart += batchSize)
   {
+    if (batchStart > 0 && keepGoing && !keepGoing())
+      break;
     const size_t batchEnd = std::min(batchStart + batchSize, count);
     std::vector<std::thread> batch;
     batch.reserve(batchEnd - batchStart);
@@ -51,6 +54,7 @@ void RunInBoundedBatches(size_t count, size_t batchSize, const std::function<voi
     for (auto& t : batch)
       t.join();
   }
+  return std::min(batchStart, count);
 }
 
 } // namespace dispatcharr

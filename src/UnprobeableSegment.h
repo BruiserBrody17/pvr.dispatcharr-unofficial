@@ -81,6 +81,21 @@ UnprobeableSegmentAction UpdateUnprobeableSegmentTracker(UnprobeableSegmentTrack
 size_t IndexToArmTrackerAfterMerge(const std::vector<int64_t>& probedSizes, size_t mergedCount, bool leadingGivenUp,
                                    size_t probedCount);
 
+// Whether the probe fan-out starts another batch: not after one in which a probe failed (only segments before the first
+// failure are merged, so every later probe of this refresh would be thrown away) and not past `deadline` (the open's
+// wall-clock budget during a cold open, one short bound from the first probe in a steady-state refresh). A server that
+// stopped answering after the playlist made each batch wait out the whole timeout, and the cold open's budget was
+// checked only between refreshes: 200 segments of backlog at a 5 s timeout failed the open after 65.4 s against a 50 s
+// budget, with every HEAD sent (2026-11-21 sweep).
+bool ShouldProbeNextBatch(bool anyProbeFailed, std::chrono::steady_clock::time_point now,
+                          std::chrono::steady_clock::time_point deadline);
+
+// How many leading entries of the pending list this refresh has an answer for, when the fan-out stopped after running
+// `dispatched` of the `toProbe` indices (ascending, those not already sized from the cache) out of the first
+// `probeCount` entries: up to the first index it never probed. That is the `probedCount` IndexToArmTrackerAfterMerge()
+// takes, so a segment left unprobed is not mistaken for one that failed.
+size_t ProbedPrefixLength(const std::vector<size_t>& toProbe, size_t dispatched, size_t probeCount);
+
 // How many of the pending segments to merge: CountLeadingProbedSegments(), plus
 // the leading one itself when it is being given up on (it then counts even though
 // its probed size is not positive, and the entries behind it are judged as usual).

@@ -20,9 +20,16 @@ namespace dispatcharr
 // "unknown" for a probe) because an exception leaving a std::thread body is std::terminate too.
 //
 // `spawn` is how a thread is made, a parameter only so a test can make creation fail on demand.
+//
+// `keepGoing`, when given, is asked before every batch after the first, once the one before it has finished; false
+// starts no further batch. Returns how many indices were run: all of them, or the batches before it said stop. A cold
+// open of a long in-progress backlog probed every segment 16 at a time against a server that had stopped answering,
+// each batch waiting out the whole timeout, so one refresh took ceil(backlog / 16) timeouts (about 28 minutes for an
+// hour-long recording at the default) while the open's budget was only checked between refreshes (2026-11-21 sweep).
 using ThreadSpawner = std::function<std::thread(std::function<void()>)>;
 
-void RunInBoundedBatches(size_t count, size_t batchSize, const std::function<void(size_t)>& task,
-                         const ThreadSpawner& spawn = ThreadSpawner());
+size_t RunInBoundedBatches(size_t count, size_t batchSize, const std::function<void(size_t)>& task,
+                           const ThreadSpawner& spawn = ThreadSpawner(),
+                           const std::function<bool()>& keepGoing = std::function<bool()>());
 
 } // namespace dispatcharr

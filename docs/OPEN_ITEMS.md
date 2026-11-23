@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**29 open, 450 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**28 open, 451 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -17,10 +17,10 @@ confirmed. The open ones came from:
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Nine from the 2026-11-21 bug-hunting sweep, made on `Piers` against Dispatcharr 0.34.1's source and checked
-  against `Omega`'s code (all fourteen held here): one MEDIUM (a cold open of an in-progress recording blocking while
-  segment probes hang) and eight LOW, in "Fix known" (seven), "Release, CI and manual testing" (one) and
-  "Upstream ... or documentation accuracy" (one); its five "Tooling" findings were fixed on 2026-11-23.
+- Eight from the 2026-11-21 bug-hunting sweep, made on `Piers` against Dispatcharr 0.34.1's source and checked
+  against `Omega`'s code (all fourteen held here), all LOW, in "Fix known" (six), "Release, CI and manual testing"
+  (one) and "Upstream ... or documentation accuracy" (one); its one MEDIUM (a cold open of an in-progress recording
+  blocking while segment probes hang) and its five "Tooling" findings were fixed on 2026-11-23.
 - Eleven from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s code
   (five read-only reviews by area), in a section of their own at the end of the list; nine more (the three CI
   test-speed items, the `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day.
@@ -39,7 +39,7 @@ recording's 20 s retry budget).
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 2 |
-| Open: Fix known, not yet done | 7 |
+| Open: Fix known, not yet done | 6 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 0 |
 | Open: Release, CI and manual testing | 1 |
@@ -47,7 +47,7 @@ recording's 20 s retry budget).
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 11 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 395 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 396 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 45 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -117,24 +117,6 @@ taught about HLS (it takes the 302 as a final answer), the setting hidden in Ser
 own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparing with HLS.
 
 ### Fix known, not yet done
-
-#### A cold open of an in-progress recording can block for many minutes while segment probes hang
-
-**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep (six read-only reviews by area, each finding checked against
-the code before it was filed); MEDIUM, reproduced in the glue harness.** On a cold start
-`RefreshInProgressRecordingManifest()` gives each segment HEAD the configured timeout (`requestTimeoutMs` is 0 unless
-`IsInProgressSteadyState()`), and `RunInBoundedBatches()` probes every pending segment 16 at a time with no deadline
-and no early stop. `OpenInProgressRecordingStream()` checks `ColdStartWallClockBudgetMs()` (about 50 s at the default
-timeout) only between refreshes, so one refresh is unbounded. If the server stops answering after the lookup and the
-playlist succeeded (a Wi-Fi gap, a host going dark, a saturated server), the open blocks for ceil(backlog / 16) x the
-timeout. Dispatcharr writes 4 s segments (`-hls_time 4`, `hls_list_size 0`, `apps/channels/tasks.py` in 0.34.1), so a
-recording an hour in has about 900 and blocks for about 28 minutes at the default 30 s timeout, then fails with the
-misleading "recording hasn't produced any segments yet". The probes after the first failed batch are wasted anyway:
-`CountMergeableSegments()` merges only up to the first failure. A reopen seeded from the segment cache probes only
-what the cache does not have. Repro: a fake knob that makes segment HEADs sleep, 200 segments of backlog and a 5 s
-timeout: the open failed after 65.4 s against a 50 s budget, with all 200 HEADs sent, and the overshoot grows with the
-backlog. Fix: stop dispatching batches once one has failed and/or pass a deadline into `RunInBoundedBatches()`;
-possibly give cold-start HEADs the short bound, since a HEAD of a file on disk is cheap even on a slow server.
 
 #### Fetching a recording's EDL uses the full request timeout, so a busy 0.34 task pool stalls playback start
 

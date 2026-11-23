@@ -1875,8 +1875,11 @@ private:
   // cold-start loop reads it.
   // `coldStart` is set by OpenInProgressRecordingStream()'s own loop: an open keeps the configured timeout even when
   // it was seeded with segments from a previous open of the same recording (dispatcharr::IsInProgressSteadyState()).
-  bool RefreshInProgressRecordingManifest(bool force, std::string& error, bool* coldStartRetryableOut = nullptr,
-                                          bool coldStart = false);
+  // `probeDeadline` is the open's own wall-clock budget: no new batch of segment probes starts past it (see
+  // dispatcharr::ShouldProbeNextBatch()). A steady-state refresh bounds its own probing to one short bound.
+  bool RefreshInProgressRecordingManifest(
+      bool force, std::string& error, bool* coldStartRetryableOut = nullptr, bool coldStart = false,
+      std::chrono::steady_clock::time_point probeDeadline = std::chrono::steady_clock::time_point::max());
 
   // Sends the periodic HEAD on the newest known segment that keeps
   // Dispatcharr from removing a finished recording's HLS directory out from
