@@ -6,6 +6,65 @@
 
 ### Fixed
 
+#### Fetching a recording's EDL uses the full request timeout, so a busy 0.34 task pool stalls playback start
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (more for `recording_edl` users), timing reproduced
+against a slow fake server.** `DispatcharrClient::GetRecordingEdl()` calls `EnsureAuthenticated()` and
+`RequestPluginRun()` with no short bound, so the wait is `CURLOPT_TIMEOUT` (30 s by default, up to 180). Kodi calls
+`GetRecordingEdl` from `CVideoPlayer::OpenVideoStream()`, before the video opens. From Dispatcharr 0.34 every plugin
+`run/` is a Celery task on the pool shared with the `celery` queue, which CLOSED_ITEMS' busy-pool entry measured
+waiting about 40 s. So opening a finished recording during such a stall shows a spinner for the whole timeout, then
+plays without the EDL; on 0.33 the action answered at once. The real client against a server answering `run/` after
+40 s took 30004 ms and failed with "Timeout was reached". Every other wait in front of playback start already uses
+`ShortRequestTimeoutMs()` (`RequestTimeout.h`). Fix: pass the short bound to both calls; note in `RECORDING_EDL.md`
+that the EDL is best-effort.
+
+**Fixed 2026-11-23 (branch `edl-timeout-and-series-parser`).** `GetRecordingEdl()` passes `ShortRequestTimeoutMs()` to
+`EnsureAuthenticated()` and `RequestPluginRun()`, so a held action gives up at the short bound (5 s at the default 30 s
+timeout) and the recording plays without its breaks that time, as it did after the full timeout before. The trade:
+an action answered between the short bound and the configured timeout gave its EDL before and now does not (the next
+open asks again); the log line for a failed fetch is still DEBUG, as for a plugin that is not installed. `RequestTimeout.h` lists
+the EDL among the calls the bound covers, and `docs/RECORDING_EDL.md` says the EDL is best-effort. The glue scenario
+`edl_slow` (run at `TMO=30`) holds the fake's `get_edl` for 40 s: the request returns no entries in about 5 s, where
+the code before took 30005 ms, and an answer after 1.5 s still gives its break. Checked against the real lab instance
+(Dispatcharr 0.34.1 with `recording_edl` 0.2.3, read-only): fifteen `get_edl` calls on a recording with eight breaks
+answered in 0.37 to 0.42 s (median 0.39 s), so an idle server stays far inside the bound.
+
+#### Series-rule text matching follows Dispatcharr 0.31's query parser; 0.34 changed two of its rules
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep (found by two reviewers independently); LOW, reproduced
+against Dispatcharr 0.34.1's own `parse_text_query()`.** `SeriesRuleTextMatch` was ported from 0.31.0 and checked with
+zero disagreements then (CLOSED_ITEMS' "Series rules with non-exact title_mode never link to their recordings").
+0.34.1's `apps/epg/query_utils.py` differs in two ways: an unclosed `(` returns `match_none()` (the rule matches
+nothing), where `ParseGrouped()` returns a neutral condition (matches everything); and `_expand_placeholders()` expands
+a quoted phrase sitting next to other text (`"late news" tonight` searches `late news tonight`), where `Leaf()` expands
+a token only when it is a whole placeholder and otherwise never matches. For a rule in contains or search mode
+(exact, the default, is not affected), `MatchRecordingsToSeriesRules()` then makes such a rule the parent of other
+rules' recordings, or fails to link its own, and the rule's next-occurrence time is wrong; display and grouping only,
+deletion is unaffected. Differential (the real 0.34.1 parser under Django with a small Q evaluator, against the C++
+under ASan/UBSan): 4879 of 20000 random query/text pairs disagreed, all from an unclosed `(`; with that fixed 16-19 per
+30-60k remained, all from a quote next to text; with both fixed, none in 60k. Fix: return a hard false for an unclosed
+group, expand every placeholder inside a token, and update `SeriesRuleTextMatch.h`'s comments, the four affected rows
+of `tests/test_series_rule_text_match.cpp` and the CLOSED_ITEMS note to 0.34.1.
+
+**Fixed 2026-11-23 (branch `edl-timeout-and-series-parser`).** `ParseGrouped()` returns a hard false for an unclosed
+group, as `match_none()` does, and `Leaf()` puts every phrase placeholder in an operand back in place (an
+`ExpandPlaceholders()` scan of the operand); the phrases are kept by index now, not in a map. The branch's review
+found the one query shape where the scan and 0.34's key-by-key `str.replace()` differ: text between two adjacent
+phrases that is itself `P<n>` for a lower phrase index (`"A" "B"P0"C"`), which the server expands across the keys'
+NULs into a term that still holds two, so PostgreSQL refuses it and the rule schedules nothing; `MatchSeriesText()`
+now declines such a query (`ServerLeavesNulInATerm()`, kUnsupported, so the rule stays unlinked). `SeriesRuleTextMatch.h`'s grammar notes, the test
+table's quote and unclosed-group rows (four changed, five added, all evaluated through the real 0.34.1 parser first)
+and this file's "Series rules with non-exact title_mode never link to their recordings" note follow 0.34.1. The sweep's
+differential, rerun against 0.34.1's `parse_text_query()` (loaded unmodified, Django's `Q` evaluated by a small
+fake): 0 disagreements in 260,000 random contains and whole-word pairs (the code before: about 4,400 per 20,000), and
+0 in 30,000 quote-heavy ones, 3,200 of them with eleven phrases or more; after the review's fix, 0 in 100,000 with
+`P<n>` text among the phrases, where every query whose real expansion leaves a NUL (about 2 %) came out unlinked and
+none the server would match was declined. On Dispatcharr 0.33 and older the server differs in both cases: an unclosed
+`(` matched everything there, and a quote beside other text reached PostgreSQL with its NUL placeholder (0.33's
+`build_q()` expands a whole-operand placeholder only), which by its source fails that rule's evaluation, read and not
+run. Kodi now shows such a rule unlinked on those versions; display only, and only for a contains or search rule.
+
 #### `timeshift_buffer`: a buffer started while a disable is in progress can be left with no reaper, and its disk use grows without bound
 
 **Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (a narrow race, but unbounded disk use and a held
@@ -5955,6 +6014,11 @@ server finds the operators in `text.upper()` and slices the original text
 at those positions, so a query with a character whose uppercase form is
 longer (a German sharp s) ahead of an operator splits in the wrong place
 there.
+**Updated for Dispatcharr 0.34.1 (2026-11-23):** 0.34 changed two of the
+rules above: an unclosed "(" now matches nothing, and a quote next to other
+text in an operand is expanded in place. The port follows 0.34.1 (the
+entry "Series-rule text matching follows Dispatcharr 0.31's query parser;
+0.34 changed two of its rules", above).
 **Re-verified live (2026-09-30)** on the Linux test client, real Kodi
 against the real instance: eleven disposable rules pinned to one real channel
 beside eight future recordings with chosen titles and descriptions. Every

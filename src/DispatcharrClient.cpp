@@ -1675,7 +1675,12 @@ Recording DispatcharrClient::ParseRecordingJson(const json& item, time_t now)
 bool DispatcharrClient::GetRecordingEdl(int recordingId, std::vector<RecordingEdlEntry>& out, std::string& error)
 {
   out.clear();
-  if (!EnsureAuthenticated(error))
+  // Kodi asks for the EDL from CVideoPlayer::OpenVideoStream(), before the video opens, so the viewer watches a
+  // spinner for as long as this waits, and a recording plays without its breaks if it fails. From Dispatcharr 0.34
+  // every run/ is a Celery task on a pool the server shares with its own work, which can hold it for about 40 s: with
+  // the configured timeout (30 s by default) the open waited all of that and then played without the EDL anyway
+  // (docs/CLOSED_ITEMS.md). The EDL is best-effort, so it gets the short bound.
+  if (!EnsureAuthenticated(error, ShortRequestTimeoutMs()))
     return false;
 
   json body = {
@@ -1689,7 +1694,7 @@ bool DispatcharrClient::GetRecordingEdl(int recordingId, std::vector<RecordingEd
   // enabled, non-admin account, exception inside the plugin's own run())
   // into a failure here, except the plugin's own error result, which
   // UnwrapPluginRunResult() below reports.
-  if (!RequestPluginRun(kRecordingEdlPluginRunPath, body, response, error))
+  if (!RequestPluginRun(kRecordingEdlPluginRunPath, body, response, error, nullptr, ShortRequestTimeoutMs()))
     return false;
 
   json result;

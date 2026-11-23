@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**25 open, 463 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**23 open, 465 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -17,11 +17,12 @@ confirmed. The open ones came from:
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Five from the 2026-11-21 bug-hunting sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
-  each finding checked against the code before it was filed), all LOW, in "Fix known" (four) and "Release, CI and
+- Three from the 2026-11-21 bug-hunting sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
+  each finding checked against the code before it was filed), all LOW, in "Fix known" (two) and "Release, CI and
   manual testing" (one); its one MEDIUM (a cold open of an in-progress recording blocking while segment probes hang)
-  and its five "Tooling" findings were fixed on 2026-11-23, and its three `timeshift_buffer` findings (the disable
-  race, settings reaching every worker and the README's segment deletion) the same day.
+  and its five "Tooling" findings were fixed on 2026-11-23, and the same day its three `timeshift_buffer` findings
+  (the disable race, settings reaching every worker and the README's segment deletion), the EDL fetch's timeout and
+  the series-rule parser's two 0.34 rules.
 - Eleven from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
   against the code), in a section of their own at the end of the list; nine more (the three CI test-speed items, the
   `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day.
@@ -38,7 +39,7 @@ the design question on 2026-11-15, the other seven on 2026-11-16).
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 1 |
-| Open: Fix known, not yet done | 4 |
+| Open: Fix known, not yet done | 2 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 0 |
 | Open: Release, CI and manual testing | 2 |
@@ -46,7 +47,7 @@ the design question on 2026-11-15, the other seven on 2026-11-16).
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 11 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 407 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 409 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -101,36 +102,6 @@ taught about HLS (it takes the 302 as a final answer), the setting hidden in Ser
 own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparing with HLS.
 
 ### Fix known, not yet done
-
-#### Fetching a recording's EDL uses the full request timeout, so a busy 0.34 task pool stalls playback start
-
-**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (more for `recording_edl` users), timing reproduced
-against a slow fake server.** `DispatcharrClient::GetRecordingEdl()` calls `EnsureAuthenticated()` and
-`RequestPluginRun()` with no short bound, so the wait is `CURLOPT_TIMEOUT` (30 s by default, up to 180). Kodi calls
-`GetRecordingEdl` from `CVideoPlayer::OpenVideoStream()`, before the video opens. From Dispatcharr 0.34 every plugin
-`run/` is a Celery task on the pool shared with the `celery` queue, which CLOSED_ITEMS' busy-pool entry measured
-waiting about 40 s. So opening a finished recording during such a stall shows a spinner for the whole timeout, then
-plays without the EDL; on 0.33 the action answered at once. The real client against a server answering `run/` after
-40 s took 30004 ms and failed with "Timeout was reached". Every other wait in front of playback start already uses
-`ShortRequestTimeoutMs()` (`RequestTimeout.h`). Fix: pass the short bound to both calls; note in `RECORDING_EDL.md`
-that the EDL is best-effort.
-
-#### Series-rule text matching follows Dispatcharr 0.31's query parser; 0.34 changed two of its rules
-
-**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep (found by two reviewers independently); LOW, reproduced
-against Dispatcharr 0.34.1's own `parse_text_query()`.** `SeriesRuleTextMatch` was ported from 0.31.0 and checked with
-zero disagreements then (CLOSED_ITEMS' "Series rules with non-exact title_mode never link to their recordings").
-0.34.1's `apps/epg/query_utils.py` differs in two ways: an unclosed `(` returns `match_none()` (the rule matches
-nothing), where `ParseGrouped()` returns a neutral condition (matches everything); and `_expand_placeholders()` expands
-a quoted phrase sitting next to other text (`"late news" tonight` searches `late news tonight`), where `Leaf()` expands
-a token only when it is a whole placeholder and otherwise never matches. For a rule in contains or search mode
-(exact, the default, is not affected), `MatchRecordingsToSeriesRules()` then makes such a rule the parent of other
-rules' recordings, or fails to link its own, and the rule's next-occurrence time is wrong; display and grouping only,
-deletion is unaffected. Differential (the real 0.34.1 parser under Django with a small Q evaluator, against the C++
-under ASan/UBSan): 4879 of 20000 random query/text pairs disagreed, all from an unclosed `(`; with that fixed 16-19 per
-30-60k remained, all from a quote next to text; with both fixed, none in 60k. Fix: return a hard false for an unclosed
-group, expand every placeholder inside a token, and update `SeriesRuleTextMatch.h`'s comments, the four affected rows
-of `tests/test_series_rule_text_match.cpp` and the CLOSED_ITEMS note to 0.34.1.
 
 #### A DVR padding edit saved while the instance is being constructed is still lost
 

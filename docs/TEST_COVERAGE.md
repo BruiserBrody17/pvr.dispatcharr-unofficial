@@ -1398,6 +1398,11 @@ loader opens without it), so the "no file" notice is shown only then. Found live
 list showed it 14 times in about 70 s. Unit-tested in `tests/test_recording_visibility.cpp`; the glue scenario
 `no_file_notice` (a probe: none; Play: one; the next probe: none) fails on the code before the change.
 
+`GetRecordingEdl()`'s short bound (2026-11-23, `docs/CLOSED_ITEMS.md`'s "Fetching a recording's EDL uses the full
+request timeout"; not unit-tested, it is a request): the glue scenario `edl_slow`, run at `TMO=30`, holds the fake's
+`get_edl` for 40 s and expects no entries within 9 s, then answers after 1.5 s and expects the break. The held half
+fails on the code before (30005 ms).
+
 ### `RecurringRuleEdit`
 
 `RecurringRuleEdit` is `ComputeRecurringRuleEditPatch()`, `RecurringRuleEditPatch` and `ComputeEndDateForOpenEndedRuleEdit()` (added 2026-10-02, fixing
@@ -1749,12 +1754,14 @@ this used to re-implement only `title__iexact` and only for ASCII.
 ### `SeriesRuleTextMatch` and `UnicodeText`
 
 `SeriesRuleTextMatch` is `MatchSeriesText()` and `ParseSeriesTextMode()`,
-mirroring Dispatcharr 0.31.0's own `_evaluate_series_rules_locked()`:
+mirroring Dispatcharr 0.31.0's own `_evaluate_series_rules_locked()` (the
+parser brought to 0.34.1 on 2026-11-23, below):
 `"exact"` is a case-insensitive whole-string match, every other title mode
 but `"regex"`/`"search"` (so `"contains"` and any name the server doesn't
 know) is `parse_text_query()`'s `icontains` with its AND/OR/quote/
 parenthesis grammar (strictly left to right, operators only as a whole
-" AND "/" OR ", a quote atomic only as a whole operand, the last-"("/
+" AND "/" OR ", a quote atomic only as a whole operand (from 0.34.1:
+also expanded in place next to other text), the last-"("/
 first-")" pairing that leaves a stray ")" behind a nested group, an empty
 operand neutral rather than match-everything), `"search"` anchors each term
 on a true `\y` word boundary, and a description always goes through the
@@ -1782,6 +1789,15 @@ after a settled result is skipped, and a call past `kMaxSeriesMatchWork` (charge
 scan stops at a term's first byte) is `kUnsupported`; four tests pin the repeated-term case under a time bound (5.7 s
 at -O2 before), the skipped operands, the declines and a term whose first byte fills the text, and the new matcher
 agreed with the old on 6,000,000 random query/text pairs.
+
+2026-11-23 (the 2026-11-21 sweep's "Series-rule text matching follows Dispatcharr 0.31's query parser", `CLOSED_ITEMS.md`):
+the parser follows 0.34.1's two changed rules. An unclosed "(" makes its expression match nothing (four rows, one new:
+`a OR (b` against "a"), and a quoted phrase next to other text is put back in place (five rows, four new, among them a
+whole-word one and two phrases side by side). Every row was evaluated through the real 0.34.1 parser first, and the
+changed ones fail on the code before. From the branch's review, a query whose server-side expansion leaves a NUL in a
+term (`"A" "B"P0"C"`) is declined, with three controls that are not. The sweep's differential against 0.34.1 found no disagreement in 260,000 random
+pairs and 30,000 quote-heavy ones (the code before: about 4,400 per 20,000); it lives outside the repo, with the
+sweep's other repros.
 
 ### `SettingsDuringConstruction`
 

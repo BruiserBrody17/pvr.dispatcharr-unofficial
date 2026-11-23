@@ -18,11 +18,13 @@ struct TextMatchCase
 };
 
 // Every expected value below was produced by running the query through
-// Dispatcharr's own parse_text_query() (apps/epg/query_utils.py, 0.31.0) and
-// evaluating the resulting condition against the text with PostgreSQL's
-// semantics -- not by reading the code and predicting. The same port was also
-// checked against that parser on ~108,000 randomly generated query/text pairs
-// (contains, whole-word and exact modes, with no mismatch), so these rows are
+// Dispatcharr's own parse_text_query() (apps/epg/query_utils.py, 0.31.0, and
+// 0.34.1 for the unclosed-group and quote-next-to-text rows, the two rules it
+// changed) and evaluating the resulting condition against the text with
+// PostgreSQL's semantics -- not by reading the code and predicting. The same
+// port was also checked against that parser on ~108,000 randomly generated
+// query/text pairs (contains, whole-word and exact modes, with no mismatch;
+// 0.34.1: 60,000 more contains and whole-word pairs, none), so these rows are
 // a readable, permanent sample of it rather than its only evidence.
 const TextMatchCase kCases[] = {
     // a bare term is a case-insensitive substring
@@ -53,8 +55,12 @@ const TextMatchCase kCases[] = {
     {SeriesTextMode::kContains, "\"news AND sport\"", "news sport", SeriesTextMatch::kNoMatch},
     {SeriesTextMode::kContains, "\"late news\"", "The Late News", SeriesTextMatch::kMatches},
     {SeriesTextMode::kContains, "\"late news\"", "late breaking news", SeriesTextMatch::kNoMatch},
-    // a quote only makes a phrase when it is a whole operand
-    {SeriesTextMode::kContains, "breaking \"late news\"", "breaking late news", SeriesTextMatch::kNoMatch},
+    // a quote next to other text in an operand is put back in place, so the operand is one term
+    {SeriesTextMode::kContains, "breaking \"late news\"", "breaking late news", SeriesTextMatch::kMatches},
+    {SeriesTextMode::kContains, "breaking \"late news\"", "late news breaking", SeriesTextMatch::kNoMatch},
+    {SeriesTextMode::kContains, "\"a\"b", "ab", SeriesTextMatch::kMatches},
+    {SeriesTextMode::kContains, "\"a\" \"b\"", "ab", SeriesTextMatch::kNoMatch},
+    {SeriesTextMode::kSearch, "\"late news\" tonight", "the late news tonight", SeriesTextMatch::kMatches},
     {SeriesTextMode::kContains, "\"late news\" AND tonight", "Late News tonight", SeriesTextMatch::kMatches},
     {SeriesTextMode::kContains, "\"late news\" AND tonight", "Late News", SeriesTextMatch::kNoMatch},
     // an unmatched quote is ordinary text
@@ -67,10 +73,11 @@ const TextMatchCase kCases[] = {
     {SeriesTextMode::kContains, "x AND (a OR b)", "x", SeriesTextMatch::kNoMatch},
     {SeriesTextMode::kContains, "(a AND b) OR c", "c", SeriesTextMatch::kMatches},
     {SeriesTextMode::kContains, "(a AND b) OR c", "a", SeriesTextMatch::kNoMatch},
-    // an unclosed parenthesis empties the whole filter, which matches everything
-    {SeriesTextMode::kContains, "a AND (b", "nothing relevant", SeriesTextMatch::kMatches},
-    {SeriesTextMode::kContains, "(", "anything", SeriesTextMatch::kMatches},
-    {SeriesTextMode::kContains, "x (", "x", SeriesTextMatch::kMatches},
+    // an unclosed parenthesis makes the expression it sits in match nothing, whatever is beside it
+    {SeriesTextMode::kContains, "a AND (b", "nothing relevant", SeriesTextMatch::kNoMatch},
+    {SeriesTextMode::kContains, "(", "anything", SeriesTextMatch::kNoMatch},
+    {SeriesTextMode::kContains, "x (", "x", SeriesTextMatch::kNoMatch},
+    {SeriesTextMode::kContains, "a OR (b", "a", SeriesTextMatch::kNoMatch},
     // a nested group leaves a stray ')' that then has to match as text
     {SeriesTextMode::kContains, "a AND (b OR (c AND d))", "a b c d", SeriesTextMatch::kNoMatch},
     {SeriesTextMode::kContains, "a AND (b OR (c AND d))", "a b c d )", SeriesTextMatch::kMatches},
@@ -255,6 +262,18 @@ TEST_CASE("MatchSeriesText still evaluates a query exactly at the group bound", 
     query += (i ? " OR (a)" : "(a)");
   CHECK(MatchSeriesText(SeriesTextMode::kContains, query, "a show") == SeriesTextMatch::kMatches);
   CHECK(MatchSeriesText(SeriesTextMode::kContains, query, "zzz") == SeriesTextMatch::kNoMatch);
+}
+
+TEST_CASE("MatchSeriesText declines a query whose server-side expansion leaves a NUL in a term",
+          "[SeriesRuleTextMatch]")
+{
+  // 0.34.1 replaces phrase keys lowest index first, so `P0` between the keys of phrases 1 and 2 is replaced across
+  // their NULs and the term keeps two (`A \0P1AP2\0`): PostgreSQL refuses it and the rule schedules nothing.
+  CHECK(MatchSeriesText(SeriesTextMode::kContains, "\"A\" \"B\"P0\"C\"", "A BP0C") == SeriesTextMatch::kUnsupported);
+  // Text naming the left key's own phrase or a later one expands like any other text.
+  CHECK(MatchSeriesText(SeriesTextMode::kContains, "\"A\" \"B\"P1\"C\"", "A BP1C") == SeriesTextMatch::kMatches);
+  CHECK(MatchSeriesText(SeriesTextMode::kContains, "\"A\" \"B\"P2\"C\"", "A BP2C") == SeriesTextMatch::kMatches);
+  CHECK(MatchSeriesText(SeriesTextMode::kContains, "\"A\" \"B\" P0 \"C\"", "A B P0 C") == SeriesTextMatch::kMatches);
 }
 
 TEST_CASE("MatchSeriesText does not count parentheses inside a quoted phrase toward the group bound",

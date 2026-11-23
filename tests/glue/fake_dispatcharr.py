@@ -872,6 +872,11 @@ class H(BaseHTTPRequestHandler):
             rid = int((req.get("params") or {}).get("recording_id", 0))
             with lock:
                 counts["edl %d" % rid] += 1
+            # edl_delay_ms: the action answers only after that long, as when Dispatcharr 0.34's task pool is busy
+            # (about 40 s measured); clearing it ends the wait early.
+            end = time.time() + ctl_int("edl_delay_ms", 0) / 1000.0
+            while time.time() < end and ctl_int("edl_delay_ms", 0):
+                time.sleep(0.05)
             return self.J(
                 200, {"success": True, "result": {"status": "ok", "message": "", "entries": EDL_ENTRIES.get(rid, [])}}
             )

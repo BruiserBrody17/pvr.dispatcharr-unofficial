@@ -1672,6 +1672,31 @@ int main(int argc, char** argv)
       FAIL("expected one warning per kind left out, got %d", g_logWatchCount.load());
     g_logWatch = nullptr;
   }
+  else if (what == "edl_slow")
+  {
+    // Kodi asks for a recording's EDL before its video opens, so a slow answer is a spinner. Run at TMO=30: the
+    // recording_edl action held for 40 s (Dispatcharr 0.34's busy task pool) must give up at the short bound (5 s), not
+    // the configured timeout, and an answer inside the bound is still used.
+    PVR_RECORDING rec{};
+    abi::setf(rec.strRecordingId, "%d", 906);
+    ctl("edl_delay_ms=40000");
+    auto t0 = std::chrono::steady_clock::now();
+    const size_t held = abi::RecordingEdl(I(), &rec).size();
+    const long heldMs =
+        (long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    ctl("edl_delay_ms=0");
+    if (held != 0 || heldMs > 9000)
+      FAIL("a held EDL request returned %zu entries after %ld ms, expected none within the 5 s short bound", held,
+           heldMs);
+    ctl("edl_delay_ms=1500");
+    t0 = std::chrono::steady_clock::now();
+    const size_t slow = abi::RecordingEdl(I(), &rec).size();
+    const long slowMs =
+        (long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    ctl("edl_delay_ms=0");
+    if (slow != 1)
+      FAIL("an EDL answered after %ld ms gave %zu entries, expected the one break", slowMs, slow);
+  }
   else if (what == "finished_hls_gone")
   {
     // A recording the server ended long ago whose `_hls_dir` key was never cleared (Dispatcharr clears it only after a

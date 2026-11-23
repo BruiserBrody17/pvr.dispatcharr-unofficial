@@ -104,6 +104,7 @@ run "PVR: timer ids out of range" BIN=pvr_harness T=60 -- timer_id_range
 run "PVR: several recorded streams" BIN=pvr_harness T=60 -- streams2
 run "PVR: finished recording, playlist gone" BIN=pvr_harness T=60 -- finished_hls_gone
 run "PVR: no-file notice only on Play" BIN=pvr_harness T=60 -- no_file_notice
+run "PVR: EDL through a busy task pool" BIN=pvr_harness T=90 TMO=30 -- edl_slow
 run "PVR: Off mode starts the channel first" BIN=pvr_harness T=90 TMO=5 -- warm_up
 run "PVR: guide redirect loop"     BIN=pvr_harness T=60 CTL="epg_redirect=loop" -- epg_redirect
 run "PVR: guide redirect to FTP"   BIN=pvr_harness T=60 CTL="epg_redirect=ftp" -- epg_redirect

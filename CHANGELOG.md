@@ -24,6 +24,12 @@ compare against.
   through the open (a Wi-Fi drop, a busy or sleeping server), and a slow server no longer makes the open take longer
   the further the recording has got. It now gives up, or starts playing, within about a minute and a half at the
   default 30-second timeout. Before, the wait grew with the recording: about half an hour for one an hour in.
+- With the `recording_edl` plugin installed, opening a finished recording while Dispatcharr 0.34 is busy no longer
+  shows a spinner for the whole connection timeout (30 seconds by default) before it plays. The recording now starts
+  after about 5 seconds at most, without its commercial markers that time; a server that is not busy answers in well
+  under a second, as before.
+- A series rule in **Contains** or **Search** mode whose title has an unclosed `(`, or a quoted phrase next to other
+  words (`"late news" tonight`), now groups recordings the way Dispatcharr 0.34 schedules them.
 
 ## `timeshift_buffer` [0.8.20] - Unreleased
 

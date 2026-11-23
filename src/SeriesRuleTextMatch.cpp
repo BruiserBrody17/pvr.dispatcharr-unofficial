@@ -2,7 +2,6 @@
 
 #include "UnicodeText.h"
 
-#include <map>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -73,9 +72,9 @@ bool StartsWithAsciiCaseInsensitive(const std::string& s, const std::string& pre
 }
 
 // `re.sub(r'"([^"]*)"', replacer, raw)`: each complete pair of quotes becomes
-// a placeholder key `\x00P<n>\x00`, left to right; an unmatched quote stays
-// as it is.
-std::string ExtractQuotedPhrases(const std::string& raw, std::map<std::string, std::string>& phrases)
+// a placeholder key `\x00P<n>\x00`, left to right, where n is the phrase's
+// index in `phrases`; an unmatched quote stays as it is.
+std::string ExtractQuotedPhrases(const std::string& raw, std::vector<std::string>& phrases)
 {
   std::string out;
   std::size_t pos = 0;
@@ -89,16 +88,64 @@ std::string ExtractQuotedPhrases(const std::string& raw, std::map<std::string, s
       break;
     }
     out.append(raw, pos, open - pos);
-    std::string key;
-    key.push_back('\0');
-    key.push_back('P');
-    key += std::to_string(phrases.size());
-    key.push_back('\0');
-    phrases[key] = raw.substr(open + 1, close - open - 1);
-    out += key;
+    out.push_back('\0');
+    out.push_back('P');
+    out += std::to_string(phrases.size());
+    out.push_back('\0');
+    phrases.push_back(raw.substr(open + 1, close - open - 1));
     pos = close + 1;
   }
   return out;
+}
+
+// Whether a placeholder key `\0P<n>\0` for one of `phraseCount` phrases starts at `position` (a NUL); if so `index` is
+// n and `end` the position of its closing NUL. n is written as Python's str() writes it, without leading zeros.
+bool PlaceholderKeyAt(const std::string& s, std::size_t position, std::size_t phraseCount, std::size_t& index,
+                      std::size_t& end)
+{
+  if (position + 1 >= s.size() || s[position] != '\0' || s[position + 1] != 'P')
+    return false;
+  const std::size_t digits = position + 2;
+  end = digits;
+  index = 0;
+  while (end < s.size() && s[end] >= '0' && s[end] <= '9' && end - digits < 9)
+    index = index * 10 + static_cast<std::size_t>(s[end++] - '0');
+  return end > digits && end < s.size() && s[end] == '\0' && index < phraseCount &&
+         (end - digits == 1 || s[digits] != '0');
+}
+
+// Whether the server's own expansion would leave a NUL in a term, which PostgreSQL refuses, so the rule's evaluation
+// fails there and schedules nothing. _expand_placeholders() replaces the keys one at a time, lowest index first, so
+// when the text between two adjacent keys is itself `P<i>` for an i below the left key's, key i also matches across the
+// left key's closing NUL and the right key's opening one (`"A" "B"P0"C"` leaves `A \0P1AP2\0`; found by the branch's
+// review). No other text can do that: a phrase and the rest of the query hold no NUL, since they come from a
+// PostgreSQL text column.
+bool ServerLeavesNulInATerm(const std::string& processed, std::size_t phraseCount)
+{
+  bool havePrevious = false;
+  std::size_t previousIndex = 0;
+  std::size_t previousEnd = 0;
+  for (std::size_t pos = processed.find('\0'); pos != std::string::npos; pos = processed.find('\0', pos + 1))
+  {
+    std::size_t index = 0;
+    std::size_t end = 0;
+    if (!PlaceholderKeyAt(processed, pos, phraseCount, index, end))
+      continue;
+    if (havePrevious)
+    {
+      std::size_t between = 0;
+      std::size_t betweenEnd = 0;
+      // The text between the keys, with both keys' NULs around it, read as a key of its own.
+      if (PlaceholderKeyAt(processed, previousEnd, phraseCount, between, betweenEnd) && betweenEnd == pos &&
+          between < previousIndex)
+        return true;
+    }
+    havePrevious = true;
+    previousIndex = index;
+    previousEnd = end;
+    pos = end;
+  }
+  return false;
 }
 
 bool HasWordBoundaryAt(const std::string& s, std::size_t position)
@@ -119,7 +166,7 @@ bool HasWordBoundaryAt(const std::string& s, std::size_t position)
 class TextQuery
 {
 public:
-  TextQuery(const std::map<std::string, std::string>& phrases, const std::string& foldedText, bool wholeWord)
+  TextQuery(const std::vector<std::string>& phrases, const std::string& foldedText, bool wholeWord)
       : m_phrases(phrases), m_foldedText(foldedText), m_wholeWord(wholeWord)
   {
   }
@@ -203,8 +250,10 @@ private:
   {
     const std::size_t open = expression.rfind('(');
     const std::size_t close = expression.find(')', open);
+    // Dispatcharr 0.34 answers an unclosed "(" with match_none(), a filter nothing passes, where 0.31 gave the empty
+    // Q that passes everything (docs/CLOSED_ITEMS.md).
     if (close == std::string::npos)
-      return std::nullopt;
+      return false;
 
     const Condition group = ParseExpression(expression.substr(open + 1, close - open - 1));
 
@@ -241,15 +290,15 @@ private:
     return result;
   }
 
-  // build_q(): an operand that is exactly a phrase placeholder stands for the
-  // phrase's text; anything else is the operand itself. A term's answer depends
-  // only on its folded form, so each distinct one is searched for once per call.
+  // build_q(): every phrase placeholder in the operand is put back as the phrase's text, whether it is the whole
+  // operand (`"a b"`) or sits next to other text (`"a b" c` searches `a b c`; 0.34's _expand_placeholders(), where
+  // 0.31 expanded only a whole-operand placeholder). A term's answer depends only on its folded form, so each
+  // distinct one is searched for once per call.
   Condition Leaf(const std::string& token)
   {
     if (m_overBudget)
       return std::nullopt;
-    const auto phrase = m_phrases.find(token);
-    const std::string term = StripUnicodeWhitespace(phrase != m_phrases.end() ? phrase->second : token);
+    const std::string term = StripUnicodeWhitespace(ExpandPlaceholders(token));
     if (term.empty())
       return std::nullopt;
     std::string foldedTerm = FoldCaseForDatabaseMatch(term);
@@ -261,6 +310,36 @@ private:
       return std::nullopt;
     m_answers.emplace(std::move(foldedTerm), found);
     return found;
+  }
+
+  // The server replaces each key with `str.replace()`, key by key. Scanning the operand once for `\0P<n>\0` gives
+  // the same text once MatchSeriesText() has declined the one query shape where it does not
+  // (ServerLeavesNulInATerm()), and stays linear in the operand however many phrases the query has.
+  std::string ExpandPlaceholders(const std::string& token) const
+  {
+    if (token.find('\0') == std::string::npos)
+      return token;
+    std::string out;
+    std::size_t pos = 0;
+    while (pos < token.size())
+    {
+      const std::size_t nul = token.find('\0', pos);
+      if (nul == std::string::npos)
+        break;
+      std::size_t index = 0;
+      std::size_t end = 0;
+      if (!PlaceholderKeyAt(token, nul, m_phrases.size(), index, end))
+      {
+        out.append(token, pos, nul + 1 - pos);
+        pos = nul + 1;
+        continue;
+      }
+      out.append(token, pos, nul - pos);
+      out += m_phrases[index];
+      pos = end + 1;
+    }
+    out.append(token, pos, std::string::npos);
+    return out;
   }
 
   // `text.find(term)` (and, for a whole word, every later occurrence until one sits on word boundaries)
@@ -300,7 +379,7 @@ private:
     return true;
   }
 
-  const std::map<std::string, std::string>& m_phrases;
+  const std::vector<std::string>& m_phrases;
   const std::string& m_foldedText;
   bool m_wholeWord;
   std::unordered_map<std::string, bool> m_answers;
@@ -353,7 +432,7 @@ SeriesTextMatch MatchSeriesText(SeriesTextMode mode, const std::string& query, c
     break;
   }
 
-  std::map<std::string, std::string> phrases;
+  std::vector<std::string> phrases;
   // Bounds found by the 2026-10-04 second hardening sweep, proven with the real sources: ParseExpression()
   // and ParseGrouped() recurse once per parenthesised group, so about 25,000 "(a)" groups (75 KB) overran
   // an 8 MB stack and about 3,000 (9 KB) a 1 MB one, and the AND/OR loop re-slices its remainder at every
@@ -369,6 +448,8 @@ SeriesTextMatch MatchSeriesText(SeriesTextMode mode, const std::string& query, c
   for (char c : processed)
     groupCount += (c == '(');
   if (groupCount > kMaxSeriesQueryGroups)
+    return SeriesTextMatch::kUnsupported;
+  if (ServerLeavesNulInATerm(processed, phrases.size()))
     return SeriesTextMatch::kUnsupported;
   const std::string foldedText = FoldCaseForDatabaseMatch(text);
   TextQuery textQuery(phrases, foldedText, mode == SeriesTextMode::kSearch);
