@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`5205488`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`178f9df`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -255,6 +255,8 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `caaa40e` | `3d6e438` (`git cherry-pick -x`; `OPEN_ITEMS.md`'s counts and `CHANGELOG.md`'s placement by hand) | `recording_edl` 0.2.4: the orphaned-sidecar scrub lists each directory once; the plugin is identical on both branches |
 | `2eef041` | `e2142ab` (`git cherry-pick -x`; by hand: the in-progress seek-probe call keeps `m_inProgressRecordingStream`, counts, doc-refs baseline, the leak entry's function name) | Guide parsed in place and freed outside the data lock, `FieldOr()` single lookup, dead code removed; Catch2 and the glue harness's 83 scenarios pass on Kodi 21 headers, live-checked on Kodi 22 only |
 | `5205488` | `c6a6c41` (by hand: the count test only; Omega's status table had no duplicate row, and the Kodi 22 stall entry stays on `Piers`) | The item-count check fails on a section listed twice in the status table |
+| `e94faf2`, `7d4cbcd` | not ported: Kodi 22 only | The Kodi 22 main-thread stall's 24 tries that did not reproduce it, and the entry closed as not reproduced; `Omega` never had it. |
+| `178f9df` | `14ee02f` (`git cherry-pick -x`; `OPEN_ITEMS.md`'s counts and source list by hand, and the three mentions of `docs/BRANCHES.md`, which is `Piers` only, baselined for the new missing-file check) | The five tools fixes from the 2026-11-21 sweep: the release gate's symlinked library and 8-bit term forms, missing-file citations, `depends/` in the CI path filter, and the test list check |
 
 ## Dependencies that differ by Kodi release
 
