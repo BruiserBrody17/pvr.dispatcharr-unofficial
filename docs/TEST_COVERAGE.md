@@ -3697,6 +3697,21 @@ fail on the old gate. `test_ci_build_needed.py`: a root `*.cmake`, `.gitattribut
 the old filter). The new gate passes every shipped set from 0.13.1 to 0.14.4, and the 0.14.4 set with that tag's
 plugin sources.
 
+2026-11-23: the five tools fixes from the 2026-11-21 sweep (`docs/CLOSED_ITEMS.md`'s entries of that date).
+`tools/tests/test_check_release_zip.py`: an addon whose `library_linux` names a symlink entry (to a real ELF) fails,
+while the real zips' shape, the named versioned file regular and the bare names beside it symlinks to it, passes (the
+old `test_the_library_is_found_through_its_symlink_chain` asserted the opposite and is replaced); a term beyond ASCII
+stored as cp1252, as latin-1 and upper-cased as cp1252, and a term only cp1252 can hold, are found, while another
+accented letter and a term no 8-bit code page holds are not. 5 cases fail on the old gate. `test_check_doc_refs.py`:
+the new `check_doc_files()` reports a removed doc once per citing file however it is named there (bare path, relative
+link with an anchor, heading citation), resolves a plugin README's links against the README, and passes an existing
+doc, the `docs/X.md` placeholder, another project's `.../docs/X.md` URL and a `](X.md)` in C++; the two tests that
+pinned the old silent skip now also expect the missing file from it. `test_ci_build_needed.py`: a root `depends/` path
+builds, `docs/depends/` does not (1 case fails on the old filter). `test_addon_metadata.py`: every `tests/test_*.cpp`
+is in `tests/CMakeLists.txt` and the reverse, with comments not counting as listed, plus a check of the check on a
+synthetic tree. The gate's library check passes the shipped 0.14.5 and 0.13.5 addon zips (all twelve name a regular
+file).
+
 ### `kodi_smoke_test.py`
 
 `tools/kodi_smoke_test.py` (added 2026-09-29, fixing several real,

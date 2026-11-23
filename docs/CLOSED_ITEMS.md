@@ -6,6 +6,64 @@
 
 ### Fixed
 
+#### The release gate follows a symlink to the library `addon.xml` names, but Kodi installs a symlink entry as a text file
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, the gate side reproduced with a crafted zip, the Kodi
+side read in its source.** `_read()` in `tools/check_release_zip.py` follows up to eight symlink hops, and
+`_addon_contents()` checks the named library through it. A zip whose `library_linux` names a symlink entry (to a real
+x86-64 ELF further down the chain) passes: the gate reports the library as "ELF64 x86-64". Kodi's zip reader
+(`ZipManager.cpp`, `ZipFile.cpp`) has no symlink handling, and `CAddonInstallJob` copies each `zip://` entry's bytes as
+they are, so Kodi would install the link text (a few dozen bytes) as the library and fail to load it. Not shipping
+today: the shipped Linux tree names the regular `.so.<version>` in `library_linux`. This leaves CLOSED_ITEMS' library
+check ("... does not check which addon, plugin or platform binary a zip holds") passing a zip Kodi cannot load. Fix:
+require the named library entry itself to be a regular member; re-run the gate on the shipped macOS and Linux zips
+first to confirm they name a regular entry.
+
+**Fixed 2026-11-23 (branch `tooling-sweep-1121`), as proposed.** `_addon_contents()` still reads the library through `_read()`, but fails the zip when the entry `addon.xml` names is itself a symlink; the other links of a version chain beside it may stay symlinks, since only the named entry is the one Kodi loads. Checked first: all twelve shipped addon zips of 0.14.5 and 0.13.5 (both CI and hand-built, macOS included) name a regular file, and the fixed check passes them. Tests: `tools/tests/test_check_release_zip.py` (`docs/TEST_COVERAGE.md`, 2026-11-23); the old `test_the_library_is_found_through_its_symlink_chain`, which pinned the pass, is replaced.
+
+#### `check_doc_refs.py` ignores citations of a `docs/*.md` file that no longer exists
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, reproduced.** Both citation passes skip a citation
+whose target file is missing (`if not target_path.exists(): continue`), and `tools/tests/test_check_doc_refs.py` pins
+that skip. Renaming `docs/RECORDING_EDL.md` in a scratch copy left all 17 mentions of it (three of them heading
+citations) dangling, and the checker still printed "no new dangling references" and exited 0. `CLAUDE.md` says it
+"flags an outright-removed reference"; it does not when the whole file goes. Fix: report any `docs/X.md` or `](X.md)`
+mention whose file is missing, baselined like the other findings.
+
+**Fixed 2026-11-23 (branch `tooling-sweep-1121`).** A fifth check, `check_doc_files()`, reports every `docs/X.md` mention (optionally through `../`, not the tail of another project's URL) and every relative `](X.md)` link in a markdown file whose file is missing, once per citing file and missing target, over the same files as the heading-citation check plus `README.md` and the plugin READMEs. The two heading checks keep their skip, so a missing file is reported once. The prose placeholder `docs/X.md` is skipped; nothing else in the repo dangles, so the baseline is unchanged. The sweep's repro (renaming `docs/RECORDING_EDL.md` in a scratch copy) now fails with ten findings, one per citing file. Tests: `tools/tests/test_check_doc_refs.py` (`docs/TEST_COVERAGE.md`, 2026-11-23).
+
+#### The CI path filter skips the build for a change under a root `depends/` folder
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (latent), reproduced.** Kodi's addon build harness reads
+`<addon source>/depends` (`cmake/addons/CMakeLists.txt` in the Kodi tree), the standard place for an addon's own
+dependencies, but `BUILD_RELEVANT` in `tools/ci_build_needed.py` does not list it:
+`needs_build(["depends/common/curl/curl.txt"])` is False, so `build-unix`, `build-windows` and `glue-harness` would be
+skipped. No `depends/` exists today. The same kind of gap as CLOSED_ITEMS' root `*.cmake`/`.gitattributes` entry. Fix:
+add `depends/` with a test.
+
+**Fixed 2026-11-23 (branch `tooling-sweep-1121`), as proposed.** `BUILD_RELEVANT` lists the root `depends/`. Tests: `tools/tests/test_ci_build_needed.py` (a root `depends/` path builds, `docs/depends/` does not).
+
+#### The release gate misses a non-ASCII blocklist term in a member stored in an 8-bit encoding
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (latent: the blocklist is all ASCII), reproduced.** A
+member containing the cp1252/latin-1 bytes of an accented term passes `check_zip()`: the byte view looks only for the
+term's UTF-8 bytes, the UTF-8 view turns the byte into U+FFFD, and the UTF-16 views never see it. Realistic sources are
+MSVC narrow string literals or `__FILE__` in the Windows code page, or a text file saved as cp1252. A gap left by
+CLOSED_ITEMS' "The release gate can miss a non-ASCII blocklist term", which added the UTF-8 and NFC views only. Fix:
+where a term encodes in cp1252 or latin-1, also search the byte view for that form.
+
+**Fixed 2026-11-23 (branch `tooling-sweep-1121`), as proposed.** `_byte_forms()` gives the byte view each term's UTF-8 form and, for a term beyond ASCII, its cp1252 and latin-1 forms where it encodes in them, each in the term's own, lower and upper case (the byte view folds ASCII letters only, and an accented letter is one byte there). Tests: `tools/tests/test_check_release_zip.py` (`docs/TEST_COVERAGE.md`, 2026-11-23).
+
+#### Nothing checks that every `tests/test_*.cpp` is listed in `tests/CMakeLists.txt`
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (hardening).** `tests/CMakeLists.txt` lists the test
+sources explicitly, so a new `tests/test_<module>.cpp` left out of it is never compiled and every `unit-tests*` job
+stays green. `CLAUDE.md` asks for the line in the same change, but nothing enforces it; `tools/tests/test_addon_metadata.py`
+has the matching guard for `src/*.h` only. All test files are listed today. Fix: a pytest comparing the
+`tests/test_*.cpp` files on disk with the ones `tests/CMakeLists.txt` names.
+
+**Fixed 2026-11-23 (branch `tooling-sweep-1121`), as proposed.** `tools/tests/test_addon_metadata.py` compares the `tests/test_*.cpp` files on disk with the ones `tests/CMakeLists.txt` names outside comments, both ways, beside its guard for `src/*.h`; a second test runs the check on a synthetic tree with a commented-out file. All 72 files are listed.
+
 #### An out-of-memory in-progress segment read leaks its request header list
 
 **Opened 2026-11-22, from the 2026-11-22 refactoring and optimization sweep; LOW (negligible).**

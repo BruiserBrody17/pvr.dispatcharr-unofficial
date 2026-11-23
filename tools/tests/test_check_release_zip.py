@@ -765,16 +765,32 @@ def test_a_zip_holding_another_folder_fails(tmp_path):
     assert any(p.startswith("timeshift_buffer.zip") and "outside its timeshift_buffer/ folder" in p for p in problems)
 
 
-def test_the_library_is_found_through_its_symlink_chain(tmp_path):
-    # the real Linux zip's library_linux names the versioned file, which is real; a build naming the bare `.so`
-    # (a symlink to it) must pass too
+def _add_symlink(path, name, target):
+    with zipfile.ZipFile(path, "a") as z:
+        info = zipfile.ZipInfo("pvr.dispatcharr-unofficial/" + name, date_time=_STAMP)
+        info.create_system, info.external_attr = 3, 0o120777 << 16
+        z.writestr(info, target)
+
+
+def test_a_library_named_through_a_symlink_fails(tmp_path):
+    # The 2026-11-21 sweep's finding: this passed, the gate following the link to a real ELF. Kodi's zip reader has no
+    # symlink handling and installs each entry's bytes as they are, so the library would be the link text.
     linux = gate.PREFIX + "9.9.9-linux.zip"
     xml = '<addon id="pvr.dispatcharr-unofficial" version="9.9.9"><extension library_linux="lib.so"/></addon>'
     paths = _release(tmp_path, "9.9.9", members={linux: {"pvr.dispatcharr-unofficial/addon.xml": xml.encode()}})
-    with zipfile.ZipFile(paths[[Path(p).name for p in paths].index(linux)], "a") as z:
-        info = zipfile.ZipInfo("pvr.dispatcharr-unofficial/lib.so", date_time=_STAMP)
-        info.create_system, info.external_attr = 3, 0o120777 << 16
-        z.writestr(info, b"pvr.dispatcharr-unofficial.so.9.9.9")
+    _add_symlink(paths[[Path(p).name for p in paths].index(linux)], "lib.so", b"pvr.dispatcharr-unofficial.so.9.9.9")
+    problems = _contents(tmp_path, paths, "9.9.9")
+    assert [p for p in problems if p.startswith(linux) and "lib.so" in p and "is a symlink" in p], problems
+
+
+def test_a_symlink_chain_beside_the_named_library_passes(tmp_path):
+    # the real Linux and macOS zips: addon.xml names the versioned file, a regular member, and the bare names beside
+    # it are symlinks to it
+    linux = gate.PREFIX + "9.9.9-linux.zip"
+    paths = _release(tmp_path, "9.9.9")
+    zip_path = paths[[Path(p).name for p in paths].index(linux)]
+    _add_symlink(zip_path, "pvr.dispatcharr-unofficial.so.22.0", b"pvr.dispatcharr-unofficial.so.9.9.9")
+    _add_symlink(zip_path, "pvr.dispatcharr-unofficial.so", b"pvr.dispatcharr-unofficial.so.22.0")
     assert _contents(tmp_path, paths, "9.9.9") == []
 
 
@@ -1129,6 +1145,30 @@ def test_a_blocklist_term_beyond_ascii_is_found_in_any_normal_form_or_case(tmp_p
     assert any("blocklist term" in p for p in gate.check_zip(path, [_TERM])), text
     # a term typed decomposed finds the composed spelling as well
     assert any("blocklist term" in p for p in gate.check_zip(path, [unicodedata.normalize("NFD", _TERM)])), text
+
+
+@pytest.mark.parametrize(
+    "term, payload",
+    [
+        (_TERM, ("built by " + _TERM).encode("cp1252")),  # an MSVC narrow literal in the Windows code page
+        (_TERM, ("built by " + _TERM).encode("latin-1")),
+        (_TERM, ("BUILT BY " + _TERM.upper()).encode("cp1252")),  # the accented letter is one byte, folded by no one
+        ("Œuvre", "une Œuvre".encode("cp1252")),  # cp1252 only: latin-1 has no Œ
+    ],
+    ids=["cp1252", "latin-1", "cp1252-upper", "cp1252-only"],
+)
+def test_a_blocklist_term_beyond_ascii_is_found_in_an_8bit_encoding(tmp_path, term, payload):
+    # The 2026-11-21 sweep's finding: the byte view looked only for the UTF-8 bytes, the UTF-8 view turned the byte
+    # into U+FFFD and the UTF-16 views never saw it, so this passed.
+    path = _zip(tmp_path / "a.zip", {"addon/lib.dll": b"\x00\x01" + payload + b"\x00"})
+    assert any("blocklist term" in p for p in gate.check_zip(path, [term])), payload
+
+
+def test_an_8bit_form_matches_only_its_own_term(tmp_path):
+    path = _zip(tmp_path / "a.zip", {"addon/lib.dll": "built by josè".encode("cp1252")})
+    assert gate.check_zip(path, [_TERM]) == []
+    # a term no 8-bit code page can hold still scans (UTF-8 and UTF-16 only) without failing
+    assert gate.check_zip(path, ["東京"]) == []
 
 
 def test_a_stray_byte_does_not_join_the_text_around_it_into_a_term(tmp_path):

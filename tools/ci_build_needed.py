@@ -17,10 +17,12 @@ import sys
 
 # What the build jobs read: the addon and its metadata, the tests and the glue harness (which drives the plugin too),
 # the top-level CMakeLists.txt and any CMake module beside it (CMakeLists.txt puts the root on CMAKE_MODULE_PATH, so a
-# root FindCURL.cmake would replace CMake's own), the workflow itself, the two tools the zip steps call, and what
-# decides the checkout's own bytes (.gitattributes: line endings on the Windows build; .gitmodules).
+# root FindCURL.cmake would replace CMake's own), the root depends/ folder (Kodi's addon build harness reads
+# <addon source>/depends for an addon's own dependencies; none exists yet), the workflow itself, the two tools the
+# zip steps call, and what decides the checkout's own bytes (.gitattributes: line endings on the Windows build;
+# .gitmodules).
 BUILD_RELEVANT = re.compile(
-    r"^(src/|tests/|pvr\.dispatcharr-unofficial/|dispatcharr-plugin/|\.github/workflows/"
+    r"^(src/|tests/|depends/|pvr\.dispatcharr-unofficial/|dispatcharr-plugin/|\.github/workflows/"
     r"|CMakeLists\.txt$|[^/]+\.cmake$|\.gitattributes$|\.gitmodules$"
     r"|tools/(normalize_zip|check_release_zip|ci_build_needed)\.py$)"
 )

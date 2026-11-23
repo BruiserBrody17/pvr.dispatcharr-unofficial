@@ -26,7 +26,8 @@ CoreELEC), so no platform gets a weaker gate than another. Per zip it checks:
   directory, a `C:\\` or `C:/` path, a UNC path) except the few known-benign upstream strings in ALLOWED_PATH_STRINGS,
   each with the reason it is safe;
 - every member's bytes for each term of a private blocklist (one term per line, case-insensitive, a term with a
-  letter beyond ASCII also matched in the member's text decoded as UTF-8 and normalised to NFC; the file is
+  letter beyond ASCII also matched in the member's text decoded as UTF-8 and normalised to NFC, and in its bytes as
+  cp1252 and latin-1, the 8-bit code pages a Windows narrow string or a text file can be stored in; the file is
   never in the repository: `--blocklist FILE`, else `$PRIVACY_BLOCKLIST`, else `~/.privacy-blocklist.txt`);
   `--require-blocklist` fails when none is found or the one found has no terms, which is how a release is cut -- CI
   has no blocklist and checks the patterns only; a `--blocklist` path or a set `$PRIVACY_BLOCKLIST` that does not
@@ -41,7 +42,8 @@ stale or mixed-up zip renamed to the new release's name does not pass:
 
 - each addon zip holds only `pvr.dispatcharr-unofficial/`, its `addon.xml` carries that id and VERSION (CoreELEC's,
   VERSION plus its package revision), and the library it names is the binary its asset name promises (a PE x86-64
-  DLL for Windows, a Mach-O arm64 one for macOS, an ELF of the right class and machine for the rest);
+  DLL for Windows, a Mach-O arm64 one for macOS, an ELF of the right class and machine for the rest) and a regular
+  entry, not a symlink (Kodi installs a symlink entry as a file holding its link text);
 - the six addon zips share one timestamp (one tag, one normalisation);
 - each plugin zip holds only its own folder, its `plugin.json` version equals its `Plugin` class version and the
   `plugin.json` of the gate's own tree (`dispatcharr-plugin/` beside this `tools/`, so the gate is run from the
@@ -51,6 +53,7 @@ stale or mixed-up zip renamed to the new release's name does not pass:
 usage: check_release_zip.py [--blocklist FILE] [--require-blocklist] [--expect-release VERSION] <zip> [<zip> ...]
 """
 
+import contextlib
 import fnmatch
 import json
 import os
@@ -243,13 +246,29 @@ def _views(data, unicode_terms=False):
         yield "UTF-8", _nfc(data.decode("utf-8", errors="replace"))
 
 
+def _byte_forms(term):
+    """A term's byte encodings, each as one character per byte: UTF-8, and where the term encodes in them the two
+    8-bit code pages a string can be stored in (an MSVC narrow literal or `__FILE__` in the Windows code page, a text
+    file saved as cp1252 or latin-1), which neither the UTF-8 nor the UTF-16 views decode. The 8-bit forms come in the
+    term's lower and upper case too, since the byte view folds ASCII letters only and an accented letter is one byte
+    there."""
+    forms = [term.encode("utf-8").decode("latin-1")]
+    if not term.isascii():
+        for encoding in ("cp1252", "latin-1"):
+            for variant in (term, term.lower(), term.upper()):
+                with contextlib.suppress(UnicodeEncodeError):  # a term the code page cannot hold has no such form
+                    forms.append(_nfc(variant).encode(encoding).decode("latin-1"))
+    return list(dict.fromkeys(forms))
+
+
 def _term_regexes(blocklist_terms):
-    """Each term twice: as characters (NFC, case folded by re) for the decoded views, and as its UTF-8 bytes for the
-    one-character-per-byte view, where a non-ASCII term written as characters never matched UTF-8 content. Case folds
-    only ASCII letters there, since the other "characters" are pieces of multi-byte sequences."""
+    """Each term twice: as characters (NFC, case folded by re) for the decoded views, and as its byte encodings
+    (_byte_forms()) for the one-character-per-byte view, where a non-ASCII term written as characters never matched
+    UTF-8 content. Case folds only ASCII letters there, since the other "characters" are pieces of multi-byte
+    sequences."""
     wide = [re.compile(re.escape(_nfc(term)), re.IGNORECASE) for term in blocklist_terms]
     byte = [
-        re.compile(re.escape(term.encode("utf-8").decode("latin-1")), re.IGNORECASE | re.ASCII)
+        re.compile("|".join(re.escape(form) for form in _byte_forms(term)), re.IGNORECASE | re.ASCII)
         for term in blocklist_terms
     ]
     return byte, wide
@@ -703,6 +722,13 @@ def _addon_contents(base, archive, version):
         problems.append("%s: addon.xml names no %s" % (base, attribute))
     elif data is None:
         problems.append("%s: the library its addon.xml names (%s) is not in the zip" % (base, library))
+    elif _is_symlink(archive.getinfo(ADDON_ID + "/" + library)):
+        # Kodi's zip reader has no symlink handling and its installer copies each entry's bytes as they are, so a
+        # symlink entry would be installed as a file holding the link text, which no loader opens. The chain's other
+        # links may stay symlinks: only the entry addon.xml names is the one Kodi loads.
+        problems.append(
+            "%s: the library its addon.xml names (%s) is a symlink in the zip, not the file" % (base, library)
+        )
     elif library_kind(data) != wanted_kind:
         problems.append("%s: %s is %s, not the %s its name promises" % (base, library, library_kind(data), wanted_kind))
     return problems

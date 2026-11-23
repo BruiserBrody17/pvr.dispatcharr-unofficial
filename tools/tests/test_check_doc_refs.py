@@ -41,6 +41,7 @@ def _repo_root_is_tmp_path(tmp_path, monkeypatch):
     monkeypatch.setattr(check_doc_refs, "REPO_ROOT", tmp_path)
     # The real CLAUDE.md/CONTRIBUTING.md are not part of any synthetic test layout.
     monkeypatch.setattr(check_doc_refs, "EXTRA_CITING_FILES", [])
+    monkeypatch.setattr(check_doc_refs, "README_FILES", [])
 
 
 # ---------------------------------------------------------------------
@@ -307,17 +308,21 @@ def test_check_section_titles_tolerates_a_partial_title_match(tmp_path, monkeypa
 
 
 def test_check_section_titles_skips_a_nonexistent_target_file(tmp_path, monkeypatch):
-    """A citation naming a docs/X.md that doesn't exist at all is
-    silently skipped by this check -- not this function's job to flag a
-    missing file, only a missing heading within one that exists."""
+    """A citation naming a docs/X.md that doesn't exist at all is skipped by
+    this check, which compares headings; the missing file itself is
+    check_doc_files()'s finding (until 2026-11-21 nothing reported it)."""
     docs_dir = tmp_path / "docs"
     docs_dir.mkdir()
     citing = docs_dir / "CITING.md"
     citing.write_text('See docs/DOES_NOT_EXIST.md\'s "Some Heading" section.\n')
 
     _set_docs(monkeypatch, docs_dir, [citing])
+    monkeypatch.setattr(check_doc_refs, "SRC_DIR", tmp_path / "src")
+    monkeypatch.setattr(check_doc_refs, "PLUGIN_FILES", [])
+    monkeypatch.setattr(check_doc_refs, "README_FILES", [])
 
     assert check_doc_refs.check_section_titles() == []
+    assert [key for key, _ in check_doc_refs.check_doc_files()] == ["docs/CITING.md|file|docs/DOES_NOT_EXIST.md"]
 
 
 # ---------------------------------------------------------------------
@@ -733,7 +738,77 @@ def test_possessive_citation_needs_no_trailing_word_section_in_docs(tmp_path, mo
 
 def test_possessive_citation_to_a_missing_file_is_skipped(tmp_path, monkeypatch):
     _possessive_layout(tmp_path, monkeypatch, "# x\n", src_text='// docs/GONE.md\'s "Whatever it was" entry\n')
+    monkeypatch.setattr(check_doc_refs, "README_FILES", [])
     assert check_doc_refs.check_possessive_citations() == []
+    # ...and reported once, as a missing file, by check_doc_files().
+    assert [key for key, _ in check_doc_refs.check_doc_files()] == ["src/Thing.h|file|docs/GONE.md"]
+
+
+# ---------------------------------------------------------------------
+# check_doc_files
+# ---------------------------------------------------------------------
+
+
+def _doc_files_layout(tmp_path, monkeypatch, citing_text, name="CITING.md", readmes=()):
+    docs_dir = tmp_path / "docs"
+    docs_dir.mkdir()
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (docs_dir / "REAL.md").write_text("# Real\n")
+    citing = docs_dir / name
+    citing.write_text(citing_text)
+    monkeypatch.setattr(check_doc_refs, "DOCS_DIR", docs_dir)
+    monkeypatch.setattr(check_doc_refs, "DOC_FILES", [citing])
+    monkeypatch.setattr(check_doc_refs, "SRC_DIR", src_dir)
+    monkeypatch.setattr(check_doc_refs, "PLUGIN_FILES", [])
+    monkeypatch.setattr(check_doc_refs, "README_FILES", list(readmes))
+
+
+def test_doc_files_every_mention_of_a_removed_doc_is_reported_once_per_citing_file(tmp_path, monkeypatch):
+    # The 2026-11-21 sweep's reproduction: a whole doc renamed away, its mentions (bare, link and heading
+    # citation alike) left behind, and the run passed.
+    _doc_files_layout(
+        tmp_path,
+        monkeypatch,
+        'See docs/GONE.md.\n\nAlso [GONE.md](GONE.md#a-heading) and docs/GONE.md\'s "A heading".\n',
+    )
+    findings = check_doc_refs.check_doc_files()
+    assert [key for key, _ in findings] == ["docs/CITING.md|file|docs/GONE.md"]
+    assert findings[0][1].startswith("docs/CITING.md:1: mentions docs/GONE.md")
+
+
+def test_doc_files_an_existing_doc_and_the_placeholder_are_clean(tmp_path, monkeypatch):
+    _doc_files_layout(tmp_path, monkeypatch, "docs/REAL.md and [real](REAL.md); a docs/X.md citation in general.\n")
+    assert check_doc_refs.check_doc_files() == []
+
+
+def test_doc_files_ignores_another_projects_docs_path(tmp_path, monkeypatch):
+    _doc_files_layout(
+        tmp_path,
+        monkeypatch,
+        "Upstream: https://github.com/example/project/blob/main/docs/THEIRS.md and foo/docs/A.md\n",
+    )
+    assert check_doc_refs.check_doc_files() == []
+
+
+def test_doc_files_resolves_a_markdown_link_against_the_citing_file(tmp_path, monkeypatch):
+    plugin_dir = tmp_path / "dispatcharr-plugin" / "p"
+    plugin_dir.mkdir(parents=True)
+    readme = plugin_dir / "README.md"
+    readme.write_text("[notes](NOTES.md), [real](../../docs/REAL.md), [gone](../../docs/GONE.md)\n")
+    _doc_files_layout(tmp_path, monkeypatch, "nothing\n", readmes=[readme])
+    keys = [key for key, _ in check_doc_refs.check_doc_files()]
+    assert keys == [
+        "dispatcharr-plugin/p/README.md|file|dispatcharr-plugin/p/NOTES.md",
+        "dispatcharr-plugin/p/README.md|file|docs/GONE.md",
+    ]
+
+
+def test_doc_files_a_markdown_link_is_only_read_in_markdown(tmp_path, monkeypatch):
+    # In C++ "](X.md)" is not a link; only a docs/ path there names a doc.
+    _doc_files_layout(tmp_path, monkeypatch, "nothing\n")
+    (tmp_path / "src" / "Thing.h").write_text("// arr[i](NOT_A_LINK.md)\n")
+    assert check_doc_refs.check_doc_files() == []
 
 
 def test_possessive_citation_in_an_indented_docstring_wrapped_across_lines_is_matched(tmp_path, monkeypatch):

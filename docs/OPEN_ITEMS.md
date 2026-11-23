@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**34 open, 454 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**29 open, 459 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -17,10 +17,10 @@ confirmed. The open ones came from:
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Fourteen from the 2026-11-21 bug-hunting sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
+- Nine from the 2026-11-21 bug-hunting sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
   each finding checked against the code before it was filed): one MEDIUM (a cold open of an in-progress recording
-  blocking while segment probes hang) and thirteen LOW, in "Fix known" (seven), "Release, CI and manual testing"
-  (one), "Upstream ... or documentation accuracy" (one) and "Tooling" (five).
+  blocking while segment probes hang) and eight LOW, in "Fix known" (seven), "Release, CI and manual testing" (one)
+  and "Upstream ... or documentation accuracy" (one); its five "Tooling" findings were fixed on 2026-11-23.
 - Eleven from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
   against the code), in a section of their own at the end of the list; nine more (the three CI test-speed items, the
   `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day.
@@ -43,9 +43,9 @@ the design question on 2026-11-15, the other seven on 2026-11-16).
 | Open: Release, CI and manual testing | 2 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
 | Open: Known gaps, deliberately deferred | 2 |
-| Open: Tooling (tools/) | 5 |
+| Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 11 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 398 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 403 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -381,53 +381,7 @@ handling in `OnAddonSettingChanged()` are the work. Not started.
 
 ### Tooling (tools/)
 
-#### The release gate follows a symlink to the library `addon.xml` names, but Kodi installs a symlink entry as a text file
-
-**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, the gate side reproduced with a crafted zip, the Kodi
-side read in its source.** `_read()` in `tools/check_release_zip.py` follows up to eight symlink hops, and
-`_addon_contents()` checks the named library through it. A zip whose `library_linux` names a symlink entry (to a real
-x86-64 ELF further down the chain) passes: the gate reports the library as "ELF64 x86-64". Kodi's zip reader
-(`ZipManager.cpp`, `ZipFile.cpp`) has no symlink handling, and `CAddonInstallJob` copies each `zip://` entry's bytes as
-they are, so Kodi would install the link text (a few dozen bytes) as the library and fail to load it. Not shipping
-today: the shipped Linux tree names the regular `.so.<version>` in `library_linux`. This leaves CLOSED_ITEMS' library
-check ("... does not check which addon, plugin or platform binary a zip holds") passing a zip Kodi cannot load. Fix:
-require the named library entry itself to be a regular member; re-run the gate on the shipped macOS and Linux zips
-first to confirm they name a regular entry.
-
-#### `check_doc_refs.py` ignores citations of a `docs/*.md` file that no longer exists
-
-**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, reproduced.** Both citation passes skip a citation
-whose target file is missing (`if not target_path.exists(): continue`), and `tools/tests/test_check_doc_refs.py` pins
-that skip. Renaming `docs/RECORDING_EDL.md` in a scratch copy left all 17 mentions of it (three of them heading
-citations) dangling, and the checker still printed "no new dangling references" and exited 0. `CLAUDE.md` says it
-"flags an outright-removed reference"; it does not when the whole file goes. Fix: report any `docs/X.md` or `](X.md)`
-mention whose file is missing, baselined like the other findings.
-
-#### The CI path filter skips the build for a change under a root `depends/` folder
-
-**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (latent), reproduced.** Kodi's addon build harness reads
-`<addon source>/depends` (`cmake/addons/CMakeLists.txt` in the Kodi tree), the standard place for an addon's own
-dependencies, but `BUILD_RELEVANT` in `tools/ci_build_needed.py` does not list it:
-`needs_build(["depends/common/curl/curl.txt"])` is False, so `build-unix`, `build-windows` and `glue-harness` would be
-skipped. No `depends/` exists today. The same kind of gap as CLOSED_ITEMS' root `*.cmake`/`.gitattributes` entry. Fix:
-add `depends/` with a test.
-
-#### The release gate misses a non-ASCII blocklist term in a member stored in an 8-bit encoding
-
-**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (latent: the blocklist is all ASCII), reproduced.** A
-member containing the cp1252/latin-1 bytes of an accented term passes `check_zip()`: the byte view looks only for the
-term's UTF-8 bytes, the UTF-8 view turns the byte into U+FFFD, and the UTF-16 views never see it. Realistic sources are
-MSVC narrow string literals or `__FILE__` in the Windows code page, or a text file saved as cp1252. A gap left by
-CLOSED_ITEMS' "The release gate can miss a non-ASCII blocklist term", which added the UTF-8 and NFC views only. Fix:
-where a term encodes in cp1252 or latin-1, also search the byte view for that form.
-
-#### Nothing checks that every `tests/test_*.cpp` is listed in `tests/CMakeLists.txt`
-
-**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (hardening).** `tests/CMakeLists.txt` lists the test
-sources explicitly, so a new `tests/test_<module>.cpp` left out of it is never compiled and every `unit-tests*` job
-stays green. `CLAUDE.md` asks for the line in the same change, but nothing enforces it; `tools/tests/test_addon_metadata.py`
-has the matching guard for `src/*.h` only. All test files are listed today. Fix: a pytest comparing the
-`tests/test_*.cpp` files on disk with the ones `tests/CMakeLists.txt` names.
+None open.
 
 ### Refactoring and optimization
 

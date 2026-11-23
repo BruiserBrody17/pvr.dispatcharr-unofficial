@@ -2,7 +2,9 @@
 
 Both found by the 2026-10-05 twelfth hardening sweep: addon.xml.in declared `resources/icon.png`, which
 was never committed (so every release zip shipped an add-on whose declared icon is missing), and the root
-CMakeLists.txt's DISPATCHARR_HEADERS list had drifted five headers behind src/.
+CMakeLists.txt's DISPATCHARR_HEADERS list had drifted five headers behind src/. The 2026-11-21 sweep added the same
+guard for tests/CMakeLists.txt, which names every Catch2 source explicitly: a test file left out of it is never compiled
+and every unit-tests job stays green.
 """
 
 import re
@@ -31,6 +33,41 @@ def test_every_source_header_is_listed_in_the_root_cmakelists():
     on_disk = {p.name for p in (REPO_ROOT / "src").glob("*.h")}
     assert on_disk - listed == set(), f"headers in src/ missing from DISPATCHARR_HEADERS: {sorted(on_disk - listed)}"
     assert listed - on_disk == set(), f"DISPATCHARR_HEADERS lists headers that do not exist: {sorted(listed - on_disk)}"
+
+
+def _cmake_listed_test_sources(cmake_text):
+    # Comments are stripped first, so a test file only mentioned in a comment does not count as built.
+    code = "\n".join(line.split("#", 1)[0] for line in cmake_text.splitlines())
+    return set(re.findall(r"(?<![\w/.])(test_[A-Za-z0-9_]+\.cpp)\b", code))
+
+
+def _check_test_sources_listed(tests_dir):
+    listed = _cmake_listed_test_sources((tests_dir / "CMakeLists.txt").read_text(encoding="utf-8"))
+    on_disk = {p.name for p in tests_dir.glob("test_*.cpp")}
+    assert (
+        on_disk - listed == set()
+    ), f"test files never compiled (not in tests/CMakeLists.txt): {sorted(on_disk - listed)}"
+    assert (
+        listed - on_disk == set()
+    ), f"tests/CMakeLists.txt names test files that do not exist: {sorted(listed - on_disk)}"
+
+
+def test_every_catch2_test_file_is_listed_in_the_tests_cmakelists():
+    _check_test_sources_listed(REPO_ROOT / "tests")
+
+
+def test_the_test_list_check_catches_an_unlisted_or_commented_out_file(tmp_path):
+    (tmp_path / "test_a.cpp").write_text("")
+    (tmp_path / "test_b.cpp").write_text("")
+    (tmp_path / "CMakeLists.txt").write_text("add_executable(t\n  test_a.cpp\n  # test_b.cpp is flaky\n)\n")
+    try:
+        _check_test_sources_listed(tmp_path)
+    except AssertionError as e:
+        assert "test_b.cpp" in str(e)
+    else:
+        raise AssertionError("a test file missing from tests/CMakeLists.txt was not reported")
+    (tmp_path / "CMakeLists.txt").write_text("add_executable(t\n  test_a.cpp\n  test_b.cpp\n)\n")
+    _check_test_sources_listed(tmp_path)
 
 
 def test_the_asset_check_would_catch_a_missing_icon(tmp_path, monkeypatch):
