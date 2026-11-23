@@ -30,6 +30,20 @@ the code before took 30005 ms, and an answer after 1.5 s still gives its break. 
 (Dispatcharr 0.34.1 with `recording_edl` 0.2.3, read-only): fifteen `get_edl` calls on a recording with eight breaks
 answered in 0.37 to 0.42 s (median 0.39 s), so an idle server stays far inside the bound.
 
+**Confirmed live 2026-11-23 (Kodi 21.3 on Linux, the `Omega` CI build of the fix, Dispatcharr 0.34.1 with
+`recording_edl` 0.2.3).** A logging forwarder between Kodi and the server held only the `get_edl` request, for 40 s. The
+recording used has a break at its very start, so whether the EDL arrived shows in Kodi's own log ("Start position set
+to end of first commercial break") and in the first position played. The released 0.13.5, before the fix: the open
+showed a spinner for 30.7 s, then played from the start without breaks ("Timeout was reached"), and a Stop sent 3 s into
+the open held Kodi's main thread for 26.7 s. The fix: the request gave up after 5.0 s, playback started at 6.4 s
+without breaks, a Stop sent 3 s in had the player gone 2.2 s later, and the next open with nothing held had its breaks.
+Fourteen opens with nothing held, spread across the server's scheduled M3U and guide refreshes, all had their breaks;
+`get_edl` answered in 0.37 to 0.40 s throughout (65 samples). Three EDL-only calls made outside Kodi once took 9 to
+14 s and answered in 0.38 s straight after, most likely a disk spinning up. That case does not reach a Kodi open: the
+addon reads the start of the video before Kodi asks for the EDL, and the plugin reads the `.edl` from the video's own
+directory, so a spin-up is paid by that read, under the full timeout. Kodi 22 was not run; the code is the same on
+`Piers`.
+
 #### Series-rule text matching follows Dispatcharr 0.31's query parser; 0.34 changed two of its rules
 
 **Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep (found by two reviewers independently); LOW, reproduced
@@ -64,6 +78,10 @@ none the server would match was declined. On Dispatcharr 0.33 and older the serv
 `(` matched everything there, and a quote beside other text reached PostgreSQL with its NUL placeholder (0.33's
 `build_q()` expands a whole-operand placeholder only), which by its source fails that rule's evaluation, read and not
 run. Kodi now shows such a rule unlinked on those versions; display only, and only for a contains or search rule.
+
+**Checked against 0.34.0's source 2026-11-23.** `apps/epg/query_utils.py` is the same git blob in Dispatcharr's
+`v0.34.0` and `v0.34.1` tags (`8b2eda1`), byte-identical to the copy the differential loaded, and between the two tags
+only the plugin app, the changelog and the version changed, so the fix and the differential hold for 0.34.0 too.
 
 #### `timeshift_buffer`: a buffer started while a disable is in progress can be left with no reaper, and its disk use grows without bound
 
