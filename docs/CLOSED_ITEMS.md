@@ -6,6 +6,88 @@
 
 ### Fixed
 
+#### `timeshift_buffer`: a buffer started while a disable is in progress can be left with no reaper, and its disk use grows without bound
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (a narrow race, but unbounded disk use and a held
+provider connection), traced through both codebases, not run.** `stop()` writes stop token T1, runs `_stop_all()` and
+the scrub, then writes T2. Dispatcharr's `stop_plugin(reason="disable")` commits `enabled=False` only after `stop()`
+returns, and the Celery `_run_action` checks `enabled` without a lock, so a `start_buffer` can run in another Celery
+child during the teardown. If it lands after `_stop_all()`'s key scan and before the T2 write, that child adopts T1 and
+starts buffer B; T2 then stops every reaper, that child's included, since none adopted it. B's ffmpeg runs on, and
+with the `segment` muxer (0.8.19) nothing deletes old segments but the reaper's `_sweep_stray_segments()`, so it writes
+the stream to disk without limit (about 4.5 GB/h at 10 Mbit/s) while holding its provider connection. Reads and
+`stop_buffer` fail (no listeners; plugin disabled). It lasts until Dispatcharr restarts, or until a re-enable within the
+token's 24 h TTL starts a reaper whose scrub kills B. Before 0.8.19 the `hls` muxer kept disk bounded. Fix: run
+`_stop_all()` and the scrub again after the second `_mark_plugin_stopped()` (any start after that scan has adopted T2,
+so its reaper lives), or have a reaper that stops on a new token first tear down the buffers its own worker started.
+
+**Fixed 2026-11-23 (branch `timeshift-disable-race-and-settings`, `timeshift_buffer` 0.8.20).** Both halves of the suggested fix, since either alone
+leaves a gap: `stop()` runs `_stop_all()` again after its second `_mark_plugin_stopped()` (no second scrub: it removes
+nothing younger than five minutes), and `_start_buffer_locked()`, after its state write, tears its own buffer down and
+answers an error when the stop token has changed since its worker adopted one (`_stopped_since_adopted()`). A start
+whose check precedes the last token registered before the second scan; one whose check follows it either adopted that
+token, so its reaper lives, or stops itself. `docs/TIMESHIFT.md`'s "A start that races a disable, and settings that
+reach every worker" has the case analysis. Confirmed in pytest (`docs/TEST_COVERAGE.md`): a buffer registered between
+`stop()`'s first scan and its last token is torn down after that token, and a start that finds the token changed
+stops its own buffer; both fail on 0.8.19. The start's check reads the token a second time before keeping the buffer
+on a failed read (the branch's review). **Confirmed live 2026-11-23** on a throwaway all-in-one Dispatcharr 0.34.1
+(six Celery children, each with a listener; four watched buffers; a fifth channel's `start_buffer` fired from 0.6 s
+before to 0.7 s after the disable request, six timings, the disable taking 1 to 5.5 s): with 0.8.19 two of the six
+racing starts answered "ok" and left an ffmpeg running with no listener or reaper in any worker, its state key in
+Redis and its directory growing (0.8 MB to 3.3 MB in 45 s on a 0.4 Mbit/s test stream) until the next enable's
+reaper reaped it; with 0.8.20 every timing, and a delete with a racing start, left no ffmpeg, directory, buffer key
+or listener 25 s later and again a minute after. None of the live races took the start-side path (no "was disabled
+while the buffer ... was starting" line): that half is confirmed by its unit test only.
+
+#### The elected `timeshift_buffer` reaper and the other workers' file servers never see a settings change
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, the mechanism reproduced in a script running one real
+reaper tick.** `_ensure_reaper_running()` gives the reaper `lambda: _latest_settings_dict`, a per-process copy that only
+`run()` updates; the reaper reads `idle_timeout_seconds` and the orphan scrub's `storage_path` from it. Each file-server
+listener's `storage_path` (and port) is likewise set only from `run()` in its own process. Since 0.8.19 the addon polls
+the manifest route, so `run/` actions are rare (start, stop, the odd fallback), and reaper leadership is sticky. After
+an admin changes `idle_timeout_seconds` (say, raised to ride out a busy Celery pool), the elected reaper keeps the old
+value until its process happens to run an action, and keeps scrubbing the old `storage_path`. After a `storage_path`
+change, every Celery child that has not run an action since serves the old root, and since SO_REUSEPORT spreads segment
+GETs and keep-alive HEADs across listeners, that share of reads answers 404, which the addon takes as "segment gone".
+`_route_settings()` fixed this for the manifest route only; `docs/TIMESHIFT.md` says the listener case is covered by
+"the README's restart after a change", but the plugin README asks for a restart only after updating the plugin.
+Dispatcharr's `update_settings()` only saves the row. Fix: give the reaper `_route_settings()` as its getter (falling
+back to the local copy), and have the reaper tick or the handler compare its listener's path and port with
+`_route_settings()` and restart it when they differ; or, at least, tell users in the README to restart Dispatcharr
+after changing these settings.
+
+**Fixed 2026-11-23 (branch `timeshift-disable-race-and-settings`, `timeshift_buffer` 0.8.20).** The reaper's getter is now `_route_settings()` (the
+latest action's settings from Redis, the process's own copy as the fallback), and every reaper tick, leader or not,
+restarts its worker's listener when the storage path or port no longer match (`_refresh_http_server()`), starting none
+that is not running, under the server lock `stop()` also takes. The settings in Redis move only on an action, so the
+listeners follow within a tick of the first action after a change, not of the save. `docs/TIMESHIFT.md`'s "Settings"
+bullet no longer points at the README's restart. From the branch's review: the fallback when the key is missing is
+the newest settings the process has seen, not its own copy, and an earlier import's reaper restarts no listener once
+its stop event is set (the orphan sweep now sets those events first). Confirmed in pytest (`docs/TEST_COVERAGE.md`):
+the getter prefers another process's published settings, and a non-leader's tick restarts a listener on a changed path
+or port and leaves a matching one; all but the matching-listener control fail on 0.8.19. **Confirmed live 2026-11-23**
+on the same throwaway stack as the disable-race entry above (six Celery children, each with a listener): after a
+`storage_path` change and one action, 0.8.19 moved one listener and 101 of 120 separate-connection reads of the new
+buffer's segments answered 404; 0.8.20 moved all six within about 10 s of the action (five from reaper ticks) and all
+120 answered 200, and a deleted settings key moved none back in 40 s. With every worker on an idle timeout of 120 s
+and then 10 s set before one action, an unwatched buffer was reaped after 133 s on 0.8.19 and 29 s on 0.8.20. Also
+seen as documented: a `http_port` change moves every listener; a port already taken leaves none and they return only
+in workers that run an action; a buffer still under the old `storage_path` answers 404 until its channel's next
+`start_buffer` restarts it; a reload during playback leaves one listener per worker and the viewer playing.
+
+#### The `timeshift_buffer` README says `ffmpeg` deletes old segments; since 0.8.19 the plugin's reaper does
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (stale user-facing doc).** The disk-use paragraph of
+`dispatcharr-plugin/timeshift_buffer/README.md` says a buffer holds the window "plus as much again that `ffmpeg` keeps
+on disk before deleting old segments". Since the switch to the `segment` muxer in 0.8.19 ffmpeg deletes nothing; the
+reaper's `_sweep_stray_segments()` does, once per 15 s tick, so up to a tick's worth more than that is on disk, and only
+while a reaper runs (see the disable-race entry under "Fix known"). Fix: say the plugin removes old segments every 15
+s, keeping as many again as the window.
+
+**Fixed 2026-11-23 (branch `timeshift-disable-race-and-settings`).** The README's disk-use paragraph now says the plugin deletes old segments every
+15 seconds.
+
 #### A cold open of an in-progress recording can block for many minutes while segment probes hang
 
 **Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep (six read-only reviews by area, each finding checked against

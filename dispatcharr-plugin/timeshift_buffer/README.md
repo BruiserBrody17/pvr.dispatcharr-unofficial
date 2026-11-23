@@ -17,8 +17,8 @@ watching since it opened the channel.
 
 Each buffered channel writes a rolling window of the stream to the **Buffer storage path**: the **Buffer length (minutes)** setting,
 60 by default. At 10 Mbit/s that is up to about 9 GB per channel while someone is watching it (the 60 minutes you can
-rewind, about 4.5 GB, plus as much again that `ffmpeg` keeps on disk before deleting old segments, so a viewer still
-reading one is not cut off), deleted as soon as the last viewer stops; lower the setting to shrink it (15 minutes is about
+rewind, about 4.5 GB, plus as much again that the plugin keeps on disk before deleting old segments every 15 seconds, so
+a viewer still reading one is not cut off), deleted as soon as the last viewer stops; lower the setting to shrink it (15 minutes is about
 a quarter of that, and rewind depth shrinks to match).
 The buffer is at most 1440 minutes and at most 7200 segments, so past 4 hours at the default 2-second **Segment length**,
 raise that too (a day needs 12 seconds); otherwise the buffer stops at 7200 segments and Dispatcharr's log says so.

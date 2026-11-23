@@ -3560,6 +3560,20 @@ fail on the code before `_reaper_tick_buffer()`'s per-buffer guard). The behavio
 `wrap_segments` and `continue_playlist`). Not covered: ffmpeg 9.0.2's side (the container matrix and the live check
 are in the closed entry), and the reaper's 15 s cadence itself.
 
+0.8.20, two LOW findings from the 2026-11-21 sweep (`docs/TIMESHIFT.md`'s "A start that races a disable, and settings
+that reach every worker"): a buffer registered between `stop()`'s first scan and its last token is torn down after
+that token; a `start_buffer` that finds the token changed since its worker adopted stops its own buffer after the
+state write (holding the start lock), and one that finds it unchanged, or cannot read it twice, keeps it. The reaper's
+getter returns the settings another process published over its own copy, and every reaper tick, leader or not,
+restarts a running listener whose storage path or port the settings have moved off and leaves one that matches; a
+listener that is not running is never started. From the branch's review: the start's check reads the token again after
+one failed read and keeps the buffer only when both fail; `_route_settings()` falls back to the newest settings the
+process has seen (published by its own action or read from the key) when the key is unreadable or gone, not to its own
+older copy; a reaper whose stop event is set restarts no listener, and closes one it bound while the event was set;
+and the orphan sweep finds a listener an old reaper bound just before its event was set. Each fails with its fix
+reverted. The four stop-order tests now expect the second scan, and the manifest route's settings test the new
+fallback. Every new test but the controls fails on 0.8.19.
+
 ## Tools
 
 ### `tools/tests/`

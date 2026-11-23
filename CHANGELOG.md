@@ -25,6 +25,21 @@ compare against.
   the further the recording has got. It now gives up, or starts playing, within about a minute and a half at the
   default 30-second timeout. Before, the wait grew with the recording: about half an hour for one an hour in.
 
+## `timeshift_buffer` [0.8.20] - Unreleased
+
+Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
+
+### Fixed
+
+- A channel started in Server-side mode at the moment the plugin was being disabled or deleted could keep recording to
+  disk, without limit, until Dispatcharr restarted. It is now stopped.
+- A change to the plugin's **Idle timeout (seconds)**, **Buffer storage path** or **Buffer server port** setting now
+  reaches all of Dispatcharr's worker processes within about 15 seconds of the next channel start or stop. Before, some
+  of them could keep the old value for hours, so an idle buffer was stopped on the old timeout, and after a storage path
+  change some reads of a buffer failed. Changing the storage path or port still ends Server-side playback that is in
+  progress; open the channel again.
+- The README's disk-use section says correctly that the plugin, not `ffmpeg`, deletes old segments.
+
 ## `recording_edl` [0.2.4] - Unreleased
 
 Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
