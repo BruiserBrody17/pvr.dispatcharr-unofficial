@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**28 open, 451 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**25 open, 454 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -17,10 +17,11 @@ confirmed. The open ones came from:
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Eight from the 2026-11-21 bug-hunting sweep, made on `Piers` against Dispatcharr 0.34.1's source and checked
-  against `Omega`'s code (all fourteen held here), all LOW, in "Fix known" (six), "Release, CI and manual testing"
-  (one) and "Upstream ... or documentation accuracy" (one); its one MEDIUM (a cold open of an in-progress recording
-  blocking while segment probes hang) and its five "Tooling" findings were fixed on 2026-11-23.
+- Five from the 2026-11-21 bug-hunting sweep, made on `Piers` against Dispatcharr 0.34.1's source and checked
+  against `Omega`'s code (all fourteen held here), all LOW, in "Fix known" (four) and "Release, CI and manual testing"
+  (one); its one MEDIUM (a cold open of an in-progress recording blocking while segment probes hang) and its five
+  "Tooling" findings were fixed on 2026-11-23, and its three `timeshift_buffer` findings (the disable race, settings
+  reaching every worker and the README's segment deletion) the same day.
 - Eleven from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s code
   (five read-only reviews by area), in a section of their own at the end of the list; nine more (the three CI
   test-speed items, the `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day.
@@ -39,15 +40,15 @@ recording's 20 s retry budget).
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 2 |
-| Open: Fix known, not yet done | 6 |
+| Open: Fix known, not yet done | 4 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 0 |
 | Open: Release, CI and manual testing | 1 |
-| Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
+| Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 11 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 396 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 399 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 45 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -176,39 +177,6 @@ Fix: once a connection setting has changed in this instance's life, do not push 
 (for example in a hidden setting) that the next instance pushes to the new server before, or instead of, syncing from
 it.
 
-#### The elected `timeshift_buffer` reaper and the other workers' file servers never see a settings change
-
-**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, the mechanism reproduced in a script running one real
-reaper tick.** `_ensure_reaper_running()` gives the reaper `lambda: _latest_settings_dict`, a per-process copy that only
-`run()` updates; the reaper reads `idle_timeout_seconds` and the orphan scrub's `storage_path` from it. Each file-server
-listener's `storage_path` (and port) is likewise set only from `run()` in its own process. Since 0.8.19 the addon polls
-the manifest route, so `run/` actions are rare (start, stop, the odd fallback), and reaper leadership is sticky. After
-an admin changes `idle_timeout_seconds` (say, raised to ride out a busy Celery pool), the elected reaper keeps the old
-value until its process happens to run an action, and keeps scrubbing the old `storage_path`. After a `storage_path`
-change, every Celery child that has not run an action since serves the old root, and since SO_REUSEPORT spreads segment
-GETs and keep-alive HEADs across listeners, that share of reads answers 404, which the addon takes as "segment gone".
-`_route_settings()` fixed this for the manifest route only; `docs/TIMESHIFT.md` says the listener case is covered by
-"the README's restart after a change", but the plugin README asks for a restart only after updating the plugin.
-Dispatcharr's `update_settings()` only saves the row. Fix: give the reaper `_route_settings()` as its getter (falling
-back to the local copy), and have the reaper tick or the handler compare its listener's path and port with
-`_route_settings()` and restart it when they differ; or, at least, tell users in the README to restart Dispatcharr
-after changing these settings.
-
-#### `timeshift_buffer`: a buffer started while a disable is in progress can be left with no reaper, and its disk use grows without bound
-
-**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (a narrow race, but unbounded disk use and a held
-provider connection), traced through both codebases, not run.** `stop()` writes stop token T1, runs `_stop_all()` and
-the scrub, then writes T2. Dispatcharr's `stop_plugin(reason="disable")` commits `enabled=False` only after `stop()`
-returns, and the Celery `_run_action` checks `enabled` without a lock, so a `start_buffer` can run in another Celery
-child during the teardown. If it lands after `_stop_all()`'s key scan and before the T2 write, that child adopts T1 and
-starts buffer B; T2 then stops every reaper, that child's included, since none adopted it. B's ffmpeg runs on, and
-with the `segment` muxer (0.8.19) nothing deletes old segments but the reaper's `_sweep_stray_segments()`, so it writes
-the stream to disk without limit (about 4.5 GB/h at 10 Mbit/s) while holding its provider connection. Reads and
-`stop_buffer` fail (no listeners; plugin disabled). It lasts until Dispatcharr restarts, or until a re-enable within the
-token's 24 h TTL starts a reaper whose scrub kills B. Before 0.8.19 the `hls` muxer kept disk bounded. Fix: run
-`_stop_all()` and the scrub again after the second `_mark_plugin_stopped()` (any start after that scan has adopted T2,
-so its reaper lives), or have a reaper that stops on a new token first tear down the buffers its own worker started.
-
 ### Architectural / concurrency
 
 None open.
@@ -327,15 +295,6 @@ makes of either, was not checked. Not this addon's bug: the addon and `timeshift
 `CLOSED_ITEMS.md`'s "Pin the live proxy's output format to MPEG-TS". Worth reporting to Dispatcharr once seen: on a
 server nobody else uses (the setting is server-wide), set Default Output Format to HLS, record a
 short programme, and check the file.
-
-#### The `timeshift_buffer` README says `ffmpeg` deletes old segments; since 0.8.19 the plugin's reaper does
-
-**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (stale user-facing doc).** The disk-use paragraph of
-`dispatcharr-plugin/timeshift_buffer/README.md` says a buffer holds the window "plus as much again that `ffmpeg` keeps
-on disk before deleting old segments". Since the switch to the `segment` muxer in 0.8.19 ffmpeg deletes nothing; the
-reaper's `_sweep_stray_segments()` does, once per 15 s tick, so up to a tick's worth more than that is on disk, and only
-while a reaper runs (see the disable-race entry under "Fix known"). Fix: say the plugin removes old segments every 15
-s, keeping as many again as the window.
 
 ### Known gaps, deliberately deferred
 

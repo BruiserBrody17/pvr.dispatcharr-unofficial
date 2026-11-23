@@ -215,11 +215,8 @@ _reaper_lock = threading.Lock()
 # The stop token this worker last saw while running an action (see _REDIS_STOP_TOKEN_KEY); None when there was none.
 _adopted_stop_token = None
 # Updated on every run() call (see _ensure_reaper_running()'s own comment
-# for the real bug this fixes), read fresh on every reaper tick via the
-# lambda that closes over this name -- a plain module-level rebind is
-# what actually lets a settings change reach the reaper thread after its
-# first start, unlike a closure capturing a specific run() call's own
-# settings_dict object.
+# for the real bug this fixes). The fallback of _route_settings(), which
+# the reaper reads on every tick, when Redis cannot say.
 _latest_settings_dict = {}
 
 
@@ -790,9 +787,19 @@ _SERVABLE_NAME_RE = re.compile(r"(live\.m3u8|seg_[0-9]+\.ts)")
 _MANIFEST_ROUTE_NAME = "manifest.json"
 
 
+# The newest settings this process knows of: those of its own latest action, or those it last read from Redis,
+# whichever came later. _route_settings()'s fallback when the key is missing (its day's TTL ran out with no action
+# anywhere, or Redis was flushed) or unreadable: the process's own copy alone could be older than what every reaper and
+# listener had already moved to, and since 0.8.20 they all follow _route_settings(), so a listener moved back to an old
+# storage_path until the next action published again (found by the branch's review).
+_last_known_settings = None
+
+
 def _publish_settings(settings_dict) -> None:
     """Records the settings an action ran with where every process's manifest route can read them (_route_settings()).
-    Best effort: the route then falls back to its own process's copy."""
+    Best effort: the route then falls back to what this process last knew."""
+    global _last_known_settings
+    _last_known_settings = settings_dict
     with contextlib.suppress(Exception):
         _redis().set(_REDIS_SETTINGS_KEY, json.dumps(settings_dict, default=str), ex=_REDIS_SETTINGS_TTL_SECONDS)
 
@@ -802,17 +809,19 @@ def _route_settings() -> dict:
     it. Each process's own copy (_latest_settings_dict) changes only when an action runs there, and since the addon
     polls the route, actions are few (start, stop, a fallback while the route fails): a process could keep a setting
     changed since for the rest of a session, and a stream switch followed from it would see "storage path or port
-    changed" and not follow it, or restart with the old segment length (found by the branch's review). That copy is
-    the fallback when Redis cannot say."""
+    changed" and not follow it, or restart with the old segment length (found by the branch's review). When Redis
+    cannot say, the newest settings this process knows of (_last_known_settings), then its own copy."""
+    global _last_known_settings
     try:
         raw = _redis().get(_REDIS_SETTINGS_KEY)
         if raw:
             parsed = json.loads(raw)
             if isinstance(parsed, dict):
+                _last_known_settings = parsed
                 return parsed
     except Exception:
         pass
-    return _latest_settings_dict
+    return _last_known_settings if _last_known_settings is not None else _latest_settings_dict
 
 
 def _close_thread_db_connections():
@@ -1516,6 +1525,27 @@ def _ensure_http_server_running_locked(storage_path: str, port: int, logger):
     _http_server_thread = thread
     _http_server_storage_path = storage_path
     logger.info("timeshift_buffer: serving %s on %s", storage_path, bound)
+
+
+def _refresh_http_server(storage_path: str, port: int, logger, stop_event: threading.Event):
+    """The reaper's per-tick counterpart of _ensure_http_server_running(): restarts this worker's listener when the
+    settings have moved on since it was started, but starts none. Only run() starts a listener here, so a stop() or a
+    stop token that stopped one is never undone. Since 0.8.19 the addon polls the manifest route, so a worker can go a
+    whole session without an action; its listener kept serving the old storage_path, and with SO_REUSEPORT sharing
+    reads between listeners, that share of segment reads answered 404 ("segment gone" to the addon) after a change
+    (2026-11-21 sweep).
+
+    `stop_event` is checked before and after the restart: the reaper of an earlier import (_stop_orphaned_threads())
+    still sees its module's _http_server, which the sweep shut down through the thread's handle without clearing, and
+    a listener it bound after the sweep's enumerate() would be one nothing stops until Dispatcharr restarts (found by
+    the branch's review). The sweep sets every reaper's event before it looks for listeners, so a listener bound
+    before the event was set is found, and one bound after it is closed here."""
+    with _http_server_lock:
+        if _http_server is None or stop_event.is_set():
+            return
+        _ensure_http_server_running_locked(storage_path, port, logger)
+        if stop_event.is_set():
+            _stop_http_server_locked(logger)
 
 
 def _stop_http_server(logger):
@@ -4963,6 +4993,14 @@ def _reaper_loop(settings_getter, logger, stop_event: threading.Event, idle_trac
             if _is_new_stop_token(stop_token, _adopted_stop_token) and _stop_for_stop_token(stop_token, logger):
                 stop_event.set()
                 break
+            settings_dict = settings_getter()
+            # Every worker, leader or not: each has its own listener.
+            _refresh_http_server(
+                _str_setting(settings_dict, "storage_path", "/data/timeshift"),
+                _int_setting(settings_dict, "http_port", 9192, minimum=1, maximum=65535),
+                logger,
+                stop_event,
+            )
             got_leadership = client.set(_REDIS_LEADER_KEY, my_token, nx=True, ex=_REDIS_LEADER_TTL)
             if not got_leadership:
                 current = client.get(_REDIS_LEADER_KEY)
@@ -4976,7 +5014,6 @@ def _reaper_loop(settings_getter, logger, stop_event: threading.Event, idle_trac
                 # earlier term (a buffer would otherwise be judged by a value remembered long ago).
                 tracker.clear()
             if got_leadership:
-                settings_dict = settings_getter()
                 idle_timeout = _int_setting(
                     settings_dict, "idle_timeout_seconds", 30, minimum=1, maximum=_MAX_IDLE_TIMEOUT_SECONDS
                 )
@@ -5108,6 +5145,20 @@ def _adopt_stop_token(logger) -> None:
             )
 
 
+def _stopped_since_adopted() -> bool:
+    """Whether the plugin was disabled or deleted since this worker last adopted the stop token, so that its reaper
+    stops (or has stopped) at its next tick. Asked twice: a read that fails once, right after the state write
+    succeeded, is most likely a blip, and the reaper reads the token again at its next tick, so a start that kept its
+    buffer on one failed read could still lose its reaper (found by the branch's review). False when neither read
+    works, which leaves that case open only while Redis stays unreadable, when the reaper cannot stop either."""
+    for _attempt in range(2):
+        try:
+            return _is_new_stop_token(_redis().get(_REDIS_STOP_TOKEN_KEY), _adopted_stop_token)
+        except Exception:
+            continue
+    return False
+
+
 _orphans_swept = False
 
 
@@ -5142,6 +5193,16 @@ def _stop_orphaned_threads(logger):
         return
     _orphans_swept = True
     unstoppable = 0
+    # The reapers first, then the listeners from a fresh enumerate(): an earlier import's reaper can restart its
+    # listener (_refresh_http_server()), and one it bound before its event was set must be in the list below.
+    for thread in threading.enumerate():
+        if thread.name == _REAPER_THREAD_NAME and thread is not _reaper_thread:
+            stop_event = getattr(thread, "tsb_stop_event", None)
+            if stop_event is None:
+                unstoppable += 1
+                continue
+            stop_event.set()
+            logger.info("timeshift_buffer: stopped a reaper left running by an earlier load of this plugin")
     for thread in threading.enumerate():
         if thread.name == _HTTP_THREAD_NAME and thread is not _http_server_thread:
             server = getattr(thread, "tsb_server", None)
@@ -5154,13 +5215,6 @@ def _stop_orphaned_threads(logger):
                 logger.info("timeshift_buffer: stopped a file server left running by an earlier load of this plugin")
             except Exception:
                 logger.exception("timeshift_buffer: couldn't stop an orphaned file server")
-        elif thread.name == _REAPER_THREAD_NAME and thread is not _reaper_thread:
-            stop_event = getattr(thread, "tsb_stop_event", None)
-            if stop_event is None:
-                unstoppable += 1
-                continue
-            stop_event.set()
-            logger.info("timeshift_buffer: stopped a reaper left running by an earlier load of this plugin")
     if unstoppable:
         logger.warning(
             "timeshift_buffer: %d file server/reaper thread(s) from an older version of this plugin are still "
@@ -5182,9 +5236,9 @@ def _ensure_reaper_running(settings_dict, logger):
     # Settings UI never reached the reaper thread until the worker
     # process itself restarted. Updating this module-level global on
     # every call, unconditionally (not just the first), and having the
-    # reaper thread's own getter read *this* name rather than close over
-    # a specific call's dict, is what actually lets a later run() call's
-    # settings reach it.
+    # reaper's getter read it (now as _route_settings()'s fallback)
+    # rather than close over a specific call's dict, is what lets a later
+    # run() call's settings reach it.
     _latest_settings_dict = settings_dict
     # Check-then-start under a lock: two run() calls landing together on a fresh
     # worker would both pass the check, and the second overwrote
@@ -5195,7 +5249,10 @@ def _ensure_reaper_running(settings_dict, logger):
         _reaper_stop_event = threading.Event()
         _reaper_thread = threading.Thread(
             target=_reaper_loop,
-            args=(lambda: _latest_settings_dict, logger, _reaper_stop_event),
+            # The latest action's settings in any process, not this one's: leadership is sticky and actions are rare
+            # since the addon polls the manifest route, so the elected reaper kept an old idle_timeout_seconds and
+            # scrubbed the old storage_path until its own process ran an action (2026-11-21 sweep).
+            args=(_route_settings, logger, _reaper_stop_event),
             name=_REAPER_THREAD_NAME,
             daemon=True,
         )
@@ -5218,7 +5275,7 @@ def _manifest_route_fields(channel_uuid: str) -> dict:
 
 class Plugin:
     name = "Timeshift Buffer"
-    version = "0.8.19"
+    version = "0.8.20"
     description = (
         "Server-side rolling live-TV buffer per channel, so clients can "
         "pause/rewind live playback without a local on-device buffer."
@@ -5537,8 +5594,9 @@ class Plugin:
         # the full, safe teardown (this function's own prior behavior)
         # rather than silently skipping it is the conservative choice.
         reason = context.get("reason")
+        tearing_down = reason != "reload"
         try:
-            if reason != "reload":
+            if tearing_down:
                 # First, so the other workers' reapers stop reaping and scrubbing while this one tears down.
                 _mark_plugin_stopped(reason, logger)
                 self._stop_all(logger)
@@ -5552,11 +5610,19 @@ class Plugin:
             # Always, also when Redis is unreachable and the teardown above raised: the listener of a plugin that was
             # just disabled or deleted must not stay bound in this worker until Dispatcharr restarts.
             _stop_http_server(logger)
-            if reason != "reload":
+            if tearing_down:
                 # Again, last: Dispatcharr commits the disable only after stop() returns, so an action in any worker
                 # (this one included, whose reaper stop() ended) can run during the teardown above and adopt the first
                 # token. This one stops those workers too; what is left is the gap to Dispatcharr's commit.
                 _mark_plugin_stopped(reason, logger)
+        if tearing_down:
+            # And the buffers once more, after that token: a start_buffer that adopted the first token and registered
+            # its buffer after the scan above loses its worker's reaper to the second token, and since 0.8.19 nothing
+            # else deletes its old segments, so it filled the disk until Dispatcharr restarted (2026-11-21 sweep). A
+            # start that registers after this scan either adopted the second token, so its reaper lives, or finds the
+            # token changed and stops its own buffer (_stopped_since_adopted() in _start_buffer_locked()). No second
+            # scrub: it removes nothing younger than five minutes.
+            self._stop_all(logger)
 
     # -- action implementations --------------------------------------------
     #
@@ -5874,6 +5940,16 @@ class Plugin:
                 _stop_ffmpeg(state, logger)
                 return self._start_locks_lost(channel_uuid, logger)
             _set_buffer_state(channel_uuid, state)
+            # After the state write, so that stop()'s scans and this check between them cover every start: one that
+            # registered before stop()'s last token is in its second scan, and one this finds stopped since its
+            # worker adopted would run on with no reaper, and so with nothing deleting its old segments.
+            if _stopped_since_adopted():
+                logger.warning(
+                    "timeshift_buffer: the plugin was disabled while the buffer for %s was starting -- stopping it",
+                    channel_uuid,
+                )
+                _teardown_buffer(state, logger, holds_start_lock=True)
+                return {"status": "error", "message": "The plugin was disabled while this buffer was starting"}
             return {
                 "status": "ok",
                 "message": f"Started a new buffer for channel {channel_uuid}"

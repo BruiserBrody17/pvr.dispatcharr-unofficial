@@ -4134,8 +4134,9 @@ The differences:
   action in its own process ran with (`_latest_settings_dict`, as the reaper does). A process's own copy alone moves
   only when an action runs there, which with the addon on the route is rarely, so a stream switch followed from a
   stale copy would have seen "storage path or port changed" after a settings change and not followed it (found by the
-  branch's review). A process's file-server listener itself still picks up a changed `storage_path` or `http_port`
-  only when an action runs there, as before; the README's restart after a change covers it.
+  branch's review). A process's file-server listener picked up a changed `storage_path` or `http_port` only when an
+  action ran there until 0.8.20, which has each reaper tick compare (see "A start that races a disable, and settings
+  that reach every worker" below).
 - **A disabled plugin.** Dispatcharr's enabled check is on `run/`, not on the file server, so the route answers until
   the stop token stops each worker's listener (about 20 s, "A disable or delete reaches every worker" above), as the
   segments do.
@@ -4316,6 +4317,63 @@ mode):** the DVB subtitles in the subtitle menu and on the picture, teletext in 
 resume and rewind; stream switches carried over and numbered on; a switch onto a stream joined far from its next
 keyframe restarted on the `hls` fallback after the refusal; the sweep held a 1-minute buffer at 61 to 67 files. The
 details are in `docs/CLOSED_ITEMS.md`'s entry.
+
+## A start that races a disable, and settings that reach every worker (0.8.20)
+
+*2026-11-23. Closes `docs/CLOSED_ITEMS.md`'s "`timeshift_buffer`: a buffer started while a disable is in progress can
+be left with no reaper" and "The elected `timeshift_buffer` reaper and the other workers' file servers never see a
+settings change", both LOW, from the 2026-11-21 sweep; traced through both codebases, pinned in pytest and confirmed
+live against a throwaway all-in-one Dispatcharr 0.34.1 with six Celery children, 0.8.19 as the control (the closed
+entries have the numbers).*
+
+**The race.** `stop()` writes stop token T1, tears down every buffer it finds, scrubs, stops its listener and writes
+T2. Dispatcharr commits `enabled=False` only after `stop()` returns, and `_run_action` checks `enabled` without a lock,
+so a `start_buffer` can run in another worker during the teardown. One that adopted T1 and registered its buffer after
+the scan lost its worker's reaper to T2, since that worker never adopted T2. With the `segment` muxer (0.8.19) only the
+reaper's `_sweep_stray_segments()` deletes old segments, so the buffer wrote to disk without bound (about 4.5 GB/h at
+10 Mbit/s) and held its provider connection until Dispatcharr restarted. Before 0.8.19 the `hls` muxer kept disk
+bounded.
+
+Two changes close it between them. `stop()` scans again after T2 (`_stop_all()` only; the scrub removes nothing
+younger than five minutes, so a second one would find nothing such a start left). And `_start_buffer_locked()`, after
+its state write, checks whether the token has changed since its worker adopted one (`_stopped_since_adopted()`); if so
+the worker's reaper stops at its next tick, so the start tears its own buffer down and answers an error. Every start
+is covered: one whose check comes before T2 registered before the second scan, which finds it; one whose check comes
+after T2 either adopted T2, so its reaper lives, or sees a token it did not adopt and stops itself. The module-wide
+`_adopted_stop_token` is the right thing to compare: it is what the reaper compares, so a concurrent action in the
+same worker that adopted T2 also keeps that worker's reaper, and with it the buffer's segment sweep. The check reads
+the token twice before it gives up and keeps the buffer: one failed read right after a successful state write is most
+likely a blip, and the reaper reads the token again at its next tick, so keeping the buffer on a single failure left
+the original gap open (found by the branch's review). Only Redis staying unreadable leaves it open, and then the
+reaper cannot stop either until it can read again.
+
+**Settings.** The reaper read `_latest_settings_dict`, a copy that changes only when an action runs in its own
+process. Since 0.8.19 the addon polls the manifest route, so actions are few, and reaper leadership is sticky: after a
+change of `idle_timeout_seconds` the elected reaper kept the old value, and after a change of `storage_path` it kept
+scrubbing the old one, until an action happened to run in its process. Each listener's `storage_path` and port were
+likewise set only by an action in its own process, and with `SO_REUSEPORT` sharing segment reads between listeners,
+the share answered by a stale one returned 404 after a `storage_path` change, which the addon reads as "segment gone".
+The README's restart instruction is for updating the plugin, not for a settings change. Now the reaper's getter is
+`_route_settings()`, the latest action's settings whichever process ran it, with the process's own copy as the
+fallback, and every reaper tick, leader or not, restarts its worker's listener when the storage path or port no
+longer match (`_refresh_http_server()`). Since every listener now follows `_route_settings()`, its fallback matters
+more: the key lives a day past the last action and goes with a Redis flush, and a worker that fell back to its own
+older copy moved its listener back to an old `storage_path` until the next action published again. So the process
+remembers the newest settings it has seen, from its own action or a read of the key (`_last_known_settings`), and
+falls back to those (found by the branch's review). It never starts a listener that is not running: that one was stopped by
+`stop()` or a stop token, or failed to bind, and only `run()` starts one, as before. The check and the restart run
+under the server lock, which `stop()` also takes, so a restart that races `stop()` is either stopped by it or skipped.
+A reaper left by an earlier import of the module (`_stop_orphaned_threads()`, on a reload) still sees its module's
+`_http_server`, which the sweep shuts down through the thread's handle without clearing, and could bind a listener the
+sweep never saw. So the refresh checks the reaper's stop event before and after a restart and closes what it bound if
+the event was set meanwhile, and the sweep now sets every old reaper's event before it enumerates the listeners: a
+listener bound before the event was set is in that list, one bound after it is closed by its reaper (found by the
+branch's review).
+The settings in Redis move only when an action runs somewhere, so the listeners follow within a reaper tick of the
+first action after a change, not of the save itself. A buffer still running under the old `storage_path` or port is
+not moved: once every listener has followed, none serves it (before, the listeners that had not moved still did, so
+its reads failed only in part) until a `start_buffer` for its channel restarts it under the new settings (the
+`stale_config` classification). Its viewers lose the stream at such a change either way.
 
 ## The plugin's moving parts
 

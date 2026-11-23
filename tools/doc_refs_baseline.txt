@@ -85,6 +85,7 @@ docs/CLOSED_ITEMS.md|function|run_action
 docs/CLOSED_ITEMS.md|function|scan_member
 docs/CLOSED_ITEMS.md|function|scan_name
 docs/CLOSED_ITEMS.md|function|source_time
+docs/CLOSED_ITEMS.md|function|update_settings
 docs/CLOSED_ITEMS.md|possessive|Not expected to risk killing a real, actively-watched session, including a paused one|docs/TIMESHIFT.md
 docs/CLOSED_ITEMS.md|possessive|Scoped to times only|docs/RECORDINGS.md
 docs/CLOSED_ITEMS.md|possessive|wrong EPG copy|docs/RECORDINGS.md
@@ -100,6 +101,7 @@ docs/CLOSED_ITEMS.md|setting|m_lowspeedtime
 docs/CLOSED_ITEMS.md|setting|new_client_behind_seconds
 docs/CLOSED_ITEMS.md|setting|redis_chunk_ttl
 docs/CLOSED_ITEMS.md|setting|system_settings
+docs/CLOSED_ITEMS.md|setting|timeshift_buffer
 docs/CLOSED_ITEMS.md|setting|title_mode
 docs/CLOSED_ITEMS.md|setting|user_edited
 docs/CLOSED_ITEMS.md|setting|validate_redirect_urls
@@ -114,7 +116,6 @@ docs/OPEN_ITEMS.md|function|_expand_placeholders
 docs/OPEN_ITEMS.md|function|_ghost_timeout_for_client
 docs/OPEN_ITEMS.md|function|live_manifest_answer
 docs/OPEN_ITEMS.md|function|match_none
-docs/OPEN_ITEMS.md|function|update_settings
 docs/OPEN_ITEMS.md|setting|timeshift_buffer
 docs/PVR_HTS_COMPARISON.md|function|SendSubscribe
 docs/PVR_HTS_COMPARISON.md|function|SwitchToChannel

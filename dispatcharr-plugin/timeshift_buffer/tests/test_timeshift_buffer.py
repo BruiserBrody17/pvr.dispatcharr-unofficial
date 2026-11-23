@@ -114,6 +114,13 @@ def _cas_over_patched_state_functions(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_last_known_settings(monkeypatch):
+    """_last_known_settings is module-global and every Plugin.run() sets it (_publish_settings()); without a reset one
+    test's settings would answer another's _route_settings()."""
+    monkeypatch.setattr(timeshift_buffer_plugin, "_last_known_settings", None)
+
+
+@pytest.fixture(autouse=True)
 def _clear_manifest_cache():
     """_manifest_cache is real module-global mutable state -- clear it
     around every test so one test's cache entries can't leak into
@@ -4072,15 +4079,21 @@ def test_the_manifest_route_reads_the_latest_actions_settings_from_redis(monkeyp
     assert timeshift_buffer_plugin._route_settings() == {"segment_seconds": 2}  # nothing published yet
     timeshift_buffer_plugin._publish_settings({"segment_seconds": 6, "storage_path": "/data/ts"})
     assert timeshift_buffer_plugin._route_settings() == {"segment_seconds": 6, "storage_path": "/data/ts"}
+    # Unreadable or gone: the newest settings this process knew of, not its own older copy (0.8.20, the branch's
+    # review: every listener follows these since then, and moved back to an old storage_path).
     kv.data[timeshift_buffer_plugin._REDIS_SETTINGS_KEY] = b"not json"
-    assert timeshift_buffer_plugin._route_settings() == {"segment_seconds": 2}
+    assert timeshift_buffer_plugin._route_settings() == {"segment_seconds": 6, "storage_path": "/data/ts"}
+    kv.data[timeshift_buffer_plugin._REDIS_SETTINGS_KEY] = json.dumps({"segment_seconds": 4}).encode()
+    assert timeshift_buffer_plugin._route_settings() == {"segment_seconds": 4}  # another process's action
+    del kv.data[timeshift_buffer_plugin._REDIS_SETTINGS_KEY]  # the day's TTL ran out, or Redis was flushed
+    assert timeshift_buffer_plugin._route_settings() == {"segment_seconds": 4}
 
     def down():
         raise ConnectionError("redis down")
 
     monkeypatch.setattr(timeshift_buffer_plugin, "_redis", down)
-    timeshift_buffer_plugin._publish_settings({"segment_seconds": 6})  # best effort, never raises
-    assert timeshift_buffer_plugin._route_settings() == {"segment_seconds": 2}
+    timeshift_buffer_plugin._publish_settings({"segment_seconds": 8})  # best effort, never raises
+    assert timeshift_buffer_plugin._route_settings() == {"segment_seconds": 8}
 
 
 def test_run_get_live_manifest_plain_runtime_error_does_not_tear_down(monkeypatch, tmp_path):
@@ -4800,6 +4813,125 @@ def test_ensure_reaper_running_starts_a_thread_whose_getter_reads_the_live_globa
     assert captured_getter["fn"]() == {"idle_timeout_seconds": 2}
 
 
+def test_the_reapers_getter_prefers_the_settings_any_process_last_ran_with(monkeypatch):
+    """2026-11-21 sweep: leadership is sticky and actions are rare since the addon polls the manifest route, so the
+    elected reaper read its own process's copy and kept an old idle_timeout_seconds and storage_path until an action
+    happened to run there. It reads the latest action's settings, whichever process ran it."""
+    client = _FakeReaperRedisClient()
+    monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: client)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_reaper_thread", None)
+    captured_getter = {}
+
+    class _FakeThread:
+        def __init__(self, target, args, name, daemon):
+            captured_getter["fn"] = args[0]
+
+        def start(self):
+            pass
+
+        def is_alive(self):
+            return True
+
+    monkeypatch.setattr(timeshift_buffer_plugin.threading, "Thread", _FakeThread)
+    timeshift_buffer_plugin._ensure_reaper_running({"idle_timeout_seconds": 30}, _FakeLogger())
+
+    timeshift_buffer_plugin._publish_settings({"idle_timeout_seconds": 120})  # an action in another process
+
+    assert captured_getter["fn"]() == {"idle_timeout_seconds": 120}
+
+
+class _FakeListener:
+    def __init__(self, port):
+        self.server_port = port
+        self.closed = False
+
+    def serve_forever(self):
+        pass
+
+    def shutdown(self):
+        pass
+
+    def server_close(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize(
+    ("settings", "restarted"),
+    [
+        ({"storage_path": "/data/old", "http_port": 9192}, False),
+        ({"storage_path": "/data/new", "http_port": 9192}, True),
+        ({"storage_path": "/data/old", "http_port": 9300}, True),
+    ],
+)
+def test_every_workers_reaper_restarts_its_listener_when_the_settings_moved_on(monkeypatch, settings, restarted):
+    """2026-11-21 sweep: a worker's listener took storage_path and port only from an action in its own process, so
+    after a change the workers that had run none served the old root, and with SO_REUSEPORT their share of segment
+    reads answered 404. Each reaper tick compares, leader or not."""
+    client = _FakeReaperRedisClient(leader_value="someone-else")
+    monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: client)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_adopted_stop_token", None)
+    old = _FakeListener(9192)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_http_server", old)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_http_server_thread", None)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_http_server_storage_path", "/data/old")
+    monkeypatch.setattr(timeshift_buffer_plugin, "_create_http_server", lambda port, logger: (_FakeListener(port), "x"))
+
+    timeshift_buffer_plugin._reaper_loop(lambda: settings, _FakeLogger(), _OneTickEvent())
+
+    assert old.closed is restarted
+    assert timeshift_buffer_plugin._http_server_storage_path == settings["storage_path"]
+    assert timeshift_buffer_plugin._http_server.server_port == settings["http_port"]
+
+
+@pytest.mark.parametrize("set_during_the_restart", [False, True])
+def test_a_stopped_reaper_never_restarts_its_listener(monkeypatch, set_during_the_restart):
+    """The branch's review: an earlier import's reaper still sees its module's _http_server, which
+    _stop_orphaned_threads() shut down without clearing, and a listener it bound after the sweep looked would never be
+    stopped. Checked before the restart and again after it."""
+    old = _FakeListener(9192)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_http_server", old)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_http_server_thread", None)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_http_server_storage_path", "/data/old")
+    stop_event = threading.Event()
+    created = []
+
+    def create(port, logger):
+        created.append(_FakeListener(port))
+        if set_during_the_restart:
+            stop_event.set()  # the sweep, while this bound
+        return created[-1], "x"
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_create_http_server", create)
+    if not set_during_the_restart:
+        stop_event.set()
+
+    timeshift_buffer_plugin._refresh_http_server("/data/new", 9192, _FakeLogger(), stop_event)
+
+    if set_during_the_restart:
+        assert [listener.closed for listener in created] == [True]
+        assert timeshift_buffer_plugin._http_server is None
+    else:
+        assert created == []
+        assert timeshift_buffer_plugin._http_server is old
+
+
+def test_the_reaper_never_starts_a_listener_that_is_not_running(monkeypatch):
+    """A stop() or a stop token stopped it, or the bind failed: only run() starts one."""
+    client = _FakeReaperRedisClient(leader_value="someone-else")
+    monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: client)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_adopted_stop_token", None)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_http_server", None)
+    created = []
+    monkeypatch.setattr(
+        timeshift_buffer_plugin, "_create_http_server", lambda port, logger: created.append(port) or (None, None)
+    )
+
+    timeshift_buffer_plugin._reaper_loop(lambda: {"storage_path": "/data/new"}, _FakeLogger(), _OneTickEvent())
+
+    assert created == []
+    assert timeshift_buffer_plugin._http_server is None
+
+
 # ---------------------------------------------------------------------
 # Plugin.stop() -- monkeypatch _iter_buffer_states/_teardown_buffer/
 # _scrub_orphaned_dirs/_stop_http_server (the module-level calls
@@ -4846,7 +4978,8 @@ def test_plugin_stop_tears_down_every_tracked_buffer_before_scrubbing(monkeypatc
 
     timeshift_buffer_plugin.Plugin().stop({"logger": _FakeLogger(), "settings": {}})
 
-    assert calls == [("teardown", _UUID), "scrub", "http_server"]
+    # The second teardown is the pass after the last stop token (see the disable-race tests below).
+    assert calls == [("teardown", _UUID), "scrub", "http_server", ("teardown", _UUID)]
 
 
 def test_plugin_stop_tolerates_a_reaper_that_never_started(monkeypatch):
@@ -4897,7 +5030,7 @@ def test_plugin_stop_still_tears_down_buffers_for_every_other_reason(monkeypatch
         context["reason"] = reason
     timeshift_buffer_plugin.Plugin().stop(context)
 
-    assert calls == ["reaper_stop_event.set", "teardown", "scrub", "stop_http_server"]
+    assert calls == ["reaper_stop_event.set", "teardown", "scrub", "stop_http_server", "teardown"]
 
 
 # ---------------------------------------------------------------------
@@ -4989,11 +5122,12 @@ def test_plugin_stop_writes_a_fresh_stop_token_before_and_after_tearing_down(mon
         context["reason"] = reason
     timeshift_buffer_plugin.Plugin().stop(context)
 
-    (_, during), (_, at_listener) = calls
+    (_, during), (_, at_listener), (_, second_pass) = calls
     assert during.startswith(f"{reason}:") and during != "disable:earlier"  # written before the teardown
     assert at_listener == during
     last = client.store[_STOP_KEY]
     assert last.startswith(f"{reason}:") and last != during  # and a new one once stop() is done
+    assert second_pass == last  # and the buffers scanned again after it
 
 
 def test_plugin_stop_writes_no_stop_token_on_a_reload(monkeypatch):
@@ -5023,7 +5157,7 @@ def test_plugin_stop_still_tears_down_when_the_stop_token_cannot_be_written(monk
 
     timeshift_buffer_plugin.Plugin().stop({"logger": logger, "settings": {}, "reason": "disable"})
 
-    assert calls == ["teardown", "scrub", "stop_http_server"]
+    assert calls == ["teardown", "scrub", "stop_http_server", "teardown"]
     assert any(level == "exception" and "other workers" in msg for level, msg in logger.calls)
 
 
@@ -5079,9 +5213,13 @@ def test_an_action_racing_the_teardown_still_stops_once_stop_returns(monkeypatch
         def is_alive(self):
             return True
 
+    scans = []
+
     def racing_action():
-        monkeypatch.setattr(timeshift_buffer_plugin, "_reaper_thread", None)
-        timeshift_buffer_plugin.Plugin().run("no_such_action", {}, {"settings": {}, "logger": _FakeLogger()})
+        scans.append(True)
+        if len(scans) == 1:  # the first scan; the second, after the last token, is not raced
+            monkeypatch.setattr(timeshift_buffer_plugin, "_reaper_thread", None)
+            timeshift_buffer_plugin.Plugin().run("no_such_action", {}, {"settings": {}, "logger": _FakeLogger()})
         return [{"channel_uuid": _UUID}]
 
     monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: client)
@@ -5129,6 +5267,107 @@ def test_reaper_keeps_the_listener_of_an_action_that_adopted_while_it_decided(mo
 
     assert calls == ["reap", "scrub"]
     assert stop_event.waits == [15]
+
+
+def test_plugin_stop_tears_down_a_buffer_registered_between_its_first_scan_and_its_last_token(monkeypatch):
+    """2026-11-21 sweep: a start_buffer in another worker that adopted the first token and registered its buffer after
+    stop()'s scan lost its reaper to the last token, and with the segment muxer nothing deleted its old segments, so it
+    filled the disk until Dispatcharr restarted. stop() scans again after that token."""
+    client = _FakeReaperRedisClient()
+    monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: client)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_reaper_stop_event", None)
+    registered = []
+    monkeypatch.setattr(timeshift_buffer_plugin, "_iter_buffer_states", lambda: list(registered))
+
+    def scrub_while_a_start_registers(*a, **k):
+        registered.append({"channel_uuid": _UUID, "pid": 4242})
+        return []
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_scrub_orphaned_dirs", scrub_while_a_start_registers)
+    torn_down = []
+    monkeypatch.setattr(
+        timeshift_buffer_plugin,
+        "_teardown_buffer",
+        lambda s, logger, **kw: torn_down.append((s["pid"], client.store[_STOP_KEY])),
+    )
+    monkeypatch.setattr(timeshift_buffer_plugin, "_stop_http_server", lambda logger: None)
+
+    timeshift_buffer_plugin.Plugin().stop({"logger": _FakeLogger(), "settings": {}, "reason": "disable"})
+
+    assert torn_down == [(4242, client.store[_STOP_KEY])]  # after the last token
+
+
+@pytest.mark.parametrize(("failures", "expected"), [(1, True), (2, False)])
+def test_the_start_side_token_check_asks_again_after_one_failed_read(monkeypatch, failures, expected):
+    """The branch's review: a start that kept its buffer on one failed read could still lose its reaper, which reads
+    the token again at its next tick. Asked twice; only Redis staying unreadable keeps the buffer unchecked."""
+    client = _FakeReaperRedisClient()
+    client.store[_STOP_KEY] = "disable:new"
+    reads = []
+
+    def flaky():
+        reads.append(True)
+        if len(reads) <= failures:
+            raise ConnectionError("redis blinked")
+        return client
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_redis", flaky)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_adopted_stop_token", "disable:old")
+
+    assert timeshift_buffer_plugin._stopped_since_adopted() is expected
+    assert len(reads) == 2
+
+
+class _UnreadableStopToken(_FakeReaperRedisClient):
+    def get(self, key):
+        if key == _STOP_KEY:
+            raise ConnectionError("redis is unreachable")
+        return super().get(key)
+
+
+@pytest.mark.parametrize(
+    ("client_class", "disabled_meanwhile", "stops"),
+    [
+        (_FakeReaperRedisClient, True, True),
+        (_FakeReaperRedisClient, False, False),
+        (_UnreadableStopToken, True, False),  # the reaper cannot read it either, so it keeps running
+    ],
+)
+def test_start_buffer_stops_its_own_buffer_when_the_plugin_was_disabled_while_it_started(
+    monkeypatch, tmp_path, client_class, disabled_meanwhile, stops
+):
+    """The other half of the disable-race fix: a start that registers after stop()'s second scan and whose worker
+    adopted only an earlier token would have no reaper, so it stops its own buffer, after the state write."""
+    client = client_class()
+    client.store[_STOP_KEY] = "disable:old"
+    monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: client)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_adopted_stop_token", None)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_stop_orphaned_threads", lambda logger: None)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_get_buffer_state", lambda uuid: None)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_list_buffer_keys", lambda: [])
+    order = []
+
+    def start_ffmpeg(*a, **k):
+        if disabled_meanwhile:
+            client.store[_STOP_KEY] = "disable:new"
+        return {"channel_uuid": _UUID, "pid": 123, "http_port": 9192, "playlist_route": f"/{_UUID}/live.m3u8"}
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_start_ffmpeg", start_ffmpeg)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_set_buffer_state", lambda uuid, state: order.append("registered"))
+    monkeypatch.setattr(
+        timeshift_buffer_plugin,
+        "_teardown_buffer",
+        lambda s, logger, **kw: order.append(("teardown", s["pid"], kw.get("holds_start_lock"))),
+    )
+
+    result, _logger = _run(monkeypatch, "start_buffer", {"channel_uuid": _UUID, "viewer_id": "v1"}, {}, tmp_path)
+
+    if stops:
+        assert order == ["registered", ("teardown", 123, True)]
+        assert result == {"status": "error", "message": "The plugin was disabled while this buffer was starting"}
+    else:
+        assert order == ["registered"]
+        assert result["status"] == "ok"
 
 
 def test_run_keeps_the_adopted_token_when_redis_cannot_be_read(monkeypatch):
@@ -6202,6 +6441,26 @@ def test_stop_orphaned_threads_keeps_going_when_one_listener_wont_stop(parked_th
 
     assert good.calls == ["shutdown", "server_close"]
     assert any(level == "exception" for level, _msg in logger.calls)
+
+
+def test_stop_orphaned_threads_finds_a_listener_an_old_reaper_bound_before_its_event_was_set(
+    parked_threads, monkeypatch, fresh_sweep
+):
+    """The branch's review: an earlier import's reaper restarting its listener (_refresh_http_server()) while the sweep
+    runs. The sweep sets the reapers' events first and enumerates the listeners afterwards, so a listener bound before
+    the event was set is in that list; one bound after it is closed by the reaper itself."""
+    server = _FakeServer()
+
+    class _BindsWhenStopped(threading.Event):
+        def set(self):
+            parked_threads(timeshift_buffer_plugin._HTTP_THREAD_NAME, tsb_server=server)  # bound just before
+            super().set()
+
+    parked_threads(timeshift_buffer_plugin._REAPER_THREAD_NAME, tsb_stop_event=_BindsWhenStopped())
+
+    timeshift_buffer_plugin._stop_orphaned_threads(_FakeLogger())
+
+    assert server.calls == ["shutdown", "server_close"]
 
 
 def test_stop_orphaned_threads_runs_once_per_import(parked_threads, fresh_sweep):
