@@ -290,6 +290,17 @@ sidecar scan-root section above, and `.dvr_*_hls` classification just
 above this one) that a fresh read didn't find anything further to add
 to.
 
+## The EDL is best-effort: it waits the short bound, not the full timeout (2026-11-23)
+
+Kodi asks for a recording's EDL from `CVideoPlayer::OpenVideoStream()`, before the video opens, and shows a spinner for
+as long as the request takes. From Dispatcharr 0.34 every plugin `run/` is a Celery task on a pool the server shares
+with its own work, which has been measured holding an action for about 40 s, so with the configured timeout (30 s by
+default) the open waited the whole timeout and then played without the EDL anyway. `GetRecordingEdl()` now uses
+`ShortRequestTimeoutMs()` (`RequestTimeout.h`, 5 s at the default), like every other request in front of playback: a
+recording whose EDL is held past that plays without its breaks that time, and the next open asks again. An idle lab
+server answered `get_edl` in 0.37 to 0.42 s. `docs/CLOSED_ITEMS.md`'s "Fetching a recording's EDL uses the full request
+timeout" has the measurements.
+
 ## Upstream limitations to know (2026-10-02)
 
 Found by audits against Dispatcharr's own source, not reproduced live, and nothing the plugin or addon can fix;

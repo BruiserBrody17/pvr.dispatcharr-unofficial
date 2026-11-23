@@ -8,7 +8,8 @@ namespace dispatcharr
 
 // How a series rule's `title`/`description` is compared with a programme's,
 // mirroring Dispatcharr's own evaluation (`_evaluate_series_rules_locked()`,
-// apps/channels/tasks.py, confirmed against its real 0.31.0 source):
+// apps/channels/tasks.py, confirmed against its real 0.31.0 source, and
+// MatchSeriesText()'s parser against 0.34.1's):
 //
 //   title_mode == "exact"  -> `title__iexact=<title>`
 //   anything else          -> `parse_text_query("title", <title>,
@@ -75,13 +76,18 @@ enum class SeriesTextMatch
 //     " AND " / " OR " with a space on each side, and are applied strictly
 //     left to right -- there is no precedence, so `a OR b AND c` is
 //     `(a OR b) AND c`.
-//   - A double-quoted phrase is atomic, but only when it makes up an entire
-//     operand (`"a b" AND c`); a quote inside a longer operand is ordinary
-//     text. An unmatched quote is ordinary text too.
+//   - A double-quoted phrase is atomic: the operators inside it are text.
+//     It may be a whole operand (`"a b" AND c`) or sit next to other text
+//     (`x "a b"` is the one term `x a b`); 0.33 and older sent the latter
+//     to the database with its placeholder, NUL and all, which PostgreSQL
+//     refuses. An unmatched quote is ordinary text. A query whose expansion
+//     still leaves a NUL in a term on 0.34 is kUnsupported (see the .cpp's
+//     ServerLeavesNulInATerm()).
 //   - Parentheses group, but the parser takes the *last* "(" and the first
 //     ")" after it, so a nested group leaves a stray ")" behind that then
 //     has to match as text -- which a real title essentially never does. An
-//     unclosed "(" makes the whole filter empty (matches everything).
+//     unclosed "(" makes the expression it sits in match nothing
+//     (`match_none()`); 0.31 made it match everything.
 //   - An empty operand is neutral, not "match everything": it drops out of
 //     the AND/OR it sits in, and only an expression that is empty all the
 //     way down matches everything.
