@@ -341,7 +341,10 @@ bool PVRDispatcharr::SyncTimezoneFromDispatcharr(bool* zoneChangedOut)
   return true;
 }
 
-bool PVRDispatcharr::SyncDvrPaddingFromDispatcharr()
+// Defined with the other state files below.
+static bool WriteStateFileAtomically(const std::string& path, const std::string& text);
+
+bool PVRDispatcharr::SyncDvrPaddingFromDispatcharr(ConstructionPadding* construction)
 {
   // Dispatcharr's recording pre/post padding is genuinely global-only --
   // no per-timer override exists server-side (confirmed against its own
@@ -373,6 +376,20 @@ bool PVRDispatcharr::SyncDvrPaddingFromDispatcharr()
     std::lock_guard<std::mutex> lock(m_paddingPushMutex);
     editSeqAtStart = m_paddingPush.nextSeq;
   }
+  // At construction, a side whose Kodi value moved since the constructor began was saved by the user meanwhile, and is
+  // pushed by the constructor whether or not the server could be read.
+  auto noteConstructionEdits = [construction]()
+  {
+    if (!construction)
+      return;
+    // Read the way the baseline was (an unreadable setting is -1, never an edit; see DecidePaddingSyncSide()).
+    const int storedPre = kodi::addon::GetSettingInt("recording_pre_offset_minutes", -1);
+    const int storedPost = kodi::addon::GetSettingInt("recording_post_offset_minutes", -1);
+    if (storedPre >= 0 && storedPre != construction->preAtStart)
+      construction->preEdit = storedPre;
+    if (storedPost >= 0 && storedPost != construction->postAtStart)
+      construction->postEdit = storedPost;
+  };
   if (!m_client.GetDvrOffsetMinutes(pre, post, offsetError))
   {
     if (m_debugLogging)
@@ -380,6 +397,7 @@ bool PVRDispatcharr::SyncDvrPaddingFromDispatcharr()
       kodi::Log(ADDON_LOG_DEBUG, "pvr.dispatcharr-unofficial: could not read Dispatcharr's DVR padding settings: %s",
                 offsetError.c_str());
     }
+    noteConstructionEdits();
     return false;
   }
   {
@@ -394,6 +412,7 @@ bool PVRDispatcharr::SyncDvrPaddingFromDispatcharr()
         kodi::Log(ADDON_LOG_DEBUG,
                   "pvr.dispatcharr-unofficial: DVR padding sync deferred, an edit is pending or was just made");
       }
+      noteConstructionEdits();
       return false;
     }
   }
@@ -402,15 +421,29 @@ bool PVRDispatcharr::SyncDvrPaddingFromDispatcharr()
   // settings to OnAddonSettingChanged() after one, and a delivery that finds
   // a value differing from m_lastApplied* pushes it to Dispatcharr -- here,
   // that would push Dispatcharr's own value straight back at it.
-  if (kodi::addon::GetSettingInt("recording_pre_offset_minutes", -1) != pre)
+  //
+  // A save landing between the read and the write here is still overwritten: at construction nothing else tells it
+  // apart, and the window is one setting read long, not the request this used to be.
+  for (const bool isPre : {true, false})
   {
-    m_lastAppliedPreOffsetMinutes = pre;
-    kodi::addon::SetSettingInt("recording_pre_offset_minutes", pre);
-  }
-  if (kodi::addon::GetSettingInt("recording_post_offset_minutes", -1) != post)
-  {
-    m_lastAppliedPostOffsetMinutes = post;
-    kodi::addon::SetSettingInt("recording_post_offset_minutes", post);
+    const char* id = isPre ? "recording_pre_offset_minutes" : "recording_post_offset_minutes";
+    const int server = isPre ? pre : post;
+    const int stored = kodi::addon::GetSettingInt(id, -1);
+    std::optional<int> atStart;
+    if (construction)
+      atStart = isPre ? construction->preAtStart : construction->postAtStart;
+    switch (dispatcharr::DecidePaddingSyncSide(server, stored, atStart))
+    {
+    case dispatcharr::PaddingSyncSide::kLeave:
+      break;
+    case dispatcharr::PaddingSyncSide::kWriteServer:
+      (isPre ? m_lastAppliedPreOffsetMinutes : m_lastAppliedPostOffsetMinutes) = server;
+      kodi::addon::SetSettingInt(id, server);
+      break;
+    case dispatcharr::PaddingSyncSide::kUserEdit:
+      (isPre ? construction->preEdit : construction->postEdit) = stored;
+      break;
+    }
   }
   // Seeds OnAddonSettingChanged()'s own spurious-renotification guard
   // (see m_lastAppliedPreOffsetMinutes's own comment) with what Kodi's
@@ -439,6 +472,211 @@ bool PVRDispatcharr::SyncDvrPaddingFromDispatcharr()
       return false;
   }
   return storedPre == pre && storedPost == post;
+}
+
+void PVRDispatcharr::StartPaddingPush(bool isPre, int value)
+{
+  // Numbered here, on the thread the edit arrives on, so the order is the
+  // order the user made them in, not the order the pushes happen to finish
+  // (see PendingPaddingPush).
+  uint64_t editSeq = 0;
+  {
+    std::lock_guard<std::mutex> lock(m_paddingPushMutex);
+    editSeq = dispatcharr::BeginPaddingEdit(m_paddingPush, isPre, value);
+  }
+  // Not blocking whatever thread Kodi delivers SetSetting() on for this
+  // real network round-trip (unlike every other branch there, a plain
+  // in-memory write). Tracked via TrackDetachedThread() rather than
+  // .detach()'d outright so the destructor can still join it -- see
+  // m_detachedThreads's own comment.
+  //
+  // A push that fails (a network blip, Dispatcharr unreachable at the
+  // exact moment of the save) is kept as pending and retried by the
+  // background thread (RetryDeferredServerSyncs()). Corrected
+  // 2026-09-26 (a 21st-pass audit) that the next restart is NOT a
+  // natural retry: the constructor's sync-from-Dispatcharr reads the
+  // server's own real value and overwrites Kodi's local setting to match
+  // it, so a push that never arrived was silently reverted in Kodi's UI.
+  TrackDetachedThread(
+      [this, isPre, value, editSeq]()
+      {
+        std::string offsetError;
+        // The result is applied while the client still holds its DVR-settings mutex, so results
+        // are applied in the order the requests reached the server -- see SetDvrOffsetMinutes().
+        bool resultApplied = false;
+        auto apply = [this, isPre, value, editSeq, &resultApplied](bool pushOk)
+        {
+          std::lock_guard<std::mutex> lock(m_paddingPushMutex);
+          dispatcharr::ApplyDirectPaddingPushResult(m_paddingPush, isPre, value, editSeq, pushOk);
+          resultApplied = true;
+        };
+        bool ok = false;
+        try
+        {
+          ok = isPre ? m_client.SetDvrOffsetMinutes(&value, nullptr, offsetError, apply)
+                     : m_client.SetDvrOffsetMinutes(nullptr, &value, offsetError, apply);
+        }
+        catch (...)
+        {
+          // An exception out of the request (an allocation failure, a system_error) skips the
+          // result callback, which would leave this edit counted as in flight for good and defer
+          // the startup padding sync forever (see PendingPaddingPush::inFlightEdits). Report it
+          // as a failed push, so the edit is parked for the background retry, then let it go on.
+          if (!resultApplied)
+            apply(false);
+          throw;
+        }
+        if (!ok)
+          kodi::Log(ADDON_LOG_ERROR,
+                    "pvr.dispatcharr-unofficial: failed to update Dispatcharr's DVR padding (will retry): %s",
+                    offsetError.c_str());
+      },
+      /*runInlineIfThreadFails=*/true);
+}
+
+void PVRDispatcharr::HandOffPaddingEdit(bool isPre, const dispatcharr::Config& target)
+{
+  // A file in the addon's user directory, not a setting: this runs inside OnAddonSettingChanged(), where a setting
+  // write deadlocks (see its connection branch's comment).
+  std::lock_guard<std::mutex> lock(m_paddingHandoffMutex);
+  m_paddingHandoff.host = target.host;
+  m_paddingHandoff.port = target.port;
+  m_paddingHandoff.useHttps = target.useHttps;
+  m_paddingHandoff.username = target.username;
+  (isPre ? m_paddingHandoff.pre : m_paddingHandoff.post) = true;
+  const std::string dir = kodi::addon::GetUserPath();
+  if (!kodi::vfs::DirectoryExists(dir))
+    kodi::vfs::CreateDirectory(dir);
+  if (WriteStateFileAtomically(kodi::addon::GetUserPath("padding_handoff.json"),
+                               dispatcharr::SerializePaddingHandoff(m_paddingHandoff)))
+  {
+    kodi::Log(ADDON_LOG_INFO,
+              "pvr.dispatcharr-unofficial: the DVR padding was changed together with a setting that restarts the "
+              "addon; it will be saved to Dispatcharr once the addon has restarted");
+  }
+  else
+  {
+    kodi::Log(ADDON_LOG_WARNING,
+              "pvr.dispatcharr-unofficial: could not keep the DVR padding change for after the restart; the server's "
+              "own padding will show then");
+  }
+}
+
+// Whether `now` differs from `applied` in a setting OnAddonSettingChanged() answers ADDON_STATUS_NEED_RESTART for. The
+// API key is left out: the constructor writes it itself, and a key the user enters is delivered after the padding.
+static bool RestartSettingsDiffer(const dispatcharr::Config& applied, const dispatcharr::Config& now,
+                                  bool appliedRealtime, bool nowRealtime)
+{
+  return applied.host != now.host || applied.port != now.port || applied.useHttps != now.useHttps ||
+         applied.username != now.username || applied.password != now.password || applied.verifySsl != now.verifySsl ||
+         applied.timeoutSeconds != now.timeoutSeconds || appliedRealtime != nowRealtime;
+}
+
+void PVRDispatcharr::OnRegistered(bool settingsSaveMissed)
+{
+  // However this ends, even by an exception, the background thread's padding sync is not held off for good.
+  struct ReleaseHold
+  {
+    std::atomic<bool>& unsettled;
+    ~ReleaseHold()
+    {
+      unsettled = false;
+    }
+  } release{m_constructionPaddingUnsettled};
+  if (!m_constructionPaddingUnsettled)
+    return;
+  // Read before the lock: nothing holding it may call into Kodi's settings (see m_constructionPaddingMutex).
+  //
+  // The save that brought the padding may also have changed the server, the account or another setting the re-delivery
+  // restarts this instance for (or a delivery since has already done so): then the padding is the next instance's to
+  // push (docs/CLOSED_ITEMS.md, "Changing the server and the DVR padding in one save writes the padding to the server
+  // being left").
+  const dispatcharr::Config now = LoadConfigFromSettings();
+  const bool nowRealtime = kodi::addon::GetSettingBoolean("enable_realtime_updates", m_constructionRealtimeUpdates);
+  std::lock_guard<std::mutex> lock(m_constructionPaddingMutex);
+  ConstructionPadding& construction = m_constructionPadding;
+  if (!construction.preEdit && !construction.postEdit)
+    return; // settled by a delivery
+  if (!settingsSaveMissed)
+  {
+    // Nothing was saved: Kodi's settings dialog, still open, shows a value the user may yet cancel. Its save, if it
+    // comes, is delivered as an edit against what was applied before.
+    if (construction.preEdit)
+      m_lastAppliedPreOffsetMinutes = construction.preAtStart;
+    if (construction.postEdit)
+      m_lastAppliedPostOffsetMinutes = construction.postAtStart;
+  }
+  else
+  {
+    const bool restartFollows = m_restartPending || RestartSettingsDiffer(m_constructionConfig, now,
+                                                                          m_constructionRealtimeUpdates, nowRealtime);
+    if (restartFollows)
+      m_restartPending = true;
+    for (const bool isPre : {true, false})
+    {
+      const std::optional<int>& edit = isPre ? construction.preEdit : construction.postEdit;
+      if (!edit)
+        continue;
+      if (restartFollows)
+      {
+        HandOffPaddingEdit(isPre, now);
+      }
+      else
+      {
+        kodi::Log(ADDON_LOG_INFO,
+                  "pvr.dispatcharr-unofficial: saving the DVR padding changed while the addon was starting");
+        StartPaddingPush(isPre, *edit);
+      }
+    }
+  }
+  construction.preEdit.reset();
+  construction.postEdit.reset();
+}
+
+void PVRDispatcharr::TakePaddingHandoff()
+{
+  const std::string path = kodi::addon::GetUserPath("padding_handoff.json");
+  if (!kodi::vfs::FileExists(path, false))
+    return;
+  std::string text;
+  {
+    kodi::vfs::CFile file;
+    if (file.OpenFile(path, 0))
+    {
+      char buffer[1024];
+      ssize_t got;
+      while ((got = file.Read(buffer, sizeof(buffer))) > 0)
+        text.append(buffer, static_cast<std::size_t>(got));
+      file.Close();
+    }
+  }
+  // Taken once, whatever it holds: a failed push is retried in memory like any other edit, and a file left behind
+  // would push the same edit again at every start, over a value changed on the server since.
+  kodi::vfs::DeleteFile(path);
+  dispatcharr::PaddingHandoff handoff;
+  if (!dispatcharr::ParsePaddingHandoff(text, handoff) || !handoff.Any())
+    return;
+  if (!dispatcharr::PaddingHandoffAppliesTo(handoff, m_lastAppliedConfig.host, m_lastAppliedConfig.port,
+                                            m_lastAppliedConfig.useHttps, m_lastAppliedConfig.username))
+  {
+    kodi::Log(ADDON_LOG_INFO, "pvr.dispatcharr-unofficial: dropping a DVR padding change kept for a server or account "
+                              "that is no longer the one configured");
+    return;
+  }
+  kodi::Log(ADDON_LOG_INFO,
+            "pvr.dispatcharr-unofficial: saving the DVR padding changed together with a setting that restarted the "
+            "addon");
+  for (const bool isPre : {true, false})
+  {
+    if (!(isPre ? handoff.pre : handoff.post))
+      continue;
+    const int value =
+        kodi::addon::GetSettingInt(isPre ? "recording_pre_offset_minutes" : "recording_post_offset_minutes", -1);
+    if (value < 0)
+      continue; // unreadable: the sync from the server fills it in
+    (isPre ? m_lastAppliedPreOffsetMinutes : m_lastAppliedPostOffsetMinutes) = value;
+    StartPaddingPush(isPre, value);
+  }
 }
 
 bool PVRDispatcharr::SyncAdminStatusFromDispatcharr()
@@ -637,7 +875,9 @@ void PVRDispatcharr::RetryDeferredServerSyncs()
                               "value again after a restart.");
     }
   }
-  else if (!m_dvrPaddingSynced)
+  // Not while a value the constructor found changed waits to be settled, nor once a restart is pending: either would
+  // write the server's value over the user's (see m_constructionPaddingUnsettled, m_restartPending).
+  else if (!m_dvrPaddingSynced && !m_constructionPaddingUnsettled && !m_restartPending)
   {
     m_dvrPaddingSynced = SyncDvrPaddingFromDispatcharr();
   }
@@ -659,7 +899,8 @@ void PVRDispatcharr::RetryDeferredServerSyncs()
 PVRDispatcharr::PVRDispatcharr(const kodi::addon::IInstanceInfo& instance)
     : CInstancePVRClient(instance), m_lastAppliedConfig(LoadConfigFromSettings()),
       m_apiKeyOwnerHost(ComputeApiKeyOwnerServer(m_lastAppliedConfig)),
-      m_apiKeyOwnerUsername(m_lastAppliedConfig.username), m_client(LoadConfigFromSettings())
+      m_apiKeyOwnerUsername(m_lastAppliedConfig.username), m_constructionConfig(m_lastAppliedConfig),
+      m_client(LoadConfigFromSettings())
 {
   // A constructor that throws gets no destructor call, and its members are then destroyed with whatever it had started
   // still running: a detached task (the startup login schedules a connection report) left joinable in
@@ -689,7 +930,13 @@ void PVRDispatcharr::Initialise()
   m_recordingRefreshMinutes = kodi::addon::GetSettingInt("recording_refresh_minutes", 5);
   m_recurringRuleUtcOffsetMinutes = kodi::addon::GetSettingInt("recurring_rule_utc_offset_minutes", 0);
   m_enableRealtimeUpdates = kodi::addon::GetSettingBoolean("enable_realtime_updates", false);
+  m_constructionRealtimeUpdates = m_enableRealtimeUpdates;
   m_debugLogging = kodi::addon::GetSettingBoolean("debug_logging", false);
+  // Before anything that can wait on the server: a padding save that lands from here on reaches no instance, and this
+  // is what tells it apart from the server's value (SyncDvrPaddingFromDispatcharr()).
+  ConstructionPadding constructionPadding;
+  constructionPadding.preAtStart = kodi::addon::GetSettingInt("recording_pre_offset_minutes", -1);
+  constructionPadding.postAtStart = kodi::addon::GetSettingInt("recording_post_offset_minutes", -1);
   LoadRecordingEpgLinks();
   LoadRecurringAdoptionState();
 
@@ -857,11 +1104,29 @@ void PVRDispatcharr::Initialise()
   // holds, so OnAddonSettingChanged()'s guard still has *some* baseline to
   // compare a later notification against instead of spuriously treating
   // every value as "changed" until the background thread's retry succeeds.
-  m_dvrPaddingSynced = SyncDvrPaddingFromDispatcharr();
+  //
+  // A padding change saved together with a change of server was left by the previous instance for this one, and goes
+  // to the server before anything is synced from it: the push in flight defers the sync below.
+  TakePaddingHandoff();
+  m_dvrPaddingSynced = SyncDvrPaddingFromDispatcharr(&constructionPadding);
   if (!m_dvrPaddingSynced)
   {
     m_lastAppliedPreOffsetMinutes = kodi::addon::GetSettingInt("recording_pre_offset_minutes", 0);
     m_lastAppliedPostOffsetMinutes = kodi::addon::GetSettingInt("recording_post_offset_minutes", 0);
+  }
+  // A value that changed in Kodi during construction is the user's, if a save brought it, and that save reached no
+  // instance (docs/CLOSED_ITEMS.md, "A DVR padding edit saved while the instance is being constructed is still lost").
+  // Kodi's re-delivery of it would find the guard above already seeded with it, so OnRegistered() pushes it once
+  // CreateInstance() knows whether a save came in; until then the background thread leaves the padding alone.
+  if (constructionPadding.preEdit || constructionPadding.postEdit)
+  {
+    if (constructionPadding.preEdit)
+      m_lastAppliedPreOffsetMinutes = *constructionPadding.preEdit;
+    if (constructionPadding.postEdit)
+      m_lastAppliedPostOffsetMinutes = *constructionPadding.postEdit;
+    std::lock_guard<std::mutex> lock(m_constructionPaddingMutex);
+    m_constructionPadding = constructionPadding;
+    m_constructionPaddingUnsettled = true;
   }
 
   // Extracted into its own method, SyncTimezoneFromDispatcharr() (fixed
@@ -1287,65 +1552,24 @@ ADDON_STATUS PVRDispatcharr::OnAddonSettingChanged(const std::string& settingNam
     // bug this fixes: without it, every settings-dialog save re-pushed
     // this regardless of whether the padding actually changed).
     bool changed = value != lastApplied.exchange(value);
-    if (changed)
+    // A value the constructor found changed and OnRegistered() has not settled yet: this delivery is the save that
+    // brought it (Kodi delivers only what it has stored), or a newer one, so it settles that side as an edit. Under
+    // the lock, so it and OnRegistered() settle a side once, in the order they number their edits.
+    std::lock_guard<std::mutex> constructionLock(m_constructionPaddingMutex);
+    std::optional<int>& constructionEdit = isPre ? m_constructionPadding.preEdit : m_constructionPadding.postEdit;
+    if (constructionEdit)
     {
-      // Numbered here, on the thread the edit arrives on, so the order is the
-      // order the user made them in, not the order the pushes happen to finish
-      // (see PendingPaddingPush).
-      uint64_t editSeq = 0;
-      {
-        std::lock_guard<std::mutex> lock(m_paddingPushMutex);
-        editSeq = dispatcharr::BeginPaddingEdit(m_paddingPush, isPre, value);
-      }
-      // Not blocking whatever thread Kodi delivers SetSetting() on for this
-      // real network round-trip (unlike every other branch here, a plain
-      // in-memory write). Tracked via TrackDetachedThread() rather than
-      // .detach()'d outright so the destructor can still join it -- see
-      // m_detachedThreads's own comment.
-      //
-      // A push that fails (a network blip, Dispatcharr unreachable at the
-      // exact moment of the save) is kept as pending and retried by the
-      // background thread (RetryDeferredServerSyncs()). Corrected
-      // 2026-09-26 (a 21st-pass audit) that the next restart is NOT a
-      // natural retry: the constructor's sync-from-Dispatcharr reads the
-      // server's own real value and overwrites Kodi's local setting to match
-      // it, so a push that never arrived was silently reverted in Kodi's UI.
-      TrackDetachedThread(
-          [this, isPre, value, editSeq]()
-          {
-            std::string offsetError;
-            // The result is applied while the client still holds its DVR-settings mutex, so results
-            // are applied in the order the requests reached the server -- see SetDvrOffsetMinutes().
-            bool resultApplied = false;
-            auto apply = [this, isPre, value, editSeq, &resultApplied](bool pushOk)
-            {
-              std::lock_guard<std::mutex> lock(m_paddingPushMutex);
-              dispatcharr::ApplyDirectPaddingPushResult(m_paddingPush, isPre, value, editSeq, pushOk);
-              resultApplied = true;
-            };
-            bool ok = false;
-            try
-            {
-              ok = isPre ? m_client.SetDvrOffsetMinutes(&value, nullptr, offsetError, apply)
-                         : m_client.SetDvrOffsetMinutes(nullptr, &value, offsetError, apply);
-            }
-            catch (...)
-            {
-              // An exception out of the request (an allocation failure, a system_error) skips the
-              // result callback, which would leave this edit counted as in flight for good and defer
-              // the startup padding sync forever (see PendingPaddingPush::inFlightEdits). Report it
-              // as a failed push, so the edit is parked for the background retry, then let it go on.
-              if (!resultApplied)
-                apply(false);
-              throw;
-            }
-            if (!ok)
-              kodi::Log(ADDON_LOG_ERROR,
-                        "pvr.dispatcharr-unofficial: failed to update Dispatcharr's DVR padding (will retry): %s",
-                        offsetError.c_str());
-          },
-          /*runInlineIfThreadFails=*/true);
+      constructionEdit.reset();
+      changed = true;
+      if (!m_constructionPadding.preEdit && !m_constructionPadding.postEdit)
+        m_constructionPaddingUnsettled = false;
     }
+    // After a change this instance answered ADDON_STATUS_NEED_RESTART for (one dialog save delivers the connection
+    // settings and enable_realtime_updates first), the edit is the next instance's to push (see m_restartPending).
+    if (changed && m_restartPending)
+      HandOffPaddingEdit(isPre, m_lastAppliedConfig);
+    else if (changed)
+      StartPaddingPush(isPre, value);
   }
   else if (settingName == "debug_logging")
   {
@@ -1367,6 +1591,8 @@ ADDON_STATUS PVRDispatcharr::OnAddonSettingChanged(const std::string& settingNam
     bool value = settingValue.GetBoolean();
     bool changed = value != m_enableRealtimeUpdates;
     m_enableRealtimeUpdates = value;
+    if (changed)
+      m_restartPending = true;
     return changed ? ADDON_STATUS_NEED_RESTART : ADDON_STATUS_OK;
   }
   else if (settingName == "host" || settingName == "port" || settingName == "use_https" || settingName == "username" ||
@@ -1479,6 +1705,8 @@ ADDON_STATUS PVRDispatcharr::OnAddonSettingChanged(const std::string& settingNam
     // call any `SetSetting*()` variant, directly or indirectly, since
     // Kodi's own settings-transfer machinery can invoke it from exactly
     // this non-reentrant context.
+    if (changed)
+      m_restartPending = true;
     return changed ? ADDON_STATUS_NEED_RESTART : ADDON_STATUS_OK;
   }
   return ADDON_STATUS_OK;

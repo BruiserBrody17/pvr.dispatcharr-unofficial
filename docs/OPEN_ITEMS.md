@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**22 open, 457 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**20 open, 459 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -17,12 +17,6 @@ confirmed. The open ones came from:
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Two from the 2026-11-21 bug-hunting sweep, made on `Piers` against Dispatcharr 0.34.1's source and checked
-  against `Omega`'s code (all fourteen held here), both LOW, in "Fix known"; its one MEDIUM (a cold open of an
-  in-progress recording blocking while segment probes hang) and its five "Tooling" findings were fixed on 2026-11-23,
-  and the same day its three `timeshift_buffer` findings (the disable race, the README's segment deletion and the
-  settings reaching every worker), the EDL fetch's timeout, the series-rule parser's two 0.34 rules and the glue
-  fake's manifest route answer.
 - Eleven from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s code
   (five read-only reviews by area), in a section of their own at the end of the list; nine more (the three CI
   test-speed items, the `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day.
@@ -34,14 +28,17 @@ bug-hunting sweep, made on `Piers` and checked against `Omega`'s code (nine of i
 eleven findings held here, the other two being `Piers` only; all fixed by 2026-11-12), from the 2026-10-18 read-only audit, made on `Piers` and checked against `Omega`'s code (all 21 findings
 held here), from the 2026-10-19 live check of four audit fixes on `Piers`, from the 2026-10-23 sweep, made on `Piers`
 and checked against `Omega`'s code (all 17 findings held here, the last fixed on 2026-11-04), from the 2026-10-24 sweep (one reviewer
-over the whole project, seven findings), or from the 2026-10-31 sweep, made on `Piers` and checked against `Omega`'s
+over the whole project, seven findings), from the 2026-10-31 sweep, made on `Piers` and checked against `Omega`'s
 code (all 11 findings held here; nine fixed, two closed without a change, the last on 2026-11-04 by keeping a
-recording's 20 s retry budget).
+recording's 20 s retry budget), or from the 2026-11-21 bug-hunting sweep, made on `Piers` against Dispatcharr 0.34.1's
+source and checked against `Omega`'s code (all fourteen findings held here, all fixed: the MEDIUM, the five tooling
+findings, the three `timeshift_buffer` findings, the EDL fetch's timeout, the series-rule parser and the glue fake on
+2026-11-23, the two DVR padding findings on 2026-11-24).
 
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 2 |
-| Open: Fix known, not yet done | 2 |
+| Open: Fix known, not yet done | 0 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 0 |
 | Open: Release, CI and manual testing | 0 |
@@ -49,7 +46,7 @@ recording's 20 s retry budget).
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 11 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 402 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 404 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 45 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -120,33 +117,7 @@ own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparin
 
 ### Fix known, not yet done
 
-#### A DVR padding edit saved while the instance is being constructed is still lost
-
-**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, reproduced in the glue harness.** The fix for
-CLOSED_ITEMS' "A settings save delivered while the PVR instance is still being constructed is dropped" relies on Kodi
-re-delivering the stored value, but for padding the constructor has already overwritten or absorbed the user's edit by
-then. Server reachable: the save (pre 1 -> 7) lands before `SyncDvrPaddingFromDispatcharr()` reads Kodi's setting, the
-sync writes the server's 1 back, and the re-delivery delivers 1 (a no-op). Server not answering (the case the fix was
-built for): the sync fails, `m_lastApplied*` is seeded from Kodi's storage, which already holds 7, so the re-delivery of
-7 compares equal and nothing is pushed or parked; once the server answers, the background retry of
-`SyncDvrPaddingFromDispatcharr()` writes the server's 1 over it. The fix works only when the save lands after the sync's
-read. A `pvr_harness` scenario emulating Kodi's re-delivery after registration fails both ways (stored and server pre
-end at 1); its control, saving after construction, passes. Fix: in `CAddonDispatcharr::SetSetting()`, capture padding
-values delivered during construction and, after registration, replay them as user edits (`BeginPaddingEdit()`, push,
-write back to Kodi's storage) instead of relying on the re-delivery.
-
-#### Changing the server and the DVR padding in one save writes the padding to the server being left
-
-**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, the first half reproduced in the glue harness, the
-second by the same mechanism as the entry above.** One dialog save changes `host` from server A to server B and
-`recording_pre_offset_minutes` to 7. Kodi delivers every setting to the old instance before it acts on
-`ADDON_STATUS_NEED_RESTART` (`TransferSettings()` handles the status after its loop), so `OnAddonSettingChanged()`'s
-padding branch pushes 7 through `m_client`, still server A. After the restart the new instance's constructor sync reads
-B's value and overwrites Kodi's 7: an unintended change on the old server, none on the new one, and the user's edit
-silently reverted. Related to, but not the same as, CLOSED_ITEMS' "Failed DVR-padding push isn't retried on restart".
-Fix: once a connection setting has changed in this instance's life, do not push padding; keep it as a pending edit
-(for example in a hidden setting) that the next instance pushes to the new server before, or instead of, syncing from
-it.
+None open.
 
 ### Architectural / concurrency
 
@@ -176,7 +147,8 @@ an ordinary settings save answered with NEED_RESTART hung it in 2 of 6 runs with
 with it, and 0 of 6 when no addon was enabled during startup, so the timing around it matters. Kodi 21's
 `EpgContainer.cpp` has the same wait; on Kodi 21.3 the same restart did not hang in 4 runs without the re-delivery code
 and 4 with it, too few to say it cannot. Not this addon's bug; worth reporting to Kodi with the
-three stacks. Nothing here works around it.
+three stacks. Nothing here works around it. Seen again on Kodi 22 RC2 on 2026-11-24 (the live check of the DVR
+padding hand-off), once, after a restart for a change of the real-time updates setting, with the same three stacks.
 
 #### Dispatcharr gives two overlapping recordings of one programme the same output file
 

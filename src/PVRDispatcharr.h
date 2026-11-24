@@ -7,6 +7,7 @@
 
 #include "ServerOffsetCrossCheck.h"
 #include "ManagedRecurringRule.h"
+#include "PaddingHandoff.h"
 #include "PaddingPush.h"
 #include "RefreshEvents.h"
 #include "RecordingEpgLinks.h"
@@ -52,6 +53,13 @@ public:
   // while it was being constructed and so reached no instance (SettingsDuringConstruction.h). Writes a hidden setting
   // on a thread of its own, which makes Kodi deliver every setting again, now to this instance.
   void RequestSettingsRedelivery();
+
+  // Called from CAddonDispatcharr::CreateInstance() once this instance is registered, with whether a settings save
+  // reached no instance while it was being constructed, before it asks for the re-delivery. Settles a DVR padding value
+  // the constructor found changed in Kodi's storage (SyncDvrPaddingFromDispatcharr()) that no delivery has settled yet:
+  // pushed, or handed off to the next instance when that save also changed a setting that restarts this one, and only
+  // if a save really came in (Kodi's settings dialog may show a value that is never saved).
+  void OnRegistered(bool settingsSaveMissed);
 
   // --- General ---
   PVR_ERROR GetCapabilities(kodi::addon::PVRCapabilities& capabilities) override;
@@ -370,7 +378,45 @@ private:
   // After this many failed background retries the pending edit is dropped and
   // the user told -- a non-admin account's push is refused every time.
   static constexpr int kMaxPaddingPushRetries = 3;
-  bool SyncDvrPaddingFromDispatcharr();
+  // Kodi's padding as the constructor began, and the sides the constructor's sync found changed since
+  // (DecidePaddingSyncSide(), PaddingPush.h): left in Kodi, not synced over, and settled by OnRegistered().
+  struct ConstructionPadding
+  {
+    int preAtStart = 0;
+    int postAtStart = 0;
+    std::optional<int> preEdit;
+    std::optional<int> postEdit;
+  };
+  bool SyncDvrPaddingFromDispatcharr(ConstructionPadding* construction = nullptr);
+  // A side's edit is cleared once it is settled, by OnRegistered() or by the first delivery of that side, whichever
+  // comes first (a delivery right after registration can precede OnRegistered(), and its value is the newer one).
+  // Guarded by m_constructionPaddingMutex, which also keeps the two settling in edit order. Nothing holding it reads or
+  // writes a Kodi setting: a delivery waiting for it may be inside Kodi's own settings transfer.
+  std::mutex m_constructionPaddingMutex;
+  ConstructionPadding m_constructionPadding;
+  // enable_realtime_updates as the constructor read it; OnRegistered() compares it, with m_constructionConfig.
+  bool m_constructionRealtimeUpdates = false;
+  // While set, the background thread does not sync the padding from the server: a value the constructor found changed
+  // waits for OnRegistered() to settle it.
+  std::atomic<bool> m_constructionPaddingUnsettled{false};
+  // Numbers a padding edit (BeginPaddingEdit()) and pushes it on a tracked thread; a failed push is parked for
+  // RetryDeferredServerSyncs(). For an edit delivered by Kodi, one saved during construction, and a handed-off one.
+  void StartPaddingPush(bool isPre, int value);
+  // Set once this instance has answered ADDON_STATUS_NEED_RESTART for a real change (a connection setting or
+  // enable_realtime_updates), or OnRegistered() found such a change saved during construction: Kodi is about to
+  // replace it. A padding edit after that is not pushed through this instance's client, which may talk to the server
+  // being left or hold a password being corrected, but handed off to the next one (PaddingHandoff.h), and the padding
+  // is no longer synced from this instance's server, which would write that server's value over the user's.
+  std::atomic<bool> m_restartPending{false};
+  // Guards m_paddingHandoff: OnRegistered() (CreateInstance()'s thread) and OnAddonSettingChanged() can both write it.
+  std::mutex m_paddingHandoffMutex;
+  dispatcharr::PaddingHandoff m_paddingHandoff;
+  // Records the side in padding_handoff.json for the server and account in `target`. No setting is written: this runs
+  // inside OnAddonSettingChanged().
+  void HandOffPaddingEdit(bool isPre, const dispatcharr::Config& target);
+  // The constructor's half: pushes the sides a handoff file names, if it was written for the server now configured,
+  // and removes the file.
+  void TakePaddingHandoff();
   bool SyncAdminStatusFromDispatcharr();
   bool SyncCatchupFlagsFromDispatcharr();
   bool SyncDvrAccessFromDispatcharr();
@@ -466,6 +512,9 @@ private:
   // owns this key" identity.
   const std::string m_apiKeyOwnerHost;
   const std::string m_apiKeyOwnerUsername;
+  // The connection settings this instance's client was built with. OnRegistered() compares Kodi's current ones with
+  // it, not with m_lastAppliedConfig, which a delivery may be rewriting on another thread at that moment.
+  const dispatcharr::Config m_constructionConfig;
   // Whether the currently-stored API key is known to belong to this
   // instance's own account (added 2026-09-27, a 46th-pass audit, fixing a
   // real, confirmed gap in the 45th-pass account-mismatch fix, found via

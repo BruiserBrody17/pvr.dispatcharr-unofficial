@@ -6,6 +6,123 @@
 
 ### Fixed
 
+#### A DVR padding edit saved while the instance is being constructed is still lost
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, reproduced in the glue harness.** The fix for
+CLOSED_ITEMS' "A settings save delivered while the PVR instance is still being constructed is dropped" relies on Kodi
+re-delivering the stored value, but for padding the constructor has already overwritten or absorbed the user's edit by
+then. Server reachable: the save (pre 1 -> 7) lands before `SyncDvrPaddingFromDispatcharr()` reads Kodi's setting, the
+sync writes the server's 1 back, and the re-delivery delivers 1 (a no-op). Server not answering (the case the fix was
+built for): the sync fails, `m_lastApplied*` is seeded from Kodi's storage, which already holds 7, so the re-delivery of
+7 compares equal and nothing is pushed or parked; once the server answers, the background retry of
+`SyncDvrPaddingFromDispatcharr()` writes the server's 1 over it. The fix works only when the save lands after the sync's
+read. A `pvr_harness` scenario emulating Kodi's re-delivery after registration fails both ways (stored and server pre
+end at 1); its control, saving after construction, passes. Fix: in `CAddonDispatcharr::SetSetting()`, capture padding
+values delivered during construction and, after registration, replay them as user edits (`BeginPaddingEdit()`, push,
+write back to Kodi's storage) instead of relying on the re-delivery.
+
+**Fixed 2026-11-24 (branch `dvr-padding-handoff`).** The constructor reads Kodi's padding before anything that can wait
+on the server, and the startup sync compares each side with it (`DecidePaddingSyncSide()`, `PaddingPush.h`). A side
+that moved in the meantime is left in Kodi, not synced over. The constructor seeds the change guard with it and holds
+the background thread's padding sync off (`m_constructionPaddingUnsettled`). Once the instance is registered,
+`CreateInstance()` calls `OnRegistered()` with whether a save reached no instance during construction:
+- If one did, the value is pushed as an edit (`StartPaddingPush()`, the same numbered push and retry as an edit Kodi
+  delivers), whether or not the server could be read. Kodi's re-delivery then finds it already applied.
+- If that save also changed a setting that restarts the instance, the value is handed off instead (the next entry).
+- If no save came in, Kodi's settings dialog may be showing a value the user has not saved and may cancel, so nothing
+  is pushed. The guard goes back to the value at the start, so a later save is delivered as an edit. That holds if the
+  save comes before the background thread's next padding sync, about a minute later. That sync writes the server's
+  value into the open dialog, as it did before this change.
+- A delivery of that side that arrives first (a save right after registration) settles it instead, as an edit with the
+  delivered value; one mutex keeps the two from both settling it or numbering their edits out of order.
+
+An unreadable value is never taken for an edit.
+
+The glue harness's `padding_ctor` scenario runs in CI seven ways:
+- **Server answering slowly** (failed before the fix): server and Kodi end at 7, with one PATCH, wherever the save lands
+  (0.1, 0.8, 1.5, 2.5, 4, 6 or 9 s into a 9 s construction, checked by hand).
+- **Server not answering until the constructor is done** (failed before the fix): 7 reaches the server at the first
+  background retry, a minute later.
+- **`moved`**: the same save moves the addon to a second server. Nothing reaches the first server, and the second has
+  7 after the restart.
+- **`early`**: a newer save (8) is delivered right after registration, before `OnRegistered()`. One PATCH, 8 on the
+  server: the 7 is never pushed after it.
+- **`unsaved`**: the value changes, no save comes in and the dialog is cancelled. No PATCH.
+- **Stale Kodi value, no save** (control): the server's 1 replaces Kodi's 9, with no PATCH.
+- **No padding in Kodi's store** (control): no PATCH.
+
+The last control caught a fault in a first version of this fix: it read the baseline with a default of 0 and the
+setting with -1, and pushed -1. `moved`, `unsaved` and `early`, and `host_and_padding late` in the next entry, came from
+the branch's two reviews, the first of which found the version that pushed from the constructor. With their part of the fix taken out, each
+fails.
+
+Left open:
+- A save that lands in the short span between the sync reading Kodi's setting and the constructor seeding the guard
+  can still be overwritten. The span runs from the per-side read, through the other side's write (one Kodi save and
+  re-delivery), to the re-seed after it.
+- A save made while no instance exists, between a restart's destroy and the next create or while the addon is
+  disabled, is still taken by the next constructor as its baseline and synced over.
+
+**Confirmed live 2026-11-24 on Kodi 22 RC2 (Linux), the PR's CI build against a real Dispatcharr 0.34.1**, counting
+requests through a forwarder on the Kodi machine and driving Kodi's own settings dialog over JSON-RPC. With every
+request but the version probe held 12 s, a dialog save of the start padding landed during construction: the
+"saving the DVR padding changed while the addon was starting" line came at registration, then one PATCH with the new
+value, and Kodi's re-delivery a minute later sent none. The same change made during construction and left unsaved in
+the open dialog for 150 s, then cancelled, sent no PATCH and left Kodi and the server unchanged. Unchanged
+behaviour checked the same day: a plain restart sends no PATCH, a server value that differs from Kodi's wins at start
+with no PATCH, and an ordinary edit sends one.
+
+#### Changing the server and the DVR padding in one save writes the padding to the server being left
+
+**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, the first half reproduced in the glue harness, the
+second by the same mechanism as the entry above.** One dialog save changes `host` from server A to server B and
+`recording_pre_offset_minutes` to 7. Kodi delivers every setting to the old instance before it acts on
+`ADDON_STATUS_NEED_RESTART` (`TransferSettings()` handles the status after its loop), so `OnAddonSettingChanged()`'s
+padding branch pushes 7 through `m_client`, still server A. After the restart the new instance's constructor sync reads
+B's value and overwrites Kodi's 7: an unintended change on the old server, none on the new one, and the user's edit
+silently reverted. Related to, but not the same as, CLOSED_ITEMS' "Failed DVR-padding push isn't retried on restart".
+Fix: once a connection setting has changed in this instance's life, do not push padding; keep it as a pending edit
+(for example in a hidden setting) that the next instance pushes to the new server before, or instead of, syncing from
+it.
+
+**Fixed 2026-11-24 (branch `dvr-padding-handoff`).** Once an instance has answered ADDON_STATUS_NEED_RESTART for a
+real change (any connection setting, or `enable_realtime_updates`), it no longer pushes a padding edit delivered after
+it. Its client may talk to the server being left, or hold a password the same save is correcting. The same applies once
+`OnRegistered()` finds such a change saved during construction. Instead, the instance records which side was edited,
+and for which server and account, in `padding_handoff.json` in the addon's user directory (`PaddingHandoff.h`). A file
+is used, not a hidden setting, because `OnAddonSettingChanged()` must never write a setting.
+
+From then on the instance also stops syncing the padding from its server (`m_restartPending`). Before, a background
+cycle that ran while Kodi's restart dialog was still up could write the old server's value over the user's, and the
+next instance would then push that to the new server.
+
+The next instance's constructor takes the file before its padding sync. If the file names the server and account now
+configured, it pushes Kodi's value for those sides, and the push in flight defers the sync from the server. A file for
+another server or account, or a damaged file, is dropped, and the file is removed either way.
+
+The glue harness's `host_and_padding` scenario runs a second fake server, moves the addon to it in one delivery batch,
+then restarts the instance:
+- Before the fix, the old server took the 7, and the new server and Kodi's setting ended at 1.
+- Now the old server keeps 1 with no PATCH, and the new server and Kodi's setting both hold 7 at the first check
+  after the restart.
+- Its `late` run starts with the first server down, so the padding was never synced from it, and waits 75 s before
+  the restart. Without the sync hold, Kodi's setting went back to 1 and the new server never got the 7.
+
+Left open: an edit parked for retry before the change (its push failed) is still dropped at the restart, as any parked
+edit is.
+
+**Confirmed live 2026-11-24 on Kodi 22 RC2 (Linux)**, with two forwarders on the Kodi machine in front of one real
+Dispatcharr, so that the port told the "old" server from the "new" one. One dialog save of a new port and the start
+padding logged the hand-off line and wrote `padding_handoff.json` (the new port, the start side only) while Kodi's
+"Needs to restart" prompt was up. Kodi then crashed in the restart, before the new instance read the file. That crash
+also happens without this change, so it is a separate open item on `Piers` ("Kodi 22 crashes when the addon restarts after a
+change of server address"). At the next Kodi start the file was read and deleted, and the new port got one PATCH with
+the new value while the old one got none. The real-time updates setting changed together with the padding (a restart
+with no address change) went through Kodi's own restart: the file was taken 5.5 s later and one PATCH followed. In the
+`late` case live (the server unreachable at start, then back, and the restart prompt left up 95 s while the background
+cycle read the server), Kodi's new value was kept and pushed once after the restart. Not checked live: Kodi 21 (after
+the port to `Omega`) and a non-admin account.
+
 #### The glue fake answers the manifest route with a 200 "fatal" for a reaped or replaced buffer; the real plugin answers 403
 
 **Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW (test coverage, not runtime), confirmed by reading both
