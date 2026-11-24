@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`6df32b1`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`8dc3d0b`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -262,6 +262,8 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `0bc3544` | `beb8029` (`git cherry-pick -x`, without [skip ci]; by hand: the glue `ci.sh` line and README sentence (none of the Kodi 22-only scenarios around them exist there), `OPEN_ITEMS.md`'s counts and source list, the doc-refs baseline) | The EDL fetch waits the short bound, not the full timeout, and the series-rule matcher follows Dispatcharr 0.34.1's parser (an unclosed group matches nothing, a quote beside text expands in place, a query whose expansion leaves a NUL is declined) |
 | `a541009` | `275a874` (`git cherry-pick -x`, clean) | The live checks of the EDL bound (Kodi 21) and of 0.34.0's parser source, recorded on the two closed entries |
 | `6df32b1` | `c48ef06` (`git cherry-pick -x`, without [skip ci]; by hand: `OPEN_ITEMS.md`'s counts and source list, and its now empty release section) | The glue fake's manifest route answers 403 for a reaped or replaced buffer (`live_gone`), as the plugin's token check does; two more route runs with 0.34's error replies |
+| `a2254d3` | `255cbbb` (`git cherry-pick -x`, without [skip ci]; by hand: `OPEN_ITEMS.md`'s counts and source list, the `TEST_COVERAGE.md` index; the open item on Kodi 22's restart crash left out, since Kodi 21 does not crash) | DVR padding edits saved during construction or together with a restart-needing setting reach the right server (`padding_handoff.json`); live-checked on Kodi 22 RC2 and Kodi 21.3 |
+| `8dc3d0b` | `25ee2a9` (by hand: the Kodi 21 lines only; the `OPEN_ITEMS.md` crash entry is `Piers` only) | The padding fix's Kodi 21 live check, and that Kodi 21 does not crash on an address change |
 
 ## Dependencies that differ by Kodi release
 
