@@ -122,7 +122,9 @@ CPVRClient::ReCreate, where CAddonDll's Destroy resets the addon's settings and 
 under way. A timeout
 change does not touch the stamps. Next step: a backtrace (attach the host's gdb with the sandbox as sysroot to a
 Kodi started normally), then defer the stamp write until the instance is registered if that is the cause. A user who
-changes server on Kodi 22 likely sees one crash, and the next start works. Kodi 21 not checked yet.
+changes server on Kodi 22 likely sees one crash, and the next start works. Kodi 21.3 does not crash: the same check
+there with the `Omega` build logged the same settings write from the constructor (Kodi's "Calling TransferSettings"
+right after the API-key line) and the new instance carried on.
 
 ### Design decision needed
 

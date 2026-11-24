@@ -70,7 +70,8 @@ request but the version probe held 12 s, a dialog save of the start padding land
 value, and Kodi's re-delivery a minute later sent none. The same change made during construction and left unsaved in
 the open dialog for 150 s, then cancelled, sent no PATCH and left Kodi and the server unchanged. Unchanged
 behaviour checked the same day: a plain restart sends no PATCH, a server value that differs from Kodi's wins at start
-with no PATCH, and an ordinary edit sends one.
+with no PATCH, and an ordinary edit sends one. On Kodi 21.3 the same day, with the `Omega` port's CI build, the startup
+save gave the same line at registration and one PATCH, and an ordinary edit after it one more.
 
 #### Changing the server and the DVR padding in one save writes the padding to the server being left
 
@@ -120,8 +121,10 @@ change of server address"). At the next Kodi start the file was read and deleted
 the new value while the old one got none. The real-time updates setting changed together with the padding (a restart
 with no address change) went through Kodi's own restart: the file was taken 5.5 s later and one PATCH followed. In the
 `late` case live (the server unreachable at start, then back, and the restart prompt left up 95 s while the background
-cycle read the server), Kodi's new value was kept and pushed once after the restart. Not checked live: Kodi 21 (after
-the port to `Omega`) and a non-admin account.
+cycle read the server), Kodi's new value was kept and pushed once after the restart. Checked the same way on Kodi 21.3
+on 2026-11-24 with the `Omega` port's CI build: the port and the padding saved together went through Kodi's own
+restart without a crash, the new instance took the file and the new port got one PATCH while the old got none. Not
+checked live: a non-admin account.
 
 #### The glue fake answers the manifest route with a 200 "fatal" for a reaped or replaced buffer; the real plugin answers 403
 
