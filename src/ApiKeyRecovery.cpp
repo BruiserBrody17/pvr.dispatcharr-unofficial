@@ -93,4 +93,24 @@ ApiKeyStoreAction DecideApiKeyStoreAction(const std::string& storedNow, const st
   return ApiKeyStoreAction::kStop;
 }
 
+ApiKeyDelivery ClassifyApiKeyDeliveryWhileHeld(const std::string& delivered, const std::string& currentKey,
+                                               const std::string& storedWhenHeld)
+{
+  if (delivered == currentKey)
+    return ApiKeyDelivery::kUnchanged;
+  if (delivered == storedWhenHeld)
+    return ApiKeyDelivery::kStaleRedelivery;
+  return ApiKeyDelivery::kChanged;
+}
+
+ApiKeyStoreAction DecideHeldApiKeyStoreAction(const std::string& storedNow, const std::string& currentKey,
+                                              const std::string& storedWhenHeld)
+{
+  if (storedNow == currentKey)
+    return ApiKeyStoreAction::kNothingToDo;
+  if (storedNow == storedWhenHeld)
+    return ApiKeyStoreAction::kRewrite;
+  return ApiKeyStoreAction::kStop;
+}
+
 } // namespace dispatcharr

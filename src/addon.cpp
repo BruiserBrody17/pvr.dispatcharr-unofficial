@@ -29,7 +29,7 @@ public:
           std::lock_guard<std::mutex> lock(m_instancesMutex);
           m_constructions.BeginConstruction(thisThread);
         }
-        pvr = new PVRDispatcharr(instance);
+        pvr = new PVRDispatcharr(instance, true);
         std::lock_guard<std::mutex> lock(m_instancesMutex);
         m_instances.push_back(pvr);
         redeliver = m_constructions.EndConstruction(thisThread);

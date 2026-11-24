@@ -287,7 +287,11 @@ bool PVRDispatcharr::SyncTimezoneFromDispatcharr(bool* zoneChangedOut)
   // while this addon's settings dialog is open and then cancelled, and the
   // call returns void either way.
   if (kodi::addon::GetSettingString("dispatcharr_timezone_info", "") != timeZone)
+  {
+    if (SettingsWritesBlocked())
+      return false; // synced once the instance is registered (m_settingsWritesHeld), if it is not being replaced
     kodi::addon::SetSettingString("dispatcharr_timezone_info", timeZone);
+  }
 
   // The dropdown only knows a zone by its modern name, while Dispatcharr's web
   // UI can store an older spelling (Asia/Calcutta): select the canonical one,
@@ -297,6 +301,8 @@ bool PVRDispatcharr::SyncTimezoneFromDispatcharr(bool* zoneChangedOut)
   std::string desiredZoneSetting = dispatcharr::DesiredRecurringRuleTimezoneSetting(timeZone, time(nullptr), &known);
   if (kodi::addon::GetSettingString("recurring_rule_timezone", "manual") != desiredZoneSetting)
   {
+    if (SettingsWritesBlocked())
+      return false;
     // Only worth the extra authenticated request (GetSupportedTimezones()
     // -- see its own comment) when there's actually something to debug
     // and someone's turned debug logging on to see it: distinguishes "a
@@ -438,6 +444,9 @@ bool PVRDispatcharr::SyncDvrPaddingFromDispatcharr(ConstructionPadding* construc
     case dispatcharr::PaddingSyncSide::kLeave:
       break;
     case dispatcharr::PaddingSyncSide::kWriteServer:
+      // Held back: Kodi's value stays, so the check at the end reports this as not synced (SettingsWritesBlocked()).
+      if (SettingsWritesBlocked())
+        break;
       (isPre ? m_lastAppliedPreOffsetMinutes : m_lastAppliedPostOffsetMinutes) = server;
       kodi::addon::SetSettingInt(id, server);
       break;
@@ -575,6 +584,27 @@ static bool RestartSettingsDiffer(const dispatcharr::Config& applied, const disp
 
 void PVRDispatcharr::OnRegistered(bool settingsSaveMissed)
 {
+  // The settings the constructor held back (m_settingsWritesHeld) are written on a thread of their own, started on the
+  // way out (declared first, so it runs last, after the padding below is released and can be synced too). Not when a
+  // save came in during construction: their re-delivery would bring in that save, and a restart it asks for, before
+  // Kodi has finished loading the client, so RequestSettingsRedelivery() releases them when it is safe.
+  struct ReleaseHeldWrites
+  {
+    PVRDispatcharr& self;
+    bool release;
+    ~ReleaseHeldWrites()
+    {
+      if (!release)
+        return;
+      try
+      {
+        self.ReleaseHeldSettingsWrites();
+      }
+      catch (...)
+      {
+      }
+    }
+  } releaseWrites{*this, !settingsSaveMissed};
   // However this ends, even by an exception, the background thread's padding sync is not held off for good.
   struct ReleaseHold
   {
@@ -709,6 +739,8 @@ bool PVRDispatcharr::SyncAdminStatusFromDispatcharr()
 
   if (kodi::addon::GetSettingBoolean("dispatcharr_is_admin", true) != isAdmin)
   {
+    if (SettingsWritesBlocked())
+      return false; // checked again once the instance is registered (m_settingsWritesHeld)
     kodi::addon::SetSettingBoolean("dispatcharr_is_admin", isAdmin);
     // Read back, like SyncTimezoneFromDispatcharr()'s own write: Kodi drops an
     // addon-initiated SetSetting*() while this addon's settings dialog is open
@@ -897,7 +929,103 @@ void PVRDispatcharr::RetryDeferredServerSyncs()
   ReassertApiKeySetting();
 }
 
-PVRDispatcharr::PVRDispatcharr(const kodi::addon::IInstanceInfo& instance)
+void PVRDispatcharr::WriteHeldApiKeySettings()
+{
+  // Before any other write: each one makes Kodi deliver every setting again, and an api_key still holding the old key
+  // would then read as the user's edit, a restart that takes the old key back (OnAddonSettingChanged()).
+  std::optional<std::string> storedWhenHeld;
+  {
+    std::lock_guard<std::mutex> apiKeyLock(m_lastAppliedApiKeyMutex);
+    storedWhenHeld = m_apiKeyStoredWhenHeld;
+  }
+  if (storedWhenHeld)
+  {
+    const std::string current = m_client.GetApiKey();
+    bool settled = true;
+    switch (
+        dispatcharr::DecideHeldApiKeyStoreAction(kodi::addon::GetSettingString("api_key"), current, *storedWhenHeld))
+    {
+    case dispatcharr::ApiKeyStoreAction::kNothingToDo:
+      break;
+    case dispatcharr::ApiKeyStoreAction::kRewrite:
+      if (SettingsWritesBlocked())
+        return;
+      StoreApiKeySetting(current);
+      // Kept until it lands: with the settings dialog open the write goes to the dialog, and with no key stored before,
+      // the dropped-write record cannot stand in (an empty string reads as nothing to rewrite). Tried again next time.
+      settled = kodi::addon::GetSettingString("api_key") == current;
+      break;
+    case dispatcharr::ApiKeyStoreAction::kStop:
+      // The user entered a key meanwhile, and its delivery asked for the restart that brings it in. The stamps would
+      // vouch for that key as this owner's.
+      m_ownerStampsOwed = false;
+      break;
+    }
+    if (!settled)
+      return;
+    std::lock_guard<std::mutex> apiKeyLock(m_lastAppliedApiKeyMutex);
+    m_apiKeyStoredWhenHeld.reset();
+  }
+  // Only once the key they vouch for is stored (docs/CLOSED_ITEMS.md, "OpenRecordedStream() writes the API-key owner
+  // stamps before the key they vouch for").
+  if (m_ownerStampsOwed && !SettingsWritesBlocked())
+  {
+    bool keyStored = false;
+    {
+      std::lock_guard<std::mutex> apiKeyLock(m_lastAppliedApiKeyMutex);
+      keyStored = m_apiKeyStoredAfterDroppedWrite.empty();
+    }
+    if (keyStored)
+    {
+      m_ownerStampsOwed = false;
+      WriteApiKeyOwnerStampsIfChanged();
+    }
+  }
+}
+
+bool PVRDispatcharr::SettingsWritesBlocked() const
+{
+  return m_settingsWritesHeld || m_restartPending || m_shuttingDown;
+}
+
+void PVRDispatcharr::RunSettingsSyncs()
+{
+  // One runner at a time (the background thread, and the thread that releases the held writes); the other skips rather
+  // than waits, since the one running does the same work. Waiting would also put a second thread for the destructor to
+  // join behind a write that may be stuck (below).
+  std::unique_lock<std::mutex> lock(m_settingsSyncMutex, std::try_to_lock);
+  if (!lock.owns_lock())
+    return;
+  // Each step stops once this instance is being replaced: the re-delivery of a write that answered NEED_RESTART runs
+  // Kodi's restart job, which holds its PVR clients lock while it destroys this instance and joins this thread, and on
+  // Kodi 22 a further write would wait for the GUI lock, held by a GUI thread waiting for that same clients lock: a
+  // hang. The next instance does whatever is left.
+  auto replaced = [this]() { return SettingsWritesBlocked(); };
+  if (replaced())
+    return;
+  WriteHeldApiKeySettings();
+  if (replaced())
+    return;
+  // See the background thread's comment on the zone retry (StartChannelEpgRefreshThread()).
+  if (!m_timezoneSynced)
+  {
+    bool zoneChanged = false;
+    m_timezoneSynced = SyncTimezoneFromDispatcharr(&zoneChanged);
+    if (zoneChanged)
+      InvalidateAndTriggerTimerUpdate();
+  }
+  if (replaced())
+    return;
+  RetryDeferredServerSyncs();
+}
+
+void PVRDispatcharr::ReleaseHeldSettingsWrites()
+{
+  if (m_settingsWritesHeld.exchange(false))
+    TrackDetachedThread([this]() { RunSettingsSyncs(); });
+}
+
+PVRDispatcharr::PVRDispatcharr(const kodi::addon::IInstanceInfo& instance, bool holdSettingsWrites)
     : CInstancePVRClient(instance), m_lastAppliedConfig(LoadConfigFromSettings()),
       m_apiKeyOwnerHost(ComputeApiKeyOwnerServer(m_lastAppliedConfig)),
       m_apiKeyOwnerUsername(m_lastAppliedConfig.username), m_constructionConfig(m_lastAppliedConfig),
@@ -908,6 +1036,7 @@ PVRDispatcharr::PVRDispatcharr(const kodi::addon::IInstanceInfo& instance)
   // m_detachedThreads is std::terminate, and every worker holds `this`. So everything after the members is
   // Initialise(), and a failure there stops what it started before the exception goes on to CreateInstance()
   // (addon.cpp), which tells Kodi the instance could not be created.
+  m_settingsWritesHeld = holdSettingsWrites;
   try
   {
     Initialise();
@@ -1036,9 +1165,8 @@ void PVRDispatcharr::Initialise()
     // the disruption this whole mechanism exists to avoid causing
     // unnecessarily (see m_apiKeyOwnerHost's own comment, PVRDispatcharr.h).
     // Treat this specific combination as "already ours" instead, and stamp
-    // the real values now (safe here, still inside the constructor, the
-    // same reasoning PersistApiKeyIfChanged()'s own calls below rely on)
-    // so a *later* genuine host/username change is still correctly caught
+    // the real values (once the instance is registered, see
+    // m_settingsWritesHeld) so a *later* genuine host/username change is still correctly caught
     // as a mismatch by the next instance's own constructor, rather than
     // this bypass silently applying forever. The one gap this leaves: a
     // user who already changed host/username on the pre-migration version
@@ -1046,8 +1174,7 @@ void PVRDispatcharr::Initialise()
     // change -- but that protection didn't exist there either, so nothing
     // regresses.
     apiKeyBelongsToThisAccount = true;
-    kodi::addon::SetSettingString("api_key_host", m_apiKeyOwnerHost);
-    kodi::addon::SetSettingString("api_key_username", m_apiKeyOwnerUsername);
+    WriteApiKeyOwnerStampsIfChanged();
   }
   m_apiKeyOwnershipVerified = apiKeyBelongsToThisAccount;
   if (!m_client.EnsureAuthenticated(error))
@@ -1238,6 +1365,9 @@ void PVRDispatcharr::RequestSettingsRedelivery()
         {
           if (std::chrono::steady_clock::now() >= deadline)
           {
+            // Released without running them here: each write would bring in the save, and a restart it asks for, as
+            // early as the wait was meant to avoid. The background thread's next cycle makes them.
+            m_settingsWritesHeld = false;
             kodi::Log(ADDON_LOG_WARNING,
                       "pvr.dispatcharr-unofficial: a settings save arrived while the PVR instance was being created, "
                       "and Kodi did not finish starting it in time to deliver the settings again -- save the settings "
@@ -1247,6 +1377,15 @@ void PVRDispatcharr::RequestSettingsRedelivery()
           if (!SleepUnlessShuttingDown(std::chrono::seconds(1)))
             return;
         }
+        // The constructor's held writes (m_settingsWritesHeld) were left for now, since each one makes Kodi deliver the
+        // settings again too. When one of those deliveries already asked for a restart, nothing more is written (see
+        // RunSettingsSyncs()).
+        if (m_settingsWritesHeld.exchange(false))
+          RunSettingsSyncs();
+        // Not m_restartPending, which OnRegistered() also sets when it only expects the restart: the save that changed
+        // a connection setting is delivered by this write.
+        if (m_restartRequested)
+          return;
         kodi::Log(ADDON_LOG_INFO,
                   "pvr.dispatcharr-unofficial: a settings save arrived while the PVR instance was being "
                   "created -- asking Kodi to deliver the settings again");
@@ -1593,7 +1732,7 @@ ADDON_STATUS PVRDispatcharr::OnAddonSettingChanged(const std::string& settingNam
     bool changed = value != m_enableRealtimeUpdates;
     m_enableRealtimeUpdates = value;
     if (changed)
-      m_restartPending = true;
+      m_restartPending = m_restartRequested = true;
     return changed ? ADDON_STATUS_NEED_RESTART : ADDON_STATUS_OK;
   }
   else if (settingName == "host" || settingName == "port" || settingName == "use_https" || settingName == "username" ||
@@ -1660,16 +1799,26 @@ ADDON_STATUS PVRDispatcharr::OnAddonSettingChanged(const std::string& settingNam
       // Kodi re-delivering the key it still stored after our own write was swallowed by the settings dialog is
       // not an edit: restarting for it tore down playback for no real change, and taking it over would put back
       // a key the server has already replaced. The retry (ReassertApiKeySetting()) fixes the stored value.
-      switch (dispatcharr::ClassifyApiKeyDelivery(value, m_lastAppliedConfig.apiKey, m_apiKeyStoredAfterDroppedWrite))
+      // Likewise what Kodi still stores while the write of a new key is held (m_apiKeyStoredWhenHeld), which may be
+      // nothing at all.
+      const dispatcharr::ApiKeyDelivery delivery =
+          m_apiKeyStoredWhenHeld
+              ? dispatcharr::ClassifyApiKeyDeliveryWhileHeld(value, m_lastAppliedConfig.apiKey, *m_apiKeyStoredWhenHeld)
+              : dispatcharr::ClassifyApiKeyDelivery(value, m_lastAppliedConfig.apiKey, m_apiKeyStoredAfterDroppedWrite);
+      switch (delivery)
       {
       case dispatcharr::ApiKeyDelivery::kUnchanged:
         changed = false;
         break;
       case dispatcharr::ApiKeyDelivery::kStaleRedelivery:
         changed = false;
-        kodi::Log(ADDON_LOG_INFO,
-                  "pvr.dispatcharr-unofficial: Kodi re-delivered the previous API key (its stored copy was not "
-                  "updated while the settings dialog was open); keeping the current key");
+        if (m_apiKeyStoredWhenHeld)
+          kodi::Log(ADDON_LOG_DEBUG, "pvr.dispatcharr-unofficial: Kodi delivered the API key it stored before this "
+                                     "instance's new one is written; keeping the new key");
+        else
+          kodi::Log(ADDON_LOG_INFO,
+                    "pvr.dispatcharr-unofficial: Kodi re-delivered the previous API key (its stored copy was not "
+                    "updated while the settings dialog was open); keeping the current key");
         break;
       case dispatcharr::ApiKeyDelivery::kChanged:
         changed = true;
@@ -1707,7 +1856,7 @@ ADDON_STATUS PVRDispatcharr::OnAddonSettingChanged(const std::string& settingNam
     // Kodi's own settings-transfer machinery can invoke it from exactly
     // this non-reentrant context.
     if (changed)
-      m_restartPending = true;
+      m_restartPending = m_restartRequested = true;
     return changed ? ADDON_STATUS_NEED_RESTART : ADDON_STATUS_OK;
   }
   return ADDON_STATUS_OK;
@@ -2033,15 +2182,11 @@ void PVRDispatcharr::StartChannelEpgRefreshThread()
                   // the *old* offset, and nothing previously told Kodi to re-fetch
                   // them with the new one before an edit could read a stale
                   // cached time back and silently shift the rule.
-                  if (!m_timezoneSynced)
-                  {
-                    bool zoneChanged = false;
-                    m_timezoneSynced = SyncTimezoneFromDispatcharr(&zoneChanged);
-                    if (zoneChanged)
-                      InvalidateAndTriggerTimerUpdate();
-                  }
-
-                  RetryDeferredServerSyncs();
+                  //
+                  // Done in RunSettingsSyncs(), with the other retried syncs, and not while the instance's settings
+                  // writes are held (m_settingsWritesHeld): releasing them runs it straight away.
+                  if (!m_settingsWritesHeld)
+                    RunSettingsSyncs();
 
                   // Checked (and, if stale, fetched) immediately on every wake,
                   // starting with the very first one -- this is what actually
@@ -4366,26 +4511,17 @@ void PVRDispatcharr::PersistApiKeyIfChanged(const std::string& keyBefore)
     std::lock_guard<std::mutex> apiKeyLock(m_lastAppliedApiKeyMutex);
     m_lastAppliedConfig.apiKey = keyAfter;
   }
-  kodi::addon::SetSettingString("api_key", keyAfter);
-  // Read back: while this addon's settings dialog is open Kodi keeps the write in the dialog's pending value
-  // instead of storing it (docs/CLOSED_ITEMS.md, "SetSetting*() swallowed while the settings dialog is open").
-  // Remembering what is still stored lets the key Kodi re-delivers after a cancelled dialog be told from a
-  // user's edit, and lets ReassertApiKeySetting() write it again once the dialog is gone.
+  // Held back, it is stored by WriteHeldApiKeySettings() once the instance is registered (m_settingsWritesHeld), over
+  // what Kodi stores now. Likewise in an instance being replaced, whose successor looks the key up again.
+  if (SettingsWritesBlocked())
   {
     const std::string stored = kodi::addon::GetSettingString("api_key");
     std::lock_guard<std::mutex> apiKeyLock(m_lastAppliedApiKeyMutex);
-    if (stored == keyAfter)
-    {
-      m_apiKeyStoredAfterDroppedWrite.clear();
-    }
-    else
-    {
-      m_apiKeyStoredAfterDroppedWrite = stored;
-      kodi::Log(ADDON_LOG_INFO,
-                "pvr.dispatcharr-unofficial: the new API key was not stored (the settings dialog is probably open) "
-                "-- will write it again");
-    }
+    if (!m_apiKeyStoredWhenHeld)
+      m_apiKeyStoredWhenHeld = stored;
   }
+  else
+    StoreApiKeySetting(keyAfter);
   // api_key_host/api_key_username (added 2026-09-27, a 45th-pass audit):
   // recorded alongside every real key change, not just the constructor's
   // own first-generation case, so a *later* host/username change is
@@ -4413,14 +4549,48 @@ void PVRDispatcharr::PersistApiKeyIfChanged(const std::string& keyBefore)
   WriteApiKeyOwnerStampsIfChanged();
 }
 
+void PVRDispatcharr::StoreApiKeySetting(const std::string& key)
+{
+  kodi::addon::SetSettingString("api_key", key);
+  // Read back: while this addon's settings dialog is open Kodi keeps the write in the dialog's pending value
+  // instead of storing it (docs/CLOSED_ITEMS.md, "SetSetting*() swallowed while the settings dialog is open").
+  // Remembering what is still stored lets the key Kodi re-delivers after a cancelled dialog be told from a
+  // user's edit, and lets ReassertApiKeySetting() write it again once the dialog is gone.
+  const std::string stored = kodi::addon::GetSettingString("api_key");
+  std::lock_guard<std::mutex> apiKeyLock(m_lastAppliedApiKeyMutex);
+  if (stored == key)
+  {
+    m_apiKeyStoredAfterDroppedWrite.clear();
+  }
+  else
+  {
+    m_apiKeyStoredAfterDroppedWrite = stored;
+    kodi::Log(ADDON_LOG_INFO, "pvr.dispatcharr-unofficial: the new API key was not stored (the settings dialog is "
+                              "probably open) -- will write it again");
+  }
+}
+
 void PVRDispatcharr::WriteApiKeyOwnerStampsIfChanged()
 {
   // Only when they differ: each write is a settings.xml save and a re-delivery of every setting to this addon, and
   // this can run on a stream's read thread, where the stamps are almost always unchanged.
+  if (SettingsWritesBlocked())
+  {
+    if (kodi::addon::GetSettingString("api_key_host") != m_apiKeyOwnerHost ||
+        kodi::addon::GetSettingString("api_key_username") != m_apiKeyOwnerUsername)
+      m_ownerStampsOwed = true;
+    return;
+  }
   if (kodi::addon::GetSettingString("api_key_host") != m_apiKeyOwnerHost)
     kodi::addon::SetSettingString("api_key_host", m_apiKeyOwnerHost);
+  // Again before the second: the first one's re-delivery may have asked for a restart.
   if (kodi::addon::GetSettingString("api_key_username") != m_apiKeyOwnerUsername)
-    kodi::addon::SetSettingString("api_key_username", m_apiKeyOwnerUsername);
+  {
+    if (SettingsWritesBlocked())
+      m_ownerStampsOwed = true;
+    else
+      kodi::addon::SetSettingString("api_key_username", m_apiKeyOwnerUsername);
+  }
 }
 
 void PVRDispatcharr::ReassertApiKeySetting()
@@ -4430,7 +4600,7 @@ void PVRDispatcharr::ReassertApiKeySetting()
     std::lock_guard<std::mutex> apiKeyLock(m_lastAppliedApiKeyMutex);
     stale = m_apiKeyStoredAfterDroppedWrite;
   }
-  if (stale.empty())
+  if (stale.empty() || SettingsWritesBlocked())
     return;
 
   const std::string current = m_client.GetApiKey();

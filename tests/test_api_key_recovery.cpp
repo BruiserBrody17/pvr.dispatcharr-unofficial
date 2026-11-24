@@ -274,3 +274,26 @@ TEST_CASE("an empty stored value after a dropped write is not mistaken for a sta
   CHECK(DecideApiKeyStoreAction("old", "abc", "old") == ApiKeyStoreAction::kRewrite);
   CHECK(ClassifyApiKeyDelivery("abc", "abc", "") == ApiKeyDelivery::kUnchanged);
 }
+
+TEST_CASE("While a new key's write is held, Kodi handing back what it stored is not an edit, even nothing",
+          "[ApiKeyRecovery]")
+{
+  CHECK(ClassifyApiKeyDeliveryWhileHeld("new", "new", "") == ApiKeyDelivery::kUnchanged);
+  CHECK(ClassifyApiKeyDeliveryWhileHeld("old", "new", "old") == ApiKeyDelivery::kStaleRedelivery);
+  // No key stored before: the empty value Kodi still holds comes back with every save until the held write lands.
+  CHECK(ClassifyApiKeyDeliveryWhileHeld("", "new", "") == ApiKeyDelivery::kStaleRedelivery);
+  // What the dropped-write rule makes of the same delivery, and why the held write needs its own.
+  CHECK(ClassifyApiKeyDelivery("", "new", "") == ApiKeyDelivery::kChanged);
+  CHECK(ClassifyApiKeyDeliveryWhileHeld("typed", "new", "") == ApiKeyDelivery::kChanged);
+  CHECK(ClassifyApiKeyDeliveryWhileHeld("typed", "new", "old") == ApiKeyDelivery::kChanged);
+}
+
+TEST_CASE("The held key is written only over what Kodi stored when it was held back", "[ApiKeyRecovery]")
+{
+  CHECK(DecideHeldApiKeyStoreAction("", "new", "") == ApiKeyStoreAction::kRewrite);
+  CHECK(DecideHeldApiKeyStoreAction("old", "new", "old") == ApiKeyStoreAction::kRewrite);
+  CHECK(DecideHeldApiKeyStoreAction("new", "new", "old") == ApiKeyStoreAction::kNothingToDo);
+  // The user entered a key meanwhile: theirs stays, and the restart it asked for brings it in.
+  CHECK(DecideHeldApiKeyStoreAction("typed", "new", "") == ApiKeyStoreAction::kStop);
+  CHECK(DecideHeldApiKeyStoreAction("typed", "new", "old") == ApiKeyStoreAction::kStop);
+}

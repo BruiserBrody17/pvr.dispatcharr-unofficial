@@ -2648,6 +2648,24 @@ API-key owner stamps before the key they vouch for"), starts with another accoun
 open fetch a new one; the stub records the stored `api_key` at each `api_key_host` write, and any but the new key
 fails. On the old code the stamp was written beside the old key.
 
+No Kodi setting is written from the thread in Kodi's `CreateInstance()` (2026-11-24, `docs/CLOSED_ITEMS.md`'s "Kodi 22
+crashes when the addon restarts after a change of server address"): `m_settingsWritesHeld` holds the constructor's
+writes (the API key, the owner stamps, the DVR padding, the zone, the admin flag) until the instance is registered, and
+`RunSettingsSyncs()` makes them on a thread of its own. The two pure decisions about the held key are unit-tested
+(`ClassifyApiKeyDeliveryWhileHeld()`, `DecideHeldApiKeyStoreAction()`, `tests/test_api_key_recovery.cpp`): Kodi
+delivering what it stored when the write was held back, even nothing, is not an edit, and the held key is written only
+over that value. Kodi's lock order is not something the harness has, so the glue scenario `held_writes` (four CI runs)
+checks the rules themselves: it starts with all five out of date, the stub logs each write with its thread, and after
+each write the scenario delivers every setting again to the instance on that thread, as Kodi does. Plain, with a slow
+fake: no write before registration or on the creating thread, all stored within about 0.05 s of registration (not
+behind the first channel and guide download), the stamp only beside the new key, no re-delivery asking for a restart.
+`missed`: with a save that came in during construction, nothing is written until Kodi asks for the backend's amounts,
+and a dialog save delivering the empty key Kodi still holds is not an edit. `typed`: a key entered in that window stays,
+and nothing is written after the restart it asks for. `stored_typed`: a key Kodi has stored but not yet delivered is
+not written over. `padding_ctor 0 moved_held` runs the server-and-padding save through a held construction and
+`RequestSettingsRedelivery()`. Mutation-checked once per rule (`CLOSED_ITEMS.md` lists the seven). The crash and the
+fix were checked live on Kodi 22 RC2 (the same entry).
+
 `RefreshAccessToken()` keeps a rotated refresh token (2026-10-31, `docs/CLOSED_ITEMS.md`'s "RefreshAccessToken() drops
 a rotated refresh token"). A network path, so the glue harness: the fake's `rotate_refresh` knob plays SimpleJWT with
 rotation and blacklisting on, and `auth_refresh_rotated` (in CI) lapses the token four times and requires four

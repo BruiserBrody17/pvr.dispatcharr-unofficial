@@ -6,6 +6,112 @@
 
 ### Fixed
 
+#### Kodi 22 crashes when the addon restarts after a change of server address
+
+**Opened 2026-11-24, from the live check of the DVR padding hand-off (`CLOSED_ITEMS.md`, "Changing the server and the
+DVR padding in one save writes the padding to the server being left"); reproduced on Kodi 22 RC2 (Linux), cause not
+confirmed.** Changing the port in the addon's settings dialog and confirming Kodi's "Needs to restart" prompt made Kodi
+exit with a crash (no backtrace: the Flatpak build has no gdb) about 0.8 s into the new instance, right after its
+API-key check logged "matches the one already held" and before the padding sync's first request. It happened three
+times out of three, with the `Piers` head as well as with the padding branch, and also with a port-only change. A change of the connection
+timeout alone went through the same restart without a crash. A cold Kodi start with the new address in place does not
+crash and writes the same settings. The likely trigger, from reading Kodi's `AddonDll.cpp`: on that address change the
+constructor rewrites the API key's owner stamp (`api_key_host`, which holds host and port), a `SetSettingString()` that
+makes Kodi save the settings and hand them back to the addon, while Kodi's restart of the client (its
+CPVRClient::ReCreate, where CAddonDll's Destroy resets the addon's settings and Create reloads the library) is still
+under way. A timeout
+change does not touch the stamps. Next step: a backtrace (attach the host's gdb with the sandbox as sysroot to a
+Kodi started normally), then defer the stamp write until the instance is registered if that is the cause. A user who
+changes server on Kodi 22 likely sees one crash, and the next start works. Kodi 21.3 does not crash: the same check
+there with the `Omega` build logged the same settings write from the constructor (Kodi's "Calling TransferSettings"
+right after the API-key line) and the new instance carried on.
+
+**Fixed 2026-11-24: a lock-order deadlock between Kodi's PVR clients lock and its GUI lock, which the kernel detected
+and glibc turned into an abort.** A backtrace (host gdb attached to the Flatpak Kodi, the sandbox as sysroot) caught
+SIGABRT on a Kodi job thread: `CPVRClients::UpdateClients()` -> `StopClient()` -> `CPVRClient::Create()` ->
+`CreateInstance()` -> the constructor's `WriteApiKeyOwnerStampsIfChanged()` -> set_setting_string ->
+`Interface_Base::UpdateSettingInActiveDialog()` -> CGUIWindowManager::IsWindowActive(), failing an assertion inside
+`pthread_mutex_lock`. Kodi 22's `StopClient()` holds `CPVRClients`' lock across the restart, so the whole constructor
+runs under it (a cold start creates the client outside it, which is why a cold start never crashed). Every addon-side
+setting write first asks the window manager whether the settings dialog is open, which takes the GUI's graphics-context
+lock. The main thread held that lock while drawing the Home screen, and a recordings widget there
+(CPVRRecording::GetResumePoint()) was waiting for `CPVRClients`' lock. Kodi's `CCriticalSection` is a
+priority-inheritance mutex on Linux, so the kernel's deadlock check answered `EDEADLK`, and glibc asserts on that for a
+recursive mutex. Without that check it would have been a hang. A timeout change restarts the addon the same way but
+writes no setting, so it went through.
+
+The fix: an instance created by `CreateInstance()` holds every Kodi setting write until it is registered
+(`m_settingsWritesHeld`). The constructor writes six things when they are out of date: the API key, the two owner
+stamps, the DVR padding, the zone (two settings) and the admin flag. Each held write leaves its sync reported as not
+done. `OnRegistered()`, on the way out, releases them (`ReleaseHeldSettingsWrites()`): `RunSettingsSyncs()` runs on a
+tracked thread of its own, the held key and stamps first, then the zone sync and `RetryDeferredServerSyncs()`. The
+background thread runs the same function each cycle, and not while the writes are held, because a write before
+registration would also read as a save the construction missed (`SettingsDuringConstruction.h`). A write while Kodi still
+holds the clients lock only waits for the GUI thread, which waits for Kodi's job thread to finish creating the client.
+
+More rules came from two reviews of the first versions (all in the glue harness, below):
+
+- **Not behind the first download.** The first version woke the background thread instead, which was by then inside
+  the new instance's first channel and guide download (24 to 30 s for a real guide), so the writes waited for it.
+- **Not before Kodi has loaded the client, after a missed save.** When a save came in during construction, the
+  writes' own re-delivery would bring it in, and a restart it asks for, before Kodi had finished loading the client:
+  the case `RequestSettingsRedelivery()` waits for. It releases them instead, after that wait, then writes its own
+  setting unless a delivery has really asked for the restart already (`m_restartRequested`, set only where
+  NEED_RESTART is answered). Not `m_restartPending`: `OnRegistered()` also sets that when it only expects the restart,
+  from a server change saved with a padding change, and the second version, returning on it, never delivered that
+  save, leaving the instance on the old server. At the 300 s deadline the writes are only released, for the background
+  thread's next cycle.
+- **Nothing after a restart is asked for.** Once a re-delivery has answered NEED_RESTART (`m_restartPending`), Kodi's
+  restart job holds the clients lock while it destroys the instance and joins its threads, so a further write would
+  wait for the GUI lock held by a GUI thread waiting for the clients lock: a hang, with no deadlock check to turn it
+  into an abort. Every write site checks `SettingsWritesBlocked()` (held, a restart pending, or shutting down) just
+  before it writes, since one step can make several writes, and a blocked sync reports itself not done; the next
+  instance does it. `RunSettingsSyncs()` lets one runner at a time through without waiting.
+- **The held key.** Each write makes Kodi deliver every setting again, so the key goes first: an `api_key` still
+  holding the old key would read as the user's edit, a restart that takes the old key back (the constructor used to
+  store it first for the same reason). It records what Kodi stored when it was held back
+  (`m_apiKeyStoredWhenHeld`), which may be nothing: a delivery of that value is not an edit
+  (`ClassifyApiKeyDeliveryWhileHeld()`), and the held write goes ahead only over that value, never over a key the user
+  entered meanwhile (`DecideHeldApiKeyStoreAction()`, both unit-tested). The record is kept until Kodi really stores
+  the new key, since with the settings dialog open the write goes to the dialog. The dropped-write record
+  (`m_apiKeyStoredAfterDroppedWrite`) could not serve: with no key stored before it holds an empty string, which reads
+  as nothing to rewrite, and the first glue run caught exactly that, the stamps written beside no key. The stamps wait
+  for the key.
+
+Glue scenario `held_writes` (in CI, four runs, `docs/TEST_COVERAGE.md`) re-delivers everything after each write as
+Kodi does. Plain, with a slow fake: no write before registration or on the creating thread, everything stored about
+0.05 s after registration rather than after the download, no restart asked for. `missed`: nothing written until Kodi
+asks for the backend's amounts, and a dialog save delivering the empty key Kodi still holds is not an edit. `typed`: a
+key the user enters in that window stays, with no stamps and nothing written after the restart it asks for.
+`stored_typed`: the same key stored but not yet delivered when the held writes run is not written over, and the one
+write whose re-delivery brings it in is the last. `padding_ctor 0 moved_held` saves a port and padding change during a
+held construction: the save is delivered (one restart asked for) and the padding reaches the new server. Each rule
+was mutation-checked: without the hold, seven writes on the creating thread; the key written after the other syncs,
+two restarts; the release only waking the background thread, the writes missing after 10 s; the old key rule, a
+restart for the empty key; no restart check, a zone write with the restart pending; the early return on
+`m_restartPending`, the port never delivered; the held key written over the user's, the key replaced and eight writes.
+
+**Confirmed live 2026-11-24 on Kodi 22 RC2 (Linux)**, with the CI build of the branch, host gdb attached throughout and
+two counting forwarders on the VM standing in for two servers. Before the fix the same check aborted Kodi with the
+backtrace above. With it:
+
+- **The crash case:** a port change in the settings dialog, with the restart prompt confirmed and the Home screen
+  showing, five times. No crash and no signal. Each time Kodi's "Calling TransferSettings" for the owner stamp came on
+  a thread of its own about 0.06 s after the new instance's API-key check, never on the thread creating the client.
+  The stamp named the new port, traffic moved to it, and Kodi was back on Home with no second prompt.
+- **One run stalled:** after the second restart Kodi 22's own GUI deadlock struck before the next dialog opened (the
+  upstream note in `OPEN_ITEMS.md`, the same three stacks, no addon frame in the cycle). Kodi was relaunched for the
+  remaining runs.
+- **A cold start** wrote the stamp the same way, off the creating thread.
+- **A port and padding change saved while the instance was being created** (every request slowed to 12 s): the save
+  was delivered once Kodi had loaded the client, and its restart prompt came up. The new instance took the hand-off
+  file and sent one PATCH to the new port and none to the old. The old instance's teardown took 51 s, nearly all of
+  it Kodi's PVR manager fetching timers and recordings through the slowed port before it stopped.
+
+The server's padding was put back through the addon afterwards. Not checked live: a new key generated during a
+restart (an account change), and Android (whose libc has no deadlock check, so a lock-order fault there would hang
+rather than abort).
+
 #### A DVR padding edit saved while the instance is being constructed is still lost
 
 **Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, reproduced in the glue harness.** The fix for

@@ -20,6 +20,8 @@ compare against.
 
 ### Fixed
 
+- Kodi 22 no longer crashes when you change the Dispatcharr server's address or port in the addon's settings and Kodi
+  restarts the addon.
 - Opening a recording that is still in progress no longer hangs for minutes when the server stops answering partway
   through the open (a Wi-Fi drop, a busy or sleeping server), and a slow server no longer makes the open take longer
   the further the recording has got. It now gives up, or starts playing, within about a minute and a half at the

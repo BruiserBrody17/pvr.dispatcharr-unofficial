@@ -137,4 +137,14 @@ enum class ApiKeyStoreAction
 ApiKeyStoreAction DecideApiKeyStoreAction(const std::string& storedNow, const std::string& currentKey,
                                           const std::string& storedAfterDroppedWrite);
 
+// The same two decisions while the write of a new key is held until Kodi has registered the instance (PVRDispatcharr's
+// m_settingsWritesHeld; docs/CLOSED_ITEMS.md, "Kodi 22 crashes when the addon restarts after a change of server
+// address"). `storedWhenHeld` is what Kodi stored when the write was held back, and unlike a dropped write's record it
+// may be empty: an instance with no key yet stores nothing, and Kodi delivering that back is not an edit either (the
+// held write then stores the new key, which is also what clearing the key asks for).
+ApiKeyDelivery ClassifyApiKeyDeliveryWhileHeld(const std::string& delivered, const std::string& currentKey,
+                                               const std::string& storedWhenHeld);
+ApiKeyStoreAction DecideHeldApiKeyStoreAction(const std::string& storedNow, const std::string& currentKey,
+                                              const std::string& storedWhenHeld);
+
 } // namespace dispatcharr

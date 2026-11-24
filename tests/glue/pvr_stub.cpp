@@ -10,9 +10,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
@@ -23,6 +25,11 @@ std::mutex g_setMu;
 std::map<std::string, std::string> g_settings;
 std::vector<std::string> g_apiKeyAtHostStamp; // the stored api_key at each write of api_key_host (under g_setMu)
 std::atomic<bool> g_dropSetSetting{false};    // Kodi drops addon writes while its settings dialog is open
+// Every addon-side write that Kodi stores, in order, with the thread it was made on (under g_setMu).
+std::vector<std::pair<std::string, std::thread::id>> g_setLog;
+// Called after each stored write, on the writing thread and without g_setMu: what Kodi's SaveSettings() then
+// TransferSettings() do, delivering every setting again (set by a driver that wants that).
+std::function<void()> g_afterSet;
 std::atomic<long> g_setCount{0}, g_notifyCount{0}, g_triggerCount{0};
 std::string g_userPath;
 
@@ -133,10 +140,15 @@ static bool ss(const char* id, const std::string& v)
   g_setCount++;
   if (g_dropSetSetting)
     return true; // Kodi reports success and drops it
-  std::lock_guard<std::mutex> g(g_setMu);
-  if (std::string(id) == "api_key_host")
-    g_apiKeyAtHostStamp.push_back(g_settings["api_key"]);
-  g_settings[id] = v;
+  {
+    std::lock_guard<std::mutex> g(g_setMu);
+    if (std::string(id) == "api_key_host")
+      g_apiKeyAtHostStamp.push_back(g_settings["api_key"]);
+    g_setLog.emplace_back(id, std::this_thread::get_id());
+    g_settings[id] = v;
+  }
+  if (g_afterSet)
+    g_afterSet();
   return true;
 }
 static bool ss_bool(const KODI_ADDON_BACKEND_HDL, const char* id, bool v)

@@ -16,6 +16,7 @@
 #include <nlohmann/json.hpp>
 #include <random>
 #include <string>
+#include <functional>
 #include <thread>
 #include <vector>
 #include <arpa/inet.h>
@@ -31,6 +32,8 @@ KODI_ADDON_INSTANCE_STRUCT* MakePvrInstanceStruct();
 extern std::mutex g_setMu;
 extern std::map<std::string, std::string> g_settings;
 extern std::vector<std::string> g_apiKeyAtHostStamp;
+extern std::vector<std::pair<std::string, std::thread::id>> g_setLog;
+extern std::function<void()> g_afterSet;
 extern std::atomic<bool> g_dropSetSetting;
 extern std::atomic<long> g_setCount, g_notifyCount, g_triggerCount;
 extern std::string g_userPath;
@@ -108,6 +111,27 @@ static std::string stored(const char* key)
 {
   std::lock_guard<std::mutex> g(g_setMu);
   return g_settings[key];
+}
+
+// What Kodi does after each addon-side write (CAddonDll::SaveSettings() then TransferSettings()): deliver every setting
+// again, on the writing thread, to the registered instance. Counts the deliveries that answered NEED_RESTART. For
+// g_afterSet; clear it before the instance goes.
+static std::function<void()> RedeliverAfterEachWrite(PVRDispatcharr* pvr, std::atomic<int>& restarts)
+{
+  return [pvr, &restarts]
+  {
+    std::map<std::string, std::string> all;
+    {
+      std::lock_guard<std::mutex> g(g_setMu);
+      all = g_settings;
+    }
+    for (const auto& [id, value] : all)
+      if (pvr->OnAddonSettingChanged(id, kodi::addon::CSettingValue(value)) == ADDON_STATUS_NEED_RESTART)
+      {
+        INFO("the re-delivery of '%s' asked for a restart", id.c_str());
+        restarts++;
+      }
+  };
 }
 
 // The DVR padding scenarios: a fake's pre padding, and how many padding PATCHes it has had.
@@ -484,7 +508,9 @@ int main(int argc, char** argv)
   std::thread paddingSaver;
   const std::string paddingMode = argc > 4 ? argv[4] : "hang";
   SecondFake secondFake;
-  if (what == "padding_ctor" && paddingMode == "moved")
+  //   moved_held the same save, with the instance created as CreateInstance() creates it (holdSettingsWrites): the save
+  //              reaches it through RequestSettingsRedelivery()'s write, once Kodi has asked for the backend's amounts.
+  if (what == "padding_ctor" && (paddingMode == "moved" || paddingMode == "moved_held"))
     secondFake = StartSecondFake(argv[0]);
   if (what == "padding_ctor")
   {
@@ -507,6 +533,15 @@ int main(int argc, char** argv)
   }
   // host_and_padding [late]: see the scenario. late: the server is down while the constructor runs, so the padding was
   // never synced from it, and the background thread would sync it while the restart is pending.
+  // held_writes: Kodi creates the instance (addon.cpp's CreateInstance(), holdSettingsWrites) with every setting the
+  // constructor syncs out of date: no API key or owner stamps yet, the admin flag, the padding (the server holds 1) and
+  // the zone. On Kodi 22 a write from the thread creating the instance can abort Kodi (m_settingsWritesHeld).
+  if (what == "held_writes")
+  {
+    set("dispatcharr_is_admin", "false");
+    set("recording_pre_offset_minutes", "9");
+    set("recording_post_offset_minutes", "2");
+  }
   if (what == "host_and_padding")
   {
     set("recording_pre_offset_minutes", "1"); // what the server holds, synced at an earlier start
@@ -547,7 +582,7 @@ int main(int argc, char** argv)
   }
   {
     kodi::addon::IInstanceInfo info(inst);
-    pvr = new PVRDispatcharr(info);
+    pvr = new PVRDispatcharr(info, what == "held_writes" || (what == "padding_ctor" && paddingMode == "moved_held"));
   }
   INFO("constructed in %ld ms; api_key now '%s'", ms() - c0, g_settings["api_key"].c_str());
   std::thread faultT;
@@ -2270,8 +2305,8 @@ int main(int argc, char** argv)
       paddingSaver.join();
     INFO("after construction: stored pre=%s post=%s", stored("recording_pre_offset_minutes").c_str(),
          stored("recording_post_offset_minutes").c_str());
-    const bool saved =
-        paddingMode == "reachable" || paddingMode == "hang" || paddingMode == "moved" || paddingMode == "early";
+    const bool saved = paddingMode == "reachable" || paddingMode == "hang" || paddingMode == "moved" ||
+                       paddingMode == "early" || paddingMode == "moved_held";
     if (paddingMode == "early")
     {
       set("recording_pre_offset_minutes", "8");
@@ -2284,7 +2319,23 @@ int main(int argc, char** argv)
       // The dialog is cancelled: Kodi reloads its stored settings, with no delivery.
       set("recording_pre_offset_minutes", "1");
     }
-    if (saved)
+    if (paddingMode == "moved_held")
+    {
+      std::atomic<int> restarts{0};
+      g_afterSet = RedeliverAfterEachWrite(pvr, restarts);
+      pvr->RequestSettingsRedelivery();
+      sleep_ms(1500);
+      int n = 0;
+      A()->GetChannelsAmount(I(), &n);
+      long w0 = ms();
+      while (restarts.load() == 0 && ms() - w0 < 5000)
+        sleep_ms(50);
+      g_afterSet = nullptr;
+      INFO("settings_redelivery '%s', %d restart(s) asked for", stored("settings_redelivery").c_str(), restarts.load());
+      if (restarts.load() == 0)
+        FAIL("the port saved during construction was never delivered, so it never asked for a restart");
+    }
+    else if (saved)
     {
       // What RequestSettingsRedelivery()'s write makes Kodi do once the instance is registered: deliver every setting
       // again, in settings.xml order, now to this instance (addon.cpp SetSetting() -> OnAddonSettingChanged()).
@@ -2298,7 +2349,7 @@ int main(int argc, char** argv)
     }
     ctl("api_hang=0&api_delay_ms=0");
     INFO("server answering again");
-    if (paddingMode == "moved")
+    if (paddingMode == "moved" || paddingMode == "moved_held")
     {
       sleep_ms(2000);
       INFO("the server being left: pre=%d, %d padding PATCH(es)", ServerPre(), PaddingPatches());
@@ -2407,6 +2458,111 @@ int main(int argc, char** argv)
     if (ServerPre() != 1 || PaddingPatches() != 0)
       FAIL("the server the addon left was changed (pre %d, %d PATCH(es))", ServerPre(), PaddingPatches());
     StopSecondFake(fake);
+  }
+  else if (what == "held_writes")
+  {
+    // held_writes 0 [missed|typed]; see the setup above. Plain: the held writes are released at registration, and
+    // must not wait behind the background thread's first channel and guide download (run with a slow fake). missed: a
+    // save came in during construction, so they wait until Kodi asks for the backend's amounts, and a dialog save in
+    // that window delivers the empty key Kodi still stores, which is not an edit. typed: the user enters a key in that
+    // window instead, which must stay, with no stamps for it and nothing written after the restart it asks for.
+    // stored_typed: Kodi has stored that key but not yet delivered it when the held writes run (it saves before it
+    // transfers): the held key must not be written over it, nor the stamps beside it, and the restart comes from the
+    // key's own delivery.
+    const std::string mode = argc > 4 ? argv[4] : "";
+    const std::thread::id creator = std::this_thread::get_id();
+    auto writes = []
+    {
+      std::lock_guard<std::mutex> g(g_setMu);
+      return g_setLog;
+    };
+    // One of Kodi's re-deliveries answering NEED_RESTART would restart the instance for a write of its own, as an
+    // api_key still holding the old key would.
+    std::atomic<int> restarts{0};
+    g_afterSet = RedeliverAfterEachWrite(pvr, restarts);
+    // Long enough for the background thread's first cycle, which must not write before registration either.
+    sleep_ms(1500);
+    if (!writes().empty())
+      FAIL("%zu setting write(s) before the instance was registered, the first '%s'", writes().size(),
+           writes()[0].first.c_str());
+    const std::string host = "http://127.0.0.1:" + std::to_string(g_port);
+    auto done = [&]
+    {
+      return stored("api_key") == "K1" && stored("api_key_host") == host && stored("api_key_username") == "u" &&
+             stored("dispatcharr_is_admin") == "true" && stored("recording_pre_offset_minutes") == "1" &&
+             stored("dispatcharr_timezone_info") == "UTC";
+    };
+    pvr->OnRegistered(!mode.empty());
+    if (!mode.empty())
+    {
+      pvr->RequestSettingsRedelivery();
+      sleep_ms(1500);
+      if (!writes().empty())
+        FAIL("a held write was made before Kodi finished loading the client: '%s'", writes()[0].first.c_str());
+      // A dialog save in this window: Kodi delivers what it stores, the key included.
+      const std::string key = mode == "missed" ? stored("api_key") : "KU";
+      set("api_key", key);
+      if (mode != "stored_typed")
+      {
+        const ADDON_STATUS st = pvr->OnAddonSettingChanged("api_key", kodi::addon::CSettingValue(key));
+        INFO("a save delivering api_key '%s' answered %d", key.c_str(), (int)st);
+        if (mode == "typed" && st != ADDON_STATUS_NEED_RESTART)
+          FAIL("the key the user entered did not ask for a restart");
+        if (mode == "missed" && st == ADDON_STATUS_NEED_RESTART)
+          FAIL("the empty key Kodi still stored was taken for the user's edit");
+      }
+      int n = 0;
+      A()->GetChannelsAmount(I(), &n); // Kodi's GUI info thread, once the PVR manager has loaded the client
+    }
+    long w0 = ms();
+    if (mode == "typed" || mode == "stored_typed")
+    {
+      sleep_ms(3000);
+      INFO("after the user's key: key '%s', stamp '%s', %zu write(s), %d restart(s) asked for",
+           stored("api_key").c_str(), stored("api_key_host").c_str(), writes().size(), restarts.load());
+      if (stored("api_key") != "KU")
+        FAIL("the key the user entered was replaced with '%s'", stored("api_key").c_str());
+      if (!stored("api_key_host").empty())
+        FAIL("the owner stamps were written beside the user's key");
+      if (mode == "typed" && !writes().empty())
+        FAIL("'%s' was written with a restart pending", writes()[0].first.c_str());
+      if (mode == "stored_typed")
+      {
+        // The first held write after the key brings the user's key in; nothing after the restart it asks for.
+        if (restarts.load() != 1)
+          FAIL("%d restart(s) asked for, not the one the user's key brings", restarts.load());
+        if (writes().size() > 1)
+          FAIL("%zu writes, more than the one whose re-delivery brought the user's key in", writes().size());
+        restarts = 0;
+      }
+    }
+    else
+    {
+      // Well inside the background thread's ten-minute cycle, and ahead of its first download (eight seconds a
+      // request with the slow fake).
+      while (!done() && ms() - w0 < 10000)
+        sleep_ms(50);
+      INFO("held writes done %ld ms after their release: key '%s', stamp '%s', admin %s, pre %s, zone '%s'/'%s'",
+           ms() - w0, stored("api_key").c_str(), stored("api_key_host").c_str(), stored("dispatcharr_is_admin").c_str(),
+           stored("recording_pre_offset_minutes").c_str(), stored("dispatcharr_timezone_info").c_str(),
+           stored("recurring_rule_timezone").c_str());
+      if (!done())
+        FAIL("the settings held back during construction were not all written");
+      else if (ms() - w0 > 3000)
+        FAIL("the held writes took %ld ms, behind the background thread's download", ms() - w0);
+    }
+    for (const auto& [id, thread] : writes())
+      if (thread == creator)
+        FAIL("'%s' was written on the thread that created the instance", id.c_str());
+    {
+      std::lock_guard<std::mutex> g(g_setMu);
+      for (const std::string& stampedKey : g_apiKeyAtHostStamp)
+        if (stampedKey != "K1")
+          FAIL("api_key_host was written while the stored key was '%s'", stampedKey.c_str());
+    }
+    if (restarts)
+      FAIL("%d re-delivered setting(s) asked for a restart", restarts.load());
+    g_afterSet = nullptr;
   }
   else if (what == "dtor_busy")
   {

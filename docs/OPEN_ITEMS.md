@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**21 open, 468 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**20 open, 469 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -14,8 +14,6 @@ confirmed. The open ones came from:
   recurring rule on a spring-forward day.
 - One upstream note on Kodi from the 2026-11-16 live check of the settings re-delivery: a GUI deadlock after a PVR
   client restart.
-- One from the 2026-11-24 live check of the DVR padding hand-off: Kodi 22 crashing when the addon restarts after a
-  change of server address.
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
@@ -33,20 +31,21 @@ sweep (eleven findings, all fixed: the release gate, the CI path filter and a `t
 the design question on 2026-11-15, the other seven on 2026-11-16) or from the 2026-11-21 sweep (six read-only reviews
 by area against Dispatcharr 0.34.1's source, fourteen findings, all fixed: the MEDIUM, the five tooling findings, the
 three `timeshift_buffer` findings, the EDL fetch's timeout, the series-rule parser and the glue fake on 2026-11-23, the
-two DVR padding findings on 2026-11-24).
+two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding's live check found was fixed on
+2026-11-24 as well.
 
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 1 |
 | Open: Fix known, not yet done | 0 |
-| Open: Architectural / concurrency | 1 |
+| Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 0 |
 | Open: Release, CI and manual testing | 1 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 11 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 412 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 413 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -106,25 +105,7 @@ None open.
 
 ### Architectural / concurrency
 
-#### Kodi 22 crashes when the addon restarts after a change of server address
-
-**Opened 2026-11-24, from the live check of the DVR padding hand-off (`CLOSED_ITEMS.md`, "Changing the server and the
-DVR padding in one save writes the padding to the server being left"); reproduced on Kodi 22 RC2 (Linux), cause not
-confirmed.** Changing the port in the addon's settings dialog and confirming Kodi's "Needs to restart" prompt made Kodi
-exit with a crash (no backtrace: the Flatpak build has no gdb) about 0.8 s into the new instance, right after its
-API-key check logged "matches the one already held" and before the padding sync's first request. It happened three
-times out of three, with the `Piers` head as well as with the padding branch, and also with a port-only change. A change of the connection
-timeout alone went through the same restart without a crash. A cold Kodi start with the new address in place does not
-crash and writes the same settings. The likely trigger, from reading Kodi's `AddonDll.cpp`: on that address change the
-constructor rewrites the API key's owner stamp (`api_key_host`, which holds host and port), a `SetSettingString()` that
-makes Kodi save the settings and hand them back to the addon, while Kodi's restart of the client (its
-CPVRClient::ReCreate, where CAddonDll's Destroy resets the addon's settings and Create reloads the library) is still
-under way. A timeout
-change does not touch the stamps. Next step: a backtrace (attach the host's gdb with the sandbox as sysroot to a
-Kodi started normally), then defer the stamp write until the instance is registered if that is the cause. A user who
-changes server on Kodi 22 likely sees one crash, and the next start works. Kodi 21.3 does not crash: the same check
-there with the `Omega` build logged the same settings write from the constructor (Kodi's "Calling TransferSettings"
-right after the API-key line) and the new instance carried on.
+None open.
 
 ### Design decision needed
 
@@ -170,7 +151,9 @@ with it, and 0 of 6 when no addon was enabled during startup, so the timing arou
 `EpgContainer.cpp` has the same wait; on Kodi 21.3 the same restart did not hang in 4 runs without the re-delivery code
 and 4 with it, too few to say it cannot. Not this addon's bug; worth reporting to Kodi with the
 three stacks. Nothing here works around it. Seen again on Kodi 22 RC2 on 2026-11-24 (the live check of the DVR
-padding hand-off), once, after a restart for a change of the real-time updates setting, with the same three stacks.
+padding hand-off), once, after a restart for a change of the real-time updates setting, with the same three stacks. And
+once more the same day, in the live check of the fix for the Kodi 22 crash on a change of server address, after the
+second restart for a port change, again with the same three stacks.
 
 #### Dispatcharr gives two overlapping recordings of one programme the same output file
 

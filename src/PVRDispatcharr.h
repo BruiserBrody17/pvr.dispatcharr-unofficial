@@ -32,7 +32,9 @@
 class PVRDispatcharr : public kodi::addon::CInstancePVRClient
 {
 public:
-  explicit PVRDispatcharr(const kodi::addon::IInstanceInfo& instance);
+  // holdSettingsWrites: created by Kodi's CreateInstance() (addon.cpp), so no Kodi setting is written until
+  // OnRegistered() (see m_settingsWritesHeld).
+  explicit PVRDispatcharr(const kodi::addon::IInstanceInfo& instance, bool holdSettingsWrites = false);
   ~PVRDispatcharr() override;
 
   // Called from CAddonDispatcharr::SetSetting() (addon.cpp) -- the
@@ -58,7 +60,8 @@ public:
   // reached no instance while it was being constructed, before it asks for the re-delivery. Settles a DVR padding value
   // the constructor found changed in Kodi's storage (SyncDvrPaddingFromDispatcharr()) that no delivery has settled yet:
   // pushed, or handed off to the next instance when that save also changed a setting that restarts this one, and only
-  // if a save really came in (Kodi's settings dialog may show a value that is never saved).
+  // if a save really came in (Kodi's settings dialog may show a value that is never saved). On the way out it releases
+  // the settings writes the constructor held back (m_settingsWritesHeld), unless a save came in meanwhile.
   void OnRegistered(bool settingsSaveMissed);
 
   // --- General ---
@@ -402,6 +405,21 @@ private:
   // While set, the background thread does not sync the padding from the server: a value the constructor found changed
   // waits for OnRegistered() to settle it.
   std::atomic<bool> m_constructionPaddingUnsettled{false};
+  // Set from construction until the instance is registered, for one Kodi's CreateInstance() creates. Meanwhile nothing
+  // writes a Kodi setting: on Kodi 22 a restart of the client (a change of server, say) runs CreateInstance() while
+  // Kodi holds its PVR clients lock (CPVRClients::StopClient()), and every addon-side write first asks the window
+  // manager whether the settings dialog is open, under the GUI's graphics lock. The GUI thread, holding that lock, can
+  // be waiting for the clients lock, and the kernel's deadlock check on those mutexes aborted Kodi
+  // (docs/CLOSED_ITEMS.md, "Kodi 22 crashes when the addon restarts after a change of server address"). Each held write
+  // reports its sync as not done, and ReleaseHeldSettingsWrites() runs them again: from OnRegistered(), or, when a save
+  // came in during construction, from RequestSettingsRedelivery() once Kodi has finished loading the client.
+  std::atomic<bool> m_settingsWritesHeld{false};
+  // Writes held back (m_settingsWritesHeld). A new API key: what Kodi stored when it was held back, possibly nothing at
+  // all, so that Kodi delivering that back is not read as the user's edit, and so the held write does not replace a key
+  // the user entered meanwhile (ClassifyApiKeyDeliveryWhileHeld(), DecideHeldApiKeyStoreAction()). Guarded by
+  // m_lastAppliedApiKeyMutex. And api_key_host/api_key_username for this instance's owner.
+  std::optional<std::string> m_apiKeyStoredWhenHeld;
+  std::atomic<bool> m_ownerStampsOwed{false};
   // Numbers a padding edit (BeginPaddingEdit()) and pushes it on a tracked thread; a failed push is parked for
   // RetryDeferredServerSyncs(). For an edit delivered by Kodi, one saved during construction, and a handed-off one.
   void StartPaddingPush(bool isPre, int value);
@@ -411,6 +429,9 @@ private:
   // being left or hold a password being corrected, but handed off to the next one (PaddingHandoff.h), and the padding
   // is no longer synced from this instance's server, which would write that server's value over the user's.
   std::atomic<bool> m_restartPending{false};
+  // Set only where OnAddonSettingChanged() answers NEED_RESTART, so Kodi has really been asked; m_restartPending is
+  // also set by OnRegistered() when it only expects the restart, from a save that is yet to be delivered.
+  std::atomic<bool> m_restartRequested{false};
   // Guards m_paddingHandoff: OnRegistered() (CreateInstance()'s thread) and OnAddonSettingChanged() can both write it.
   std::mutex m_paddingHandoffMutex;
   dispatcharr::PaddingHandoff m_paddingHandoff;
@@ -728,6 +749,23 @@ private:
   // SetSettingString() below), persists the new key so a later restart of
   // this install doesn't immediately invalidate it again.
   void PersistApiKeyIfChanged(const std::string& keyBefore);
+  // Writes `key` to the api_key setting and reads it back (see m_apiKeyStoredAfterDroppedWrite).
+  void StoreApiKeySetting(const std::string& key);
+  // Writes the API key and owner stamps the constructor held back (m_apiKeyStoredWhenHeld, m_ownerStampsOwed), before
+  // any other write RunSettingsSyncs() makes.
+  void WriteHeldApiKeySettings();
+  // The syncs that write Kodi settings, retried until they have worked: the held API key and stamps, the zone, then
+  // RetryDeferredServerSyncs(). Run by the background thread each cycle and once when the held writes are released.
+  std::mutex m_settingsSyncMutex;
+  void RunSettingsSyncs();
+  // No Kodi setting is written while the instance's writes are held (m_settingsWritesHeld) or once it is being replaced
+  // (m_restartPending, shutdown): Kodi's restart job holds its PVR clients lock while it destroys the instance and
+  // joins its threads, and on Kodi 22 a write then waits for the GUI lock, held by a GUI thread waiting for the clients
+  // lock. Every write site checks it, and a blocked sync reports itself not done; the next instance does it.
+  bool SettingsWritesBlocked() const;
+  // Ends m_settingsWritesHeld and runs RunSettingsSyncs() on a tracked thread, so the held writes do not wait behind
+  // the background thread's first channel and guide download.
+  void ReleaseHeldSettingsWrites();
   // Writes api_key_host/api_key_username from this instance's owner stamps where the stored values differ. Called with
   // every real key change (PersistApiKeyIfChanged()) and wherever ObtainApiKey() confirms the key for a changed owner
   // (the constructor, OpenRecordedStream()), since that key is often the one already held.

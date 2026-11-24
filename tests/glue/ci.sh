@@ -113,6 +113,10 @@ run "PVR: guide redirect to FTP"   BIN=pvr_harness T=60 CTL="epg_redirect=ftp" -
 run "PVR: owner stamps, address form changed" BIN=pvr_harness T=60 -- owner_stamps
 run "PVR: owner stamps, confirmed on a recording open" BIN=pvr_harness T=120 CTL="api_down=1" -- owner_stamps 8000 late
 run "PVR: owner stamps, new key on a recording open" BIN=pvr_harness T=120 CTL="api_down=1&require_key=K2" -- owner_stamps 8000 late newkey
+run "PVR: settings written only after registration" BIN=pvr_harness T=60 CTL="channels_slow_ms=8000&epg_slow_ms=8000" -- held_writes
+run "PVR: held settings wait for Kodi after a missed save" BIN=pvr_harness T=60 -- held_writes 0 missed
+run "PVR: held API key leaves a key the user entered" BIN=pvr_harness T=60 -- held_writes 0 typed
+run "PVR: held API key leaves a key Kodi stored first" BIN=pvr_harness T=60 -- held_writes 0 stored_typed
 run "PVR: M3U refresh event"       BIN=pvr_harness T=60 -- refresh_events
 run "PVR: server offset vs table"   BIN=pvr_harness T=60 -- offset_cross_check
 run "PVR surface: threads"       BIN=pvr_harness T=180 -- surface 6000
@@ -122,6 +126,7 @@ run "PVR: settings delivered again after construction" BIN=pvr_harness T=60 -- s
 run "PVR: padding saved during construction, slow server" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 20000 reachable
 run "PVR: padding saved during construction, server not answering" BIN=pvr_harness T=150 TMO=5 -- padding_ctor 120000 hang
 run "PVR: padding and server saved during construction" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 0 moved
+run "PVR: padding and server saved during a held construction" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 0 moved_held
 run "PVR: padding saved again right after construction" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 20000 early
 run "PVR: padding changed during construction, never saved" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 10000 unsaved
 run "PVR: stale padding, no save during construction" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 10000 nosave
