@@ -124,6 +124,7 @@ add_executable(pvr_dispatcharr_tests
   test_catchup_session_cache.cpp
   test_catchup_session_request.cpp
   test_padding_push.cpp
+  test_padding_handoff.cpp
   ${DISPATCHARR_SRC_DIR}/XmlTvParser.cpp
   ${DISPATCHARR_SRC_DIR}/TimeZoneUtil.cpp
   ${DISPATCHARR_SRC_DIR}/EpgTagUtil.cpp

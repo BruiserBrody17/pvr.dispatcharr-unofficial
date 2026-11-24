@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -490,4 +491,22 @@ TEST_CASE("a parked edit's own sequence is what a later success compares against
   ApplyDirectPaddingPushResult(s, true, 5, first, false);
   REQUIRE(s.pre.has_value());
   CHECK(*s.pre == 6);
+}
+
+TEST_CASE("the startup sync shows the server's padding unless the user saved one during construction", "[PaddingPush]")
+{
+  // Outside construction there is no baseline: Kodi follows the server.
+  CHECK(DecidePaddingSyncSide(1, 1, std::nullopt) == PaddingSyncSide::kLeave);
+  CHECK(DecidePaddingSyncSide(1, 9, std::nullopt) == PaddingSyncSide::kWriteServer);
+  // At construction, a stale Kodi value that has not moved since the constructor began is replaced too.
+  CHECK(DecidePaddingSyncSide(1, 9, 9) == PaddingSyncSide::kWriteServer);
+  CHECK(DecidePaddingSyncSide(1, 1, 1) == PaddingSyncSide::kLeave);
+  // One that moved was saved by the user meanwhile, even when it now equals the server's value or is 0.
+  CHECK(DecidePaddingSyncSide(1, 7, 1) == PaddingSyncSide::kUserEdit);
+  CHECK(DecidePaddingSyncSide(7, 7, 1) == PaddingSyncSide::kUserEdit);
+  CHECK(DecidePaddingSyncSide(1, 0, 1) == PaddingSyncSide::kUserEdit);
+  // An unreadable setting (the caller's -1) is never an edit, whatever the baseline was read as.
+  CHECK(DecidePaddingSyncSide(1, -1, 0) == PaddingSyncSide::kWriteServer);
+  CHECK(DecidePaddingSyncSide(1, -1, -1) == PaddingSyncSide::kWriteServer);
+  CHECK(DecidePaddingSyncSide(1, -1, std::nullopt) == PaddingSyncSide::kWriteServer);
 }

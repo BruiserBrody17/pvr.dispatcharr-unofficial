@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**22 open, 466 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**21 open, 468 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -14,15 +14,11 @@ confirmed. The open ones came from:
   recurring rule on a spring-forward day.
 - One upstream note on Kodi from the 2026-11-16 live check of the settings re-delivery: a GUI deadlock after a PVR
   client restart.
+- One from the 2026-11-24 live check of the DVR padding hand-off: Kodi 22 crashing when the addon restarts after a
+  change of server address.
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Two from the 2026-11-21 bug-hunting sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
-  each finding checked against the code before it was filed), both LOW, in "Fix known"; its one MEDIUM (a cold open of
-  an in-progress recording blocking while segment probes hang) and its five "Tooling" findings were fixed on
-  2026-11-23, and the same day its three `timeshift_buffer` findings (the disable race, the README's segment deletion
-  and settings reaching every worker), the EDL fetch's timeout, the series-rule parser's two 0.34 rules and the glue
-  fake's manifest route answer.
 - Eleven from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
   against the code), in a section of their own at the end of the list; nine more (the three CI test-speed items, the
   `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day.
@@ -30,24 +26,27 @@ confirmed. The open ones came from:
 Nothing is left from the 2026-10-18 read-only audit of the whole project (28 findings), from the 2026-10-23 sweep
 (five read-only reviews by area, 17 findings, the last fixed on 2026-11-04), from the 2026-10-24 sweep
 (one reviewer over the whole project, seven findings), from the 2026-10-31 sweep (eleven findings: nine fixed, two
-closed without a change, the last on 2026-11-04 by keeping a recording's 20 s retry budget) or from the 2026-11-10
+closed without a change, the last on 2026-11-04 by keeping a recording's 20 s retry budget), from the 2026-11-10
 sweep (eleven findings, all fixed: the release gate, the CI path filter and a `timeshift_buffer` regression on
-2026-11-10, the addon's three, the glue fake and the `BRANCHES.md` table on 2026-11-12) or from the 2026-11-14 sweep
+2026-11-10, the addon's three, the glue fake and the `BRANCHES.md` table on 2026-11-12), from the 2026-11-14 sweep
 (six read-only reviews by area, seventeen findings, all fixed: the documentation and tooling findings, the MEDIUM and
-the design question on 2026-11-15, the other seven on 2026-11-16).
+the design question on 2026-11-15, the other seven on 2026-11-16) or from the 2026-11-21 sweep (six read-only reviews
+by area against Dispatcharr 0.34.1's source, fourteen findings, all fixed: the MEDIUM, the five tooling findings, the
+three `timeshift_buffer` findings, the EDL fetch's timeout, the series-rule parser and the glue fake on 2026-11-23, the
+two DVR padding findings on 2026-11-24).
 
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 1 |
-| Open: Fix known, not yet done | 2 |
-| Open: Architectural / concurrency | 0 |
+| Open: Fix known, not yet done | 0 |
+| Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 0 |
 | Open: Release, CI and manual testing | 1 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 11 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 410 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 412 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -103,37 +102,27 @@ own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparin
 
 ### Fix known, not yet done
 
-#### A DVR padding edit saved while the instance is being constructed is still lost
-
-**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, reproduced in the glue harness.** The fix for
-CLOSED_ITEMS' "A settings save delivered while the PVR instance is still being constructed is dropped" relies on Kodi
-re-delivering the stored value, but for padding the constructor has already overwritten or absorbed the user's edit by
-then. Server reachable: the save (pre 1 -> 7) lands before `SyncDvrPaddingFromDispatcharr()` reads Kodi's setting, the
-sync writes the server's 1 back, and the re-delivery delivers 1 (a no-op). Server not answering (the case the fix was
-built for): the sync fails, `m_lastApplied*` is seeded from Kodi's storage, which already holds 7, so the re-delivery of
-7 compares equal and nothing is pushed or parked; once the server answers, the background retry of
-`SyncDvrPaddingFromDispatcharr()` writes the server's 1 over it. The fix works only when the save lands after the sync's
-read. A `pvr_harness` scenario emulating Kodi's re-delivery after registration fails both ways (stored and server pre
-end at 1); its control, saving after construction, passes. Fix: in `CAddonDispatcharr::SetSetting()`, capture padding
-values delivered during construction and, after registration, replay them as user edits (`BeginPaddingEdit()`, push,
-write back to Kodi's storage) instead of relying on the re-delivery.
-
-#### Changing the server and the DVR padding in one save writes the padding to the server being left
-
-**Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, the first half reproduced in the glue harness, the
-second by the same mechanism as the entry above.** One dialog save changes `host` from server A to server B and
-`recording_pre_offset_minutes` to 7. Kodi delivers every setting to the old instance before it acts on
-`ADDON_STATUS_NEED_RESTART` (`TransferSettings()` handles the status after its loop), so `OnAddonSettingChanged()`'s
-padding branch pushes 7 through `m_client`, still server A. After the restart the new instance's constructor sync reads
-B's value and overwrites Kodi's 7: an unintended change on the old server, none on the new one, and the user's edit
-silently reverted. Related to, but not the same as, CLOSED_ITEMS' "Failed DVR-padding push isn't retried on restart".
-Fix: once a connection setting has changed in this instance's life, do not push padding; keep it as a pending edit
-(for example in a hidden setting) that the next instance pushes to the new server before, or instead of, syncing from
-it.
+None open.
 
 ### Architectural / concurrency
 
-None open.
+#### Kodi 22 crashes when the addon restarts after a change of server address
+
+**Opened 2026-11-24, from the live check of the DVR padding hand-off (`CLOSED_ITEMS.md`, "Changing the server and the
+DVR padding in one save writes the padding to the server being left"); reproduced on Kodi 22 RC2 (Linux), cause not
+confirmed.** Changing the port in the addon's settings dialog and confirming Kodi's "Needs to restart" prompt made Kodi
+exit with a crash (no backtrace: the Flatpak build has no gdb) about 0.8 s into the new instance, right after its
+API-key check logged "matches the one already held" and before the padding sync's first request. It happened three
+times out of three, with the `Piers` head as well as with the padding branch, and also with a port-only change. A change of the connection
+timeout alone went through the same restart without a crash. A cold Kodi start with the new address in place does not
+crash and writes the same settings. The likely trigger, from reading Kodi's `AddonDll.cpp`: on that address change the
+constructor rewrites the API key's owner stamp (`api_key_host`, which holds host and port), a `SetSettingString()` that
+makes Kodi save the settings and hand them back to the addon, while Kodi's restart of the client (its
+CPVRClient::ReCreate, where CAddonDll's Destroy resets the addon's settings and Create reloads the library) is still
+under way. A timeout
+change does not touch the stamps. Next step: a backtrace (attach the host's gdb with the sandbox as sysroot to a
+Kodi started normally), then defer the stamp write until the instance is registered if that is the cause. A user who
+changes server on Kodi 22 likely sees one crash, and the next start works. Kodi 21 not checked yet.
 
 ### Design decision needed
 
@@ -178,7 +167,8 @@ an ordinary settings save answered with NEED_RESTART hung it in 2 of 6 runs with
 with it, and 0 of 6 when no addon was enabled during startup, so the timing around it matters. Kodi 21's
 `EpgContainer.cpp` has the same wait; on Kodi 21.3 the same restart did not hang in 4 runs without the re-delivery code
 and 4 with it, too few to say it cannot. Not this addon's bug; worth reporting to Kodi with the
-three stacks. Nothing here works around it.
+three stacks. Nothing here works around it. Seen again on Kodi 22 RC2 on 2026-11-24 (the live check of the DVR
+padding hand-off), once, after a restart for a change of the real-time updates setting, with the same three stacks.
 
 #### Dispatcharr gives two overlapping recordings of one programme the same output file
 

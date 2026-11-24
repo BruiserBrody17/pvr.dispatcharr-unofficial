@@ -119,6 +119,15 @@ run "PVR surface: threads"       BIN=pvr_harness T=180 -- surface 6000
 run "PVR: an exception inside an override" BIN=pvr_harness T=60 -- escaped_exception
 run "PVR: an exception in the constructor" BIN=pvr_harness T=60 -- escaped_exception_ctor
 run "PVR: settings delivered again after construction" BIN=pvr_harness T=60 -- settings_redelivery
+run "PVR: padding saved during construction, slow server" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 20000 reachable
+run "PVR: padding saved during construction, server not answering" BIN=pvr_harness T=150 TMO=5 -- padding_ctor 120000 hang
+run "PVR: padding and server saved during construction" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 0 moved
+run "PVR: padding saved again right after construction" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 20000 early
+run "PVR: padding changed during construction, never saved" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 10000 unsaved
+run "PVR: stale padding, no save during construction" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 10000 nosave
+run "PVR: no padding stored, no save during construction" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 10000 unset
+run "PVR: server and padding changed in one save" BIN=pvr_harness T=60 -- host_and_padding 0
+run "PVR: server and padding changed in one save, restart a minute later" BIN=pvr_harness T=150 -- host_and_padding 0 late
 run "PVR: connection, healthy"    BIN=pvr_harness T=60 -- connection_state 4000 connected
 run "PVR: connection, rejected"   BIN=pvr_harness T=60 CTL="login_status=401" -- connection_state 4000 denied
 run "PVR: connection, throttled"  BIN=pvr_harness T=60 CTL="login_status=429" -- connection_state 4000 ""

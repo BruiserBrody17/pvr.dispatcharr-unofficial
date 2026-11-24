@@ -48,8 +48,17 @@ public:
         return ADDON_STATUS_UNKNOWN;
       }
       hdl = pvr;
-      // A save that came in meanwhile reached no instance (SettingsDuringConstruction.h). Started here, after the
+      // A save that came in meanwhile reached no instance (SettingsDuringConstruction.h). Settled here, after the
       // instance is registered, so the re-delivery reaches it; never fails CreateInstance(), the instance is fine.
+      // Each on its own, so a failure settling the padding does not keep a connection change from being applied.
+      try
+      {
+        pvr->OnRegistered(redeliver);
+      }
+      catch (...)
+      {
+        LogEscaped("settling a DVR padding change saved during construction");
+      }
       if (redeliver)
       {
         try

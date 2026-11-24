@@ -18,6 +18,13 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <arpa/inet.h>
+#include <csignal>
+#include <cstdlib>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 void InitKodiStub();
 KODI_ADDON_INSTANCE_STRUCT* MakePvrInstanceStruct();
@@ -74,11 +81,11 @@ static size_t sinkcb(char* p, size_t s, size_t n, void* u)
   ((std::string*)u)->append(p, s * n);
   return s * n;
 }
-static std::string http(const std::string& path)
+static std::string http(const std::string& path, int port = 0)
 {
   CURL* c = curl_easy_init();
   std::string out;
-  std::string url = "http://127.0.0.1:" + std::to_string(g_port) + path;
+  std::string url = "http://127.0.0.1:" + std::to_string(port ? port : g_port) + path;
   curl_easy_setopt(c, CURLOPT_URL, url.c_str());
   curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, sinkcb);
   curl_easy_setopt(c, CURLOPT_WRITEDATA, &out);
@@ -95,6 +102,80 @@ static void set(const std::string& k, const std::string& v)
 {
   std::lock_guard<std::mutex> g(g_setMu);
   g_settings[k] = v;
+}
+
+static std::string stored(const char* key)
+{
+  std::lock_guard<std::mutex> g(g_setMu);
+  return g_settings[key];
+}
+
+// The DVR padding scenarios: a fake's pre padding, and how many padding PATCHes it has had.
+static int ServerPre(int port = 0)
+{
+  auto j = nlohmann::json::parse(http("/api/core/settings/", port), nullptr, false);
+  if (j.is_array())
+    for (auto& row : j)
+      if (row.value("key", "") == "dvr_settings")
+        return row["value"].value("pre_offset_minutes", -1);
+  return -1;
+}
+static int PaddingPatches(int port = 0)
+{
+  const std::string stats = http("/__stats", port);
+  const std::string needle = "\"PATCH /api/core/settings/1/\": ";
+  const size_t at = stats.find(needle);
+  return at == std::string::npos ? 0 : atoi(stats.c_str() + at + needle.size());
+}
+
+// A second fake Dispatcharr, for the scenarios that move the addon to another server: started from this binary's own
+// tree, on a port the OS has just confirmed is free. Holds pre 1 and post 2, like the first.
+struct SecondFake
+{
+  int port = 0;
+  pid_t pid = -1;
+};
+static SecondFake StartSecondFake(const char* argv0)
+{
+  SecondFake fake;
+  {
+    int sock = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in sa{};
+    sa.sin_family = AF_INET;
+    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t len = sizeof(sa);
+    bind(sock, (sockaddr*)&sa, sizeof(sa));
+    getsockname(sock, (sockaddr*)&sa, &len);
+    fake.port = ntohs(sa.sin_port);
+    close(sock);
+  }
+  char exe[4096] = {};
+  if (!realpath(argv0, exe))
+  {
+    FAIL("cannot resolve %s", argv0);
+    return fake;
+  }
+  const std::string script =
+      std::string(exe).substr(0, std::string(exe).rfind("/build-glue/")) + "/tests/glue/fake_dispatcharr.py";
+  fake.pid = fork();
+  if (fake.pid == 0)
+  {
+    execlp("python3", "python3", script.c_str(), std::to_string(fake.port).c_str(), (char*)nullptr);
+    _exit(127);
+  }
+  for (int i = 0; i < 50 && ServerPre(fake.port) < 0; ++i)
+    sleep_ms(100);
+  INFO("second server on port %d, padding pre=%d", fake.port, ServerPre(fake.port));
+  return fake;
+}
+static void StopSecondFake(SecondFake& fake)
+{
+  if (fake.pid > 0)
+  {
+    kill(fake.pid, SIGTERM);
+    waitpid(fake.pid, nullptr, 0);
+  }
+  fake.pid = -1;
 }
 
 static const AddonInstance_PVR* I()
@@ -389,6 +470,50 @@ int main(int argc, char** argv)
     ctl("seed_huge_ids=1");
   if (what == "connection_resend")
     g_connDrop = true;
+  // padding_ctor <ms> <mode>: the user's padding save (pre 1 to 7) lands while the instance is being constructed
+  // (SAVE_AT_MS after the start, default 1500), so Kodi stores the value and delivers it to no instance (addon.cpp's
+  // m_instances is still empty); CreateInstance()'s OnRegistered() call and Kodi's re-delivery are emulated after it.
+  //   reachable  the server answers slowly. hang: not at all until the constructor is done.
+  //   moved      the same save also moves the addon to a second server (a port change), so the padding is the next
+  //              instance's to push.
+  //   early      a newer save (8) is delivered right after registration, before CreateInstance()'s OnRegistered()
+  //              call: it settles the side, and 7 is never pushed after it.
+  //   unsaved    the value changes but no save comes in (a settings dialog still open, then cancelled): no push.
+  //   nosave     the control: no change, Kodi's stored value is stale, so the server's must win, with no push.
+  //   unset      no change and no stored padding at all (an unreadable setting), which must not be pushed either.
+  std::thread paddingSaver;
+  const std::string paddingMode = argc > 4 ? argv[4] : "hang";
+  SecondFake secondFake;
+  if (what == "padding_ctor" && paddingMode == "moved")
+    secondFake = StartSecondFake(argv[0]);
+  if (what == "padding_ctor")
+  {
+    if (paddingMode != "unset")
+    {
+      set("recording_pre_offset_minutes", paddingMode == "nosave" ? "9" : "1"); // the server holds 1
+      set("recording_post_offset_minutes", "2");
+    }
+    ctl(paddingMode == "hang" ? "api_hang=1" : "api_delay_ms=1000");
+    if (paddingMode != "nosave" && paddingMode != "unset")
+      paddingSaver = std::thread(
+          [&secondFake]
+          {
+            sleep_ms(getenv("SAVE_AT_MS") ? atoi(getenv("SAVE_AT_MS")) : 1500);
+            if (secondFake.port)
+              set("port", std::to_string(secondFake.port));
+            set("recording_pre_offset_minutes", "7");
+            INFO("recording_pre_offset_minutes=7 during construction");
+          });
+  }
+  // host_and_padding [late]: see the scenario. late: the server is down while the constructor runs, so the padding was
+  // never synced from it, and the background thread would sync it while the restart is pending.
+  if (what == "host_and_padding")
+  {
+    set("recording_pre_offset_minutes", "1"); // what the server holds, synced at an earlier start
+    set("recording_post_offset_minutes", "2");
+    if (argc > 4 && std::string(argv[4]) == "late")
+      ctl("api_down=1");
+  }
   KODI_ADDON_INSTANCE_STRUCT* inst = MakePvrInstanceStruct();
   long c0 = ms();
   PVRDispatcharr* pvr;
@@ -2138,6 +2263,150 @@ int main(int argc, char** argv)
       FAIL("destroying the instance waited out its re-delivery (%ld ms)", ms() - dd0);
     if (!written().empty())
       FAIL("a destroyed instance's re-delivery wrote the setting");
+  }
+  else if (what == "padding_ctor")
+  {
+    if (paddingSaver.joinable())
+      paddingSaver.join();
+    INFO("after construction: stored pre=%s post=%s", stored("recording_pre_offset_minutes").c_str(),
+         stored("recording_post_offset_minutes").c_str());
+    const bool saved =
+        paddingMode == "reachable" || paddingMode == "hang" || paddingMode == "moved" || paddingMode == "early";
+    if (paddingMode == "early")
+    {
+      set("recording_pre_offset_minutes", "8");
+      pvr->OnAddonSettingChanged("recording_pre_offset_minutes", kodi::addon::CSettingValue("8"));
+    }
+    // CreateInstance() once the instance is registered: whether a save reached no instance during construction.
+    pvr->OnRegistered(saved);
+    if (paddingMode == "unsaved")
+    {
+      // The dialog is cancelled: Kodi reloads its stored settings, with no delivery.
+      set("recording_pre_offset_minutes", "1");
+    }
+    if (saved)
+    {
+      // What RequestSettingsRedelivery()'s write makes Kodi do once the instance is registered: deliver every setting
+      // again, in settings.xml order, now to this instance (addon.cpp SetSetting() -> OnAddonSettingChanged()).
+      const ADDON_STATUS st = pvr->OnAddonSettingChanged("port", kodi::addon::CSettingValue(stored("port")));
+      if (paddingMode == "moved" && st != ADDON_STATUS_NEED_RESTART)
+        FAIL("the port saved during construction did not ask for a restart");
+      pvr->OnAddonSettingChanged("recording_pre_offset_minutes",
+                                 kodi::addon::CSettingValue(stored("recording_pre_offset_minutes")));
+      pvr->OnAddonSettingChanged("recording_post_offset_minutes",
+                                 kodi::addon::CSettingValue(stored("recording_post_offset_minutes")));
+    }
+    ctl("api_hang=0&api_delay_ms=0");
+    INFO("server answering again");
+    if (paddingMode == "moved")
+    {
+      sleep_ms(2000);
+      INFO("the server being left: pre=%d, %d padding PATCH(es)", ServerPre(), PaddingPatches());
+      if (ServerPre() != 1 || PaddingPatches() != 0)
+        FAIL("the server being left was changed (pre %d, %d PATCH(es))", ServerPre(), PaddingPatches());
+      // Kodi's restart for the NEED_RESTART: a new instance, which now reads the new port.
+      delete pvr;
+      inst = MakePvrInstanceStruct();
+      {
+        kodi::addon::IInstanceInfo info(inst);
+        pvr = new PVRDispatcharr(info);
+      }
+      pvr->OnRegistered(false);
+      long w0 = ms();
+      while (ServerPre(secondFake.port) != 7 && ms() - w0 < 10000)
+        sleep_ms(200);
+      INFO("after the restart: new server pre=%d, old server pre=%d, Kodi's setting %s", ServerPre(secondFake.port),
+           ServerPre(), stored("recording_pre_offset_minutes").c_str());
+      if (ServerPre(secondFake.port) != 7)
+        FAIL("the padding saved with the move never reached the new server");
+      if (stored("recording_pre_offset_minutes") != "7")
+        FAIL("Kodi's padding setting was reverted to %s", stored("recording_pre_offset_minutes").c_str());
+      if (ServerPre() != 1 || PaddingPatches() != 0)
+        FAIL("the server left was changed (pre %d, %d PATCH(es))", ServerPre(), PaddingPatches());
+      StopSecondFake(secondFake);
+    }
+    else
+    {
+      const bool noEdit = !saved;
+      const int want = noEdit ? 1 : paddingMode == "early" ? 8 : 7;
+      long w0 = ms();
+      while (ms() - w0 < dur)
+      {
+        sleep_ms(2000);
+        if (ServerPre() == want && stored("recording_pre_offset_minutes") == std::to_string(want))
+          break;
+      }
+      INFO("after %ld ms: server pre=%d, stored pre=%s, %d padding PATCH(es)", ms() - w0, ServerPre(),
+           stored("recording_pre_offset_minutes").c_str(), PaddingPatches());
+      if (noEdit)
+      {
+        if (stored("recording_pre_offset_minutes") != "1")
+          FAIL("Kodi's padding was not replaced by the server's (Kodi's setting %s)",
+               stored("recording_pre_offset_minutes").c_str());
+        if (PaddingPatches() != 0 || ServerPre() != 1)
+          FAIL("a padding nobody saved was pushed (%d PATCH(es), server %d)", PaddingPatches(), ServerPre());
+      }
+      else
+      {
+        if (ServerPre() != want)
+          FAIL("the padding saved never reached the server (server %d, not %d; Kodi's setting now %s)", ServerPre(),
+               want, stored("recording_pre_offset_minutes").c_str());
+        if (stored("recording_pre_offset_minutes") != std::to_string(want))
+          FAIL("Kodi's padding setting was reverted to %s", stored("recording_pre_offset_minutes").c_str());
+        // One push for the one edit: Kodi's re-delivery finds it already applied.
+        if ((paddingMode == "reachable" || paddingMode == "early") && PaddingPatches() != 1)
+          FAIL("%d padding PATCH(es) for one edit", PaddingPatches());
+      }
+    }
+  }
+  else if (what == "host_and_padding")
+  {
+    // One dialog save that moves the addon to another server and changes the padding. Kodi delivers every setting, in
+    // settings.xml order (the connection settings first), to the instance still connected to the server being left,
+    // then restarts it for the NEED_RESTART once the user has dismissed its dialog. The padding belongs on the new
+    // server, and the old one keeps its own.
+    const bool late = argc > 4 && std::string(argv[4]) == "late";
+    if (late)
+    {
+      ctl("api_down=0");
+      INFO("the first server is back; its padding was never synced");
+    }
+    SecondFake fake = StartSecondFake(argv[0]);
+    sleep_ms(1500);
+    set("port", std::to_string(fake.port));
+    set("recording_pre_offset_minutes", "7");
+    ADDON_STATUS st = pvr->OnAddonSettingChanged("port", kodi::addon::CSettingValue(std::to_string(fake.port)));
+    INFO("port delivery answered %d (NEED_RESTART is %d)", (int)st, (int)ADDON_STATUS_NEED_RESTART);
+    if (st != ADDON_STATUS_NEED_RESTART)
+      FAIL("the port change did not ask for a restart");
+    pvr->OnAddonSettingChanged("recording_pre_offset_minutes", kodi::addon::CSettingValue("7"));
+    // late: past the background thread's next cycle (a minute after its failed first one), which used to sync the
+    // first server's padding over Kodi's 7 while the restart dialog was still up.
+    sleep_ms(late ? 75000 : 2000);
+    INFO("the server being left: pre=%d, %d padding PATCH(es); Kodi's setting %s", ServerPre(), PaddingPatches(),
+         stored("recording_pre_offset_minutes").c_str());
+    if (ServerPre() != 1 || PaddingPatches() != 0)
+      FAIL("the server being left was changed (pre %d, %d PATCH(es))", ServerPre(), PaddingPatches());
+    // Kodi's restart for the NEED_RESTART: a new instance, which now reads the new port.
+    delete pvr;
+    inst = MakePvrInstanceStruct();
+    {
+      kodi::addon::IInstanceInfo info(inst);
+      pvr = new PVRDispatcharr(info);
+    }
+    pvr->OnRegistered(false);
+    long w0 = ms();
+    while (ServerPre(fake.port) != 7 && ms() - w0 < 10000)
+      sleep_ms(200);
+    INFO("after the restart: new server pre=%d, old server pre=%d, Kodi's setting %s", ServerPre(fake.port),
+         ServerPre(), stored("recording_pre_offset_minutes").c_str());
+    if (ServerPre(fake.port) != 7)
+      FAIL("the padding edit never reached the new server");
+    if (stored("recording_pre_offset_minutes") != "7")
+      FAIL("Kodi's padding setting was reverted to %s", stored("recording_pre_offset_minutes").c_str());
+    if (ServerPre() != 1 || PaddingPatches() != 0)
+      FAIL("the server the addon left was changed (pre %d, %d PATCH(es))", ServerPre(), PaddingPatches());
+    StopSecondFake(fake);
   }
   else if (what == "dtor_busy")
   {

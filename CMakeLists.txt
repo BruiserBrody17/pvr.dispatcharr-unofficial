@@ -126,6 +126,7 @@ set(DISPATCHARR_HEADERS
     src/CatchupSessionCache.h
     src/CatchupSessionRequest.h
     src/ChannelLineupChange.h
+    src/PaddingHandoff.h
     src/PaddingPush.h
     src/SegmentFetchFailure.h
     src/TimeUtil.h

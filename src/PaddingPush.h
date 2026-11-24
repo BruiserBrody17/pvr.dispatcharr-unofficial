@@ -124,6 +124,29 @@ inline bool IsSafeToSyncPaddingFromServer(const PendingPaddingPush& state, uint6
   return !state.HasPending() && state.inFlightEdits == 0 && state.nextSeq == nextSeqAtStart;
 }
 
+// What a sync from Dispatcharr does with one side of the padding: `server` is Dispatcharr's value, `stored` Kodi's
+// setting just before the write. At construction `storedAtConstruction` is Kodi's setting as the constructor began: a
+// save made while the instance was being constructed reaches no instance (SettingsDuringConstruction.h), so Kodi's
+// setting having moved since is the only sign of the user's edit, and writing the server's value over it would undo
+// it (docs/CLOSED_ITEMS.md, "A DVR padding edit saved while the instance is being constructed is still lost"). Outside
+// construction there is no such baseline: an edit reaches OnAddonSettingChanged() and is guarded by
+// IsSafeToSyncPaddingFromServer() instead.
+enum class PaddingSyncSide
+{
+  kLeave,       // Kodi already shows the server's value
+  kWriteServer, // show the server's value in Kodi
+  kUserEdit,    // keep Kodi's value: changed during construction, settled once the instance is registered
+};
+
+// A negative `stored` is a setting that could not be read (the caller's default; settings.xml allows 0 and up), and is
+// never taken for an edit: pushing it would put a nonsense padding on the server.
+inline PaddingSyncSide DecidePaddingSyncSide(int server, int stored, std::optional<int> storedAtConstruction)
+{
+  if (storedAtConstruction && stored >= 0 && stored != *storedAtConstruction)
+    return PaddingSyncSide::kUserEdit;
+  return stored == server ? PaddingSyncSide::kLeave : PaddingSyncSide::kWriteServer;
+}
+
 enum class PaddingRetryOutcome
 {
   kSent,       // the retry landed; whatever it sent is no longer pending

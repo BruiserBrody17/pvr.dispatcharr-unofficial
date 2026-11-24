@@ -28,6 +28,10 @@ compare against.
   shows a spinner for the whole connection timeout (30 seconds by default) before it plays. The recording now starts
   after about 5 seconds at most, without its commercial markers that time; a server that is not busy answers in well
   under a second, as before.
+- A change to **Recording padding: start early** or **stop late** is no longer lost when it is saved while the addon
+  is still starting, or saved together with a setting that restarts the addon (the server, the account or its
+  password). A padding change saved together with a change of server used to be written to the server being left. It
+  now goes to the new one once the addon has restarted.
 - A series rule in **Contains** or **Search** mode whose title has an unclosed `(`, or a quoted phrase next to other
   words (`"late news" tonight`), now groups recordings the way Dispatcharr 0.34 schedules them.
 
