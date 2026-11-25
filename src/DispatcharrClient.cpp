@@ -124,7 +124,8 @@ constexpr const char* kRecordingEdlPluginRunPath = "/api/plugins/plugins/recordi
 
 // Stream tuning shared by the live-timeshift and in-progress recording paths, which handle the same situations the
 // same way. One definition each, so the two paths cannot drift apart.
-// The shortest gap between two manifest/playlist refreshes that were not forced (dispatcharr::ShouldThrottleRefresh()).
+// The shortest gap between two manifest/playlist refreshes that were not forced (dispatcharr::ShouldThrottleRefresh());
+// an in-progress recording read well behind its tail waits longer (dispatcharr::ChooseInProgressRefreshInterval()).
 constexpr std::chrono::milliseconds kMinRefreshInterval{500};
 // The pause between polls while a reader waits at the tail for more data.
 constexpr int kCatchUpSleepMs = 250;
@@ -2925,12 +2926,14 @@ bool DispatcharrClient::RefreshInProgressRecordingManifest(InProgressRecordingSt
 
   // Throttle for the same reason as RefreshLiveManifest(): a tight
   // catch-up-loop/demux-read cycle can call this far more often than the
-  // recording could possibly have grown.
+  // recording could possibly have grown. Unlike the live tail, a reader can be
+  // hours behind this one, where a refresh learns nothing its next read needs
+  // (dispatcharr::ChooseInProgressRefreshInterval()).
   auto now = std::chrono::steady_clock::now();
-  // The throttle check itself lives in dispatcharr::ShouldThrottleRefresh()
-  // (Staleness.h) so it's unit-testable standalone -- see that function's
-  // own comment.
-  if (ShouldThrottleRefresh(force, st.lastManifestFetch, now, kMinRefreshInterval))
+  const auto refreshInterval = ChooseInProgressRefreshInterval(st.position, st.totalBytes, st.totalDurationMs,
+                                                               std::max(st.lastSeekTime, st.lastSegmentNotFoundTime),
+                                                               st.segmentsPendingMerge, now, kMinRefreshInterval);
+  if (ShouldThrottleRefresh(force, st.lastManifestFetch, now, refreshInterval))
     return true;
   // On the attempt, as in RefreshLiveManifest(): a 5xx or 429 on the lookup or the playlist would otherwise let every
   // poll through while the server is failing. contentGone above still ends a recording that is gone for good.
@@ -3271,6 +3274,7 @@ bool DispatcharrClient::RefreshInProgressRecordingManifest(InProgressRecordingSt
     info.timeOffsetMs = offsets.timeOffsetMs;
     st.segments.push_back(std::move(info));
   }
+  st.segmentsPendingMerge = mergedCount < pending.size();
   size_t newSegmentsProbed = mergedCount;
   size_t newSegmentsProbeFailed = failedProbeCount;
   // A probe is a HEAD on a `.ts` URL, which refreshes the server's viewer
@@ -3848,6 +3852,9 @@ int DispatcharrClient::ReadInProgressRecordingStreamImpl(InProgressRecordingStre
         // lookup and the playlist missing confirms it.
         if (outcome == InProgressSegmentOutcome::kSegmentNotFound)
         {
+          // Keeps the short interval however far behind the tail this read is: the gone check has to come before
+          // RecordPermanentReadFailure() below ends the stream (dispatcharr::ChooseInProgressRefreshInterval()).
+          st.lastSegmentNotFoundTime = std::chrono::steady_clock::now();
           std::string refreshError;
           stateLock.unlock();
           RefreshInProgressRecordingManifest(st, /*force=*/false, refreshError);

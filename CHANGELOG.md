@@ -19,6 +19,9 @@ compare against.
 - Loading the TV guide needs less memory (about one guide's size less at its peak, which matters for a large guide on
   a 32-bit device), and replacing a large guide no longer holds up a channel change or the guide screen for the
   moment it took to free the old one (up to a few hundred milliseconds for a very large guide).
+- Watching a recording that is still in progress from well behind its live end asks the server for the recording's
+  progress every 5 seconds instead of twice a second. Near the live end, and just after a seek, nothing changes; far
+  behind, the total length Kodi shows can lag by a few seconds.
 
 ### Fixed
 

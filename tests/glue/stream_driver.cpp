@@ -1745,7 +1745,9 @@ static void ip_cascade(DispatcharrClient& cl)
     expect += seg_size(s2);
   long t1 = ms();
   int64_t len = 0;
-  while (ms() - t1 < 10000)
+  // 3 s, not more: the merge takes about a second, and a 5 s refresh interval for a reader at the start (the
+  // unmerged-segments case of dispatcharr::ChooseInProgressRefreshInterval() gone) lands it at about 10 s.
+  while (ms() - t1 < 3000)
   {
     len = cl.GetRecordedStreamLength(sid);
     if (len >= expect)
@@ -2613,6 +2615,69 @@ static void ip_two_share(DispatcharrClient& cl)
   expect_all_closed(cl);
 }
 
+// A reader well behind the tail of an in-progress recording, polled the way Kodi polls GetStreamTimes(): the refresh
+// waits the longer interval there (dispatcharr::ChooseInProgressRefreshInterval()), yet the length still grows; after
+// a seek to near the tail it is back to the short one, and a 404 far behind still gets its refresh in time. Before the
+// interval depended on the distance, the polled phase cost 46 requests (23 refreshes of a lookup and a playlist); with
+// it 4.
+static void ip_far_poll(DispatcharrClient& cl)
+{
+  // 300 segments of 2 s: ten minutes of backlog, far more than the near-tail band.
+  ctl("ip_seg_ms=2000&ip_reset=600");
+  OpenStream a;
+  if (!open_stream(cl, 7, a))
+    return;
+  const int64_t lengthBefore = cl.GetRecordedStreamLength(a.sid);
+  const long farMs = 12000;
+  const long far = drive_streams(cl, {&a}, 7, farMs, false);
+  const int64_t lengthAfter = cl.GetRecordedStreamLength(a.sid);
+  // Close to the tail: the seek is clamped one segment short of it.
+  cl.SeekRecordedStream(a.sid, lengthAfter, SEEK_SET);
+  const long nearMs = 6000;
+  const long near = drive_streams(cl, {&a}, 7, nearMs, false);
+  INFO("far-behind poll: %ld manifest requests in %ld ms (length %lld -> %lld), then %ld in %ld ms near the tail", far,
+       farMs, (long long)lengthBefore, (long long)lengthAfter, near, nearMs);
+  // Every 5 s: at most three refreshes of two requests in 12 s, with one of margin.
+  if (far > 8)
+    FAIL("a reader far behind the tail cost %ld manifest requests in %ld ms", far, farMs);
+  if (lengthAfter <= lengthBefore)
+    FAIL("the length did not grow while the reader was far behind (%lld -> %lld)", (long long)lengthBefore,
+         (long long)lengthAfter);
+  // Every 500 ms near the tail: about 24 requests in 6 s.
+  if (near < 16)
+    FAIL("near the tail the stream made only %ld manifest requests in %ld ms", near, nearMs);
+
+  // Far behind again, past the seek's short window, and the recording is deleted: the read's 404 must still get its
+  // refresh promptly, so the stream ends as gone (0, no message) before RecordPermanentReadFailure()'s 3 s run ends it
+  // with "can't be read". The segment cache holds the one segment being read, so the read starts past it.
+  cl.SeekRecordedStream(a.sid, 0, SEEK_SET);
+  drive_streams(cl, {&a}, 7, 4000, false);
+  cl.SeekRecordedStream(a.sid, lengthAfter / 2, SEEK_SET);
+  drive_streams(cl, {&a}, 7, 3500, false);
+  ctl("ip_state=deleted");
+  const long notifiesBefore = g_notifyCount;
+  std::vector<uint8_t> buf(16384);
+  const long readStart = ms();
+  int last = -1;
+  while (ms() - readStart < 15000)
+  {
+    last = cl.ReadRecordedStream(a.sid, buf.data(), (unsigned)buf.size());
+    if (last == 0)
+      break;
+    sleep_ms(last < 0 ? 100 : 0);
+  }
+  const long notified = g_notifyCount - notifiesBefore;
+  INFO("deleted while far behind: read answered %d after %ld ms, %ld notification(s)", last, ms() - readStart,
+       notified);
+  if (last != 0)
+    FAIL("a deleted recording's stream did not end (last read %d)", last);
+  if (notified != 0)
+    FAIL("a deleted recording ended with a notification (%s), not as gone", g_lastNotify.c_str());
+  ctl("ip_state=");
+  cl.CloseRecordedStream(a.sid);
+  expect_all_closed(cl);
+}
+
 // Two streams of one in-progress recording that disagree about one segment (the 2026-11-10 sweep): A gives up on
 // segment K and merges it as a zero-byte placeholder after UnprobeableSegment.h's 30 s wait; B, opened while A waits,
 // sizes K itself once it recovers, since it never takes another stream's placeholder (SegmentSizesKnownToCache()). From
@@ -3126,6 +3191,8 @@ int main(int argc, char** argv)
       ip_open_while_playing(*cl);
     else if (what == "ip_two_share")
       ip_two_share(*cl);
+    else if (what == "ip_far_poll")
+      ip_far_poll(*cl);
     else if (what == "ip_finished_reopen")
       ip_finished_reopen(*cl);
     else if (what == "ip_cache_diverge")

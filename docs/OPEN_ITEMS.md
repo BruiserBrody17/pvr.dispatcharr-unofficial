@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**17 open, 472 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**16 open, 473 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -17,11 +17,11 @@ confirmed. The open ones came from:
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Eight from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
+- Seven from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
   against the code), in a section of their own at the end of the list; nine more (the three CI test-speed items, the
   `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day, and the startup's
   repeated reads, the recording refresh's second recordings fetch and the buffer plugin's rebuilt manifest
-  on 2026-11-24.
+  on 2026-11-24, and the in-progress recording's refresh interval far behind its tail on 2026-11-25.
 
 Nothing is left from the 2026-10-18 read-only audit of the whole project (28 findings), from the 2026-10-23 sweep
 (five read-only reviews by area, 17 findings, the last fixed on 2026-11-04), from the 2026-10-24 sweep
@@ -46,8 +46,8 @@ two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding'
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 8 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 416 |
+| Open: Refactoring and optimization | 7 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 417 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -264,7 +264,7 @@ Proposals, not bugs, from the 2026-11-22 refactoring and optimization sweep: fiv
 (DispatcharrClient; PVRDispatcharr and WebSocketClient; the other `src/` modules and the Catch2 suite;
 `timeshift_buffer`; `recording_edl`, `tools/`, the glue harness's scaffolding, CI and the addon metadata), each
 proposal checked against the code before it was filed. The low-risk entries that needed no live check are all fixed;
-what is left is three that save server or Redis round trips on the untested side and each need one, then five grouping
+what is left is two that save server or Redis round trips on the untested side and each need one, then five grouping
 the structural, behaviour-preserving refactors by area. Measurements are from out-of-tree builds on one Linux machine.
 Considered and rejected there: a pool of reused curl handles for short requests (a free list of easy handles each
 keeping its own connection cache, outside the shared cache that crashed: 0.15 ms saved per request on loopback, medium
@@ -284,15 +284,6 @@ Proposal: hand the state already read to the CAS as its first attempt (a lost CA
 only where used, and cache the Redis-to-monotonic clock offset per process with a re-sync every few seconds (the arithmetic
 a pure function). Prototype counted against a fake Redis: manifest poll 7 round trips to 3, segment read 4 to 2;
 the clock cache notices a step of the Redis host's clock up to one sync interval late.
-
-#### In-progress recording playback re-fetches the lookup and the whole playlist up to twice a second
-
-**Opened 2026-11-22; round trips, medium risk, needs a live check.** `RefreshInProgressRecordingManifest()` is
-throttled to 500 ms regardless of where the viewer is, so `GetStreamTimes()` polls refetch the recording lookup and
-the append-only playlist (about 95 KB three hours in) even an hour behind the tail, where nothing learned affects the
-next read. Proposal: a pure interval function beside `ShouldThrottleRefresh()`, 500 ms near the tail or just after a
-seek and several seconds otherwise, forced refreshes unchanged. Cost: the reported duration and "finished" lag by up
-to the longer interval when far behind; the OSD timeline and Stop need a live check.
 
 #### `timeshift_buffer`'s file server answers HTTP/1.0, so every live read is a new connection
 

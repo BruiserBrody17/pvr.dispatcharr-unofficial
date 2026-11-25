@@ -1625,8 +1625,15 @@ private:
     // When `finished` was first held back for want of an #EXT-X-ENDLIST --
     // see dispatcharr::GateFinishedOnEndList().
     std::optional<std::chrono::steady_clock::time_point> endListWaitingSince;
-    // When the last refresh was attempted, whether or not it succeeded: the 500 ms throttle's clock.
+    // When the last refresh was attempted, whether or not it succeeded: the throttle's clock (500 ms near the tail,
+    // longer well behind it, see dispatcharr::ChooseInProgressRefreshInterval()).
     std::chrono::steady_clock::time_point lastManifestFetch{};
+    // When a segment read last came back 404: the refresh that follows keeps the short interval, see
+    // dispatcharr::ChooseInProgressRefreshInterval().
+    std::chrono::steady_clock::time_point lastSegmentNotFoundTime{};
+    // Whether the last refresh that reached the merge left listed segments unmerged, see
+    // dispatcharr::ChooseInProgressRefreshInterval().
+    bool segmentsPendingMerge = false;
     // When the last lookup-and-playlist fetch this stream used began, its own or one shared by another stream of the
     // recording (m_inProgressManifestSnapshots) -- see dispatcharr::CanReuseSharedInProgressManifest().
     std::chrono::steady_clock::time_point lastAppliedManifestStartedAt{};

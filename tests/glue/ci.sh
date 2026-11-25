@@ -96,6 +96,7 @@ run "two in-progress recordings"  TMO=30 T=120 -- ip_two_distinct
 run "completed and in-progress at once" TMO=30 T=120 -- mixed
 run "in-progress stream while another opens" TMO=30 T=120 -- ip_open_while_playing
 run "two in-progress streams share the manifest" TMO=30 T=150 -- ip_two_share
+run "in-progress, reader far behind the tail" TMO=30 T=120 -- ip_far_poll
 run "reopening a just-finished recording" TMO=30 T=120 -- ip_finished_reopen
 run "two in-progress streams disagree on a segment" TMO=30 T=120 -- ip_cache_diverge
 run "close racing reads, four streams" TMO=30 T=120 -- multi_close_race

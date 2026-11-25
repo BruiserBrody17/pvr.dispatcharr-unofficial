@@ -108,6 +108,112 @@ TEST_CASE("ShouldThrottleRefresh does not throttle exactly at the interval bound
 }
 
 // ---------------------------------------------------------------------
+// ChooseInProgressRefreshInterval
+// ---------------------------------------------------------------------
+
+namespace
+{
+constexpr auto kNear = std::chrono::milliseconds(500);
+// 3 hours recorded, 10 GB: one millisecond of content is about 925 bytes.
+constexpr int64_t kTotalBytes = 10'000'000'000;
+constexpr int64_t kTotalMs = 3LL * 60 * 60 * 1000;
+int64_t BytesForMs(int64_t ms)
+{
+  return static_cast<int64_t>(static_cast<double>(kTotalBytes) * static_cast<double>(ms) /
+                              static_cast<double>(kTotalMs));
+}
+} // namespace
+
+TEST_CASE("ChooseInProgressRefreshInterval keeps the short interval near the tail", "[Staleness]")
+{
+  auto now = std::chrono::steady_clock::now();
+  std::chrono::steady_clock::time_point never;
+  // 10 s of content ahead of the reader.
+  CHECK(ChooseInProgressRefreshInterval(kTotalBytes - BytesForMs(10'000), kTotalBytes, kTotalMs, never, false, now,
+                                        kNear) == kNear);
+  // At the tail exactly, and past it (a reader waiting for more).
+  CHECK(ChooseInProgressRefreshInterval(kTotalBytes, kTotalBytes, kTotalMs, never, false, now, kNear) == kNear);
+  CHECK(ChooseInProgressRefreshInterval(kTotalBytes + 1, kTotalBytes, kTotalMs, never, false, now, kNear) == kNear);
+}
+
+TEST_CASE("ChooseInProgressRefreshInterval backs off for a reader well behind the tail", "[Staleness]")
+{
+  auto now = std::chrono::steady_clock::now();
+  std::chrono::steady_clock::time_point never;
+  // An hour behind.
+  CHECK(ChooseInProgressRefreshInterval(kTotalBytes - BytesForMs(3'600'000), kTotalBytes, kTotalMs, never, false, now,
+                                        kNear) == kInProgressFarFromTailRefreshInterval);
+  // From the start of the recording.
+  CHECK(ChooseInProgressRefreshInterval(0, kTotalBytes, kTotalMs, never, false, now, kNear) ==
+        kInProgressFarFromTailRefreshInterval);
+}
+
+TEST_CASE("ChooseInProgressRefreshInterval switches at the near-tail threshold", "[Staleness]")
+{
+  auto now = std::chrono::steady_clock::now();
+  std::chrono::steady_clock::time_point never;
+  const int64_t thresholdMs = kInProgressNearTailContent.count();
+  CHECK(ChooseInProgressRefreshInterval(kTotalBytes - BytesForMs(thresholdMs - 1'000), kTotalBytes, kTotalMs, never,
+                                        false, now, kNear) == kNear);
+  CHECK(ChooseInProgressRefreshInterval(kTotalBytes - BytesForMs(thresholdMs + 1'000), kTotalBytes, kTotalMs, never,
+                                        false, now, kNear) == kInProgressFarFromTailRefreshInterval);
+}
+
+TEST_CASE("ChooseInProgressRefreshInterval keeps the short interval just after a seek or a 404", "[Staleness]")
+{
+  auto now = std::chrono::steady_clock::now();
+  CHECK(ChooseInProgressRefreshInterval(0, kTotalBytes, kTotalMs, now - std::chrono::milliseconds(100), false, now,
+                                        kNear) == kNear);
+  CHECK(ChooseInProgressRefreshInterval(0, kTotalBytes, kTotalMs,
+                                        now - kInProgressPromptRefreshWindow + std::chrono::milliseconds(1), false, now,
+                                        kNear) == kNear);
+  // Once the window has passed, the distance from the tail decides again.
+  CHECK(ChooseInProgressRefreshInterval(0, kTotalBytes, kTotalMs, now - kInProgressPromptRefreshWindow, false, now,
+                                        kNear) == kInProgressFarFromTailRefreshInterval);
+}
+
+TEST_CASE("ChooseInProgressRefreshInterval's constants keep their margins", "[Staleness]")
+{
+  // A 404 renews the prompt window, so Kodi's retries of a failed read keep the short interval for as long as they
+  // last, and the refresh that tells a gone recording apart comes within it, before RecordPermanentReadFailure()'s
+  // span. That the far interval is longer than the span is the hazard, not a margin, so it is not asserted here; the
+  // glue harness's ip_far_poll guards the outcome.
+  STATIC_REQUIRE(kInProgressPromptRefreshWindow > kNear);
+  // Several far intervals of margin, so a reader at normal speed cannot overtake a tail that is one interval stale.
+  STATIC_REQUIRE(kInProgressNearTailContent >= 4 * kInProgressFarFromTailRefreshInterval);
+}
+
+TEST_CASE("ChooseInProgressRefreshInterval keeps the short interval while listed segments are unmerged", "[Staleness]")
+{
+  // A cold open whose probe of one segment failed merges the segments behind it on the next refresh; until then the
+  // timeline ends early, so that refresh is not held back for a reader at the start (glue scenario ip_cascade).
+  auto now = std::chrono::steady_clock::now();
+  std::chrono::steady_clock::time_point never;
+  CHECK(ChooseInProgressRefreshInterval(0, kTotalBytes, kTotalMs, never, /*segmentsPendingMerge=*/true, now, kNear) ==
+        kNear);
+}
+
+TEST_CASE("ChooseInProgressRefreshInterval keeps the short interval while nothing is known", "[Staleness]")
+{
+  auto now = std::chrono::steady_clock::now();
+  std::chrono::steady_clock::time_point never;
+  CHECK(ChooseInProgressRefreshInterval(0, 0, 0, never, false, now, kNear) == kNear);
+  CHECK(ChooseInProgressRefreshInterval(0, kTotalBytes, 0, never, false, now, kNear) == kNear);
+}
+
+TEST_CASE("ChooseInProgressRefreshInterval does not overflow on a day-long recording", "[Staleness]")
+{
+  auto now = std::chrono::steady_clock::now();
+  std::chrono::steady_clock::time_point never;
+  // 200 GB over 24 hours: bytes times milliseconds is about 1.7e19, past int64_t.
+  const int64_t bytes = 200'000'000'000;
+  const int64_t ms = 24LL * 60 * 60 * 1000;
+  CHECK(ChooseInProgressRefreshInterval(0, bytes, ms, never, false, now, kNear) ==
+        kInProgressFarFromTailRefreshInterval);
+  CHECK(ChooseInProgressRefreshInterval(bytes - bytes / ms * 1'000, bytes, ms, never, false, now, kNear) == kNear);
+}
+
+// ---------------------------------------------------------------------
 // ShouldFetchChannels
 // ---------------------------------------------------------------------
 
