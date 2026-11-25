@@ -6,6 +6,105 @@
 
 ### Fixed
 
+#### `timeshift_buffer`: an unchanged manifest is rebuilt and re-serialized on every poll
+
+**Opened 2026-11-22; optimization, measured.** On the warm path (playlist mtime and size unchanged)
+`_get_live_manifest()` still rebuilds the segment dicts and `_serve_manifest()` serializes them: 2.6 ms per poll at
+the default 1,800 segments, 13-16 ms at the 7,200 cap, and a live-edge viewer polls two to three times a second.
+Proposal: keep the built list and the encoded body in the `_manifest_cache` entry, recomputing only `ended` on a hit;
+extract the offsets loop as a pure function. A larger option, an `ETag`/304 answer to skip the 239-965 KiB body,
+changes the protocol on both sides.
+
+**Fixed 2026-11-24 in `timeshift_buffer` 0.8.20 (unreleased), as proposed.** The cache entry keeps the segment list a
+manifest answers with (`_SegmentList`, built by the pure `_manifest_offsets()`) and its totals, in place of the table
+of sizes it was rebuilt from on every poll. A warm hit re-stats the newest segment as before and returns the stored list
+as it is when its size holds; a size that changed gives a new list with only the last entry and the byte total
+adjusted (`_with_newest_segment_resized()`), stored for the next call, and a newest segment gone is left out of that
+answer only (`_without_newest_segment()`). `ended` is still worked out on every call. The file server serializes the
+list once and keeps the JSON with it, and `_encode_manifest_answer()` splices it into the rest of each answer, so an
+unchanged manifest is not serialized again either. Lists are never changed once built, as other requests may be
+answering with them. The `ETag`/304 option was left out (both sides would change). Measured with the plugin loaded
+outside Dispatcharr over 1,800 and 7,200 real segment files: a warm poll, manifest and body, 3.3 ms to 0.08 ms and
+13.3 ms to 0.72 ms, the body decoding to the same JSON (the segment list now comes last, the size unchanged). The cost is memory: a cache entry is about 1 MB at the defaults and 4.4 MB at the
+7,200 cap, against 0.4 and 1.8 MB, so the 16-entry bound per worker went from about 28 MB to about 71 MB in the worst
+case (about 4 MB with four watched buffers at the defaults); the bound was kept, as the setting allows 64 buffers.
+Unit tests and mutation checks are in `docs/TEST_COVERAGE.md` (`timeshift_buffer`).
+
+**Confirmed live 2026-11-24** on a throwaway all-in-one Dispatcharr 0.34.1 in Docker on the Kodi VM (the lab server
+untouched): the plugin from this change installed through Dispatcharr's import, one channel on a paced test stream,
+and Kodi 22 RC2 in Server-side mode with the `Piers` build. The channel played at normal speed about 6 s behind live;
+paused 20 s, it held while the buffer grew; resumed and sought back, it played on behind live; no plugin error in
+Dispatcharr's log. The manifest route, called as the addon calls it with the buffer's token, answered with the spliced
+body (the segment list last), 92 segments whose offsets and totals add up, `ended` false, in 5 to 9 ms. The stack, its
+volume and image were removed afterwards.
+
+#### Every recording refresh cycle fetches the recordings list and the recurring rules twice
+
+**Opened 2026-11-22; round trips, needs a live check.** Every `recording_refresh_minutes` the worker's
+`RenewRecurringRules()` GETs the recurring rules and the recordings, then invalidates both caches, and Kodi's
+`GetTimers()`/`GetRecordings()` fetch them again. `ShouldRenewRecurringRule()` reads the recordings only in its last
+step, reached about once per rule per 15 days. Proposal, in two steps: a pure renewal-due predicate and a recordings
+fetch only when a rule is due or adoption is pending (5 requests per cycle to 4); optionally, the worker fills the
+caches and hands them to the renewal (to 3, cache timing on the untested side). A view-only DVR account's 403 on the
+rules could also skip the fetch.
+
+**Fixed 2026-11-24, the first step.** `IsRecurringRuleRenewalDue()` (`RecurringRuleRenewal.h`) is the part of
+`ShouldRenewRecurringRule()` that needs no recordings, and `RenewRecurringRules()` fetches the recordings only when some
+rule is due or the one-time adoption of existing rules is pending. Otherwise Kodi's own `GetRecordings()` after the
+cycle is the one fetch of them: four requests a cycle instead of five. Left as they were: the optional second step (the
+worker filling Kodi's caches for the renewal, its cache timing on the untested side) and skipping the rules for a
+view-only account. Unit tests in `tests/test_recurring_rule_renewal.cpp` and the glue scenario `refresh_fetches` (two CI
+runs), mutation-checked both ways (`docs/TEST_COVERAGE.md`, `RecurringRuleRenewal`).
+
+**Confirmed live 2026-11-24 on Kodi 22 RC2 (Linux)**, counting requests through a forwarder on the VM over four minutes
+of one-minute refresh cycles, with the adoption already done. With this change each of the four cycles made exactly
+four requests: the worker's GET of the recurring rules, then Kodi's own refresh of the rules, the series rules and the
+recordings. The worker's recordings fetch was gone, and Kodi's recordings and timers still refreshed every minute. The
+current `Piers` build made five a cycle, the worker fetching the recordings as well (ten GETs of the recordings and ten
+of the rules in the same window, which also held two refreshes Kodi triggered itself).
+
+The renewal itself, the same day, with a throwaway rule the addon owns (its `[Kodi]` tag), five days from its end, on
+the lab server, the CI build of this change running on the VM, and every other Kodi on the account stopped. At the first
+cycle after the rule appeared the worker fetched the rules, then the recordings, then PATCHed the rule's end date about
+30 days out (through the forwarder, and Kodi logged the renewal). At the next cycle, with nothing due, it fetched only the
+rules. The rule was deleted afterwards and its occurrences went with it. Two earlier tries were spoiled by another Kodi
+on the same account renewing the rule within seconds, before the test build's cycle came round: any client of the addon
+renews an owned rule that is due, which is how it is meant to work.
+
+#### Startup fetches the core settings and the current user three times each
+
+**Opened 2026-11-22; round trips, needs a live check.** `Initialise()`'s five `Sync*FromDispatcharr()` calls GET
+`/api/core/settings/` three times (`FindCoreSettingsRow()`: padding, timezone, global catch-up) and
+`/api/accounts/users/me/` three times (`IsCurrentUserAdmin()`, the per-user catch-up flag, `GetCurrentUserDvrAccess()`),
+each on a new connection, and the two user readers treat a missing `user_level` differently. Proposal: one pure parser
+of the user answer beside `DvrAccessFromAnsweredUserJson()`, one fetch of each endpoint handed to the five syncs (or a
+few-second memo that the padding write's read-modify-write bypasses); `RetryDeferredServerSyncs()` must keep working.
+Saves four startup round trips.
+
+**Fixed 2026-11-24 with the memo.** `DispatcharrClient` keeps its last answer from each endpoint for 30 s
+(`ReusableAnswer.h`, `GetReusableAnswer()`), so the five syncs make one request to each. The background thread's
+first cycle, seconds later, can reuse it too, which only matters for an answer whose content changes within 30 s; its
+later retries come minutes apart and ask again, as does any retry after a failed read, which stores nothing. The padding write's read-modify-write (`SetDvrOffsetMinutesLocked()`) reads
+afresh, as it must merge into what the server holds now, and clears the settings memo after its PATCH, whatever the
+PATCH answered. A read that started before that write cannot store its older answer after it (the memo's ticket).
+Only a successful answer is stored, so a failed read is not reused. The single pure parser of the user answer was not
+needed for this and was left out: the two readers' handling of a missing `user_level` is unchanged (the admin check
+fails and is retried, the DVR access level falls back to its fail-open level), which matters only for an answer
+without one.
+Unit tests for the memo (`tests/test_reusable_answer.cpp`) and the glue scenario `startup_fetches` (in CI): one GET of
+each endpoint at startup, and one fresh settings read for a padding push. Both mutation-checked (`docs/TEST_COVERAGE.md`,
+`ReusableAnswer`).
+
+**Confirmed live 2026-11-24 on Kodi 22 RC2 (Linux)**, counting requests through a forwarder on the VM, with CI builds.
+- **Cold starts:** the current `Piers` build made three GETs of each endpoint; this change made one of each, on two
+  cold starts in a row.
+- **A padding edit in Kodi's settings:** one fresh GET of the settings, then the PATCH, and the server held the new
+  value.
+- **A start with the server unreachable** (every connection dropped for 40 s): the syncs ran at the first background
+  cycle after it came back, with one GET of each endpoint between them. Nothing from the failed period was reused.
+
+The server's padding was put back through the addon afterwards.
+
 #### A DVR padding edit saved while the instance is being constructed is still lost
 
 **Opened 2026-11-21, from the 2026-11-21 bug-hunting sweep; LOW, reproduced in the glue harness.** The fix for

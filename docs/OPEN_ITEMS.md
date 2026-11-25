@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**20 open, 459 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**17 open, 462 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -17,9 +17,10 @@ confirmed. The open ones came from:
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Eleven from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s code
+- Eight from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s code
   (five read-only reviews by area), in a section of their own at the end of the list; nine more (the three CI
-  test-speed items, the `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day.
+  test-speed items, the `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day,
+  and three more on `Piers` on 2026-11-24, ported here on 2026-11-25.
 
 Nothing is left from the 2026-11-14 bug-hunting sweep, made on `Piers` and checked against `Omega`'s code (sixteen of its
 seventeen findings held here, the seventeenth, a `BRANCHES.md` note, being `Piers` only; all fixed: the documentation and
@@ -45,8 +46,8 @@ findings, the three `timeshift_buffer` findings, the EDL fetch's timeout, the se
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 11 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 404 |
+| Open: Refactoring and optimization | 8 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 407 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 45 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -266,26 +267,6 @@ incident history), splitting `timeshift_buffer/plugin.py` into several files (th
 monkeypatches target the one module and every Omega port would conflict) and trimming comment history wholesale.
 
 
-#### Startup fetches the core settings and the current user three times each
-
-**Opened 2026-11-22; round trips, needs a live check.** `Initialise()`'s five `Sync*FromDispatcharr()` calls GET
-`/api/core/settings/` three times (`FindCoreSettingsRow()`: padding, timezone, global catch-up) and
-`/api/accounts/users/me/` three times (`IsCurrentUserAdmin()`, the per-user catch-up flag, `GetCurrentUserDvrAccess()`),
-each on a new connection, and the two user readers treat a missing `user_level` differently. Proposal: one pure parser
-of the user answer beside `DvrAccessFromAnsweredUserJson()`, one fetch of each endpoint handed to the five syncs (or a
-few-second memo that the padding write's read-modify-write bypasses); `RetryDeferredServerSyncs()` must keep working.
-Saves four startup round trips.
-
-#### Every recording refresh cycle fetches the recordings list and the recurring rules twice
-
-**Opened 2026-11-22; round trips, needs a live check.** Every `recording_refresh_minutes` the worker's
-`RenewRecurringRules()` GETs the recurring rules and the recordings, then invalidates both caches, and Kodi's
-`GetTimers()`/`GetRecordings()` fetch them again. `ShouldRenewRecurringRule()` reads the recordings only in its last
-step, reached about once per rule per 15 days. Proposal, in two steps: a pure renewal-due predicate and a recordings
-fetch only when a rule is due or adoption is pending (5 requests per cycle to 4); optionally, the worker fills the
-caches and hands them to the renewal (to 3, cache timing on the untested side). A view-only DVR account's 403 on the
-rules could also skip the fetch.
-
 #### `timeshift_buffer`: each file-server request re-reads state it already holds and asks Redis for the time
 
 **Opened 2026-11-22; Redis round trips, prototyped, needs a live check.** A manifest-route poll GETs the buffer state
@@ -296,15 +277,6 @@ Proposal: hand the state already read to the CAS as its first attempt (a lost CA
 only where used, and cache the Redis-to-monotonic clock offset per process with a re-sync every few seconds (the arithmetic
 a pure function). Prototype counted against a fake Redis: manifest poll 7 round trips to 3, segment read 4 to 2;
 the clock cache notices a step of the Redis host's clock up to one sync interval late.
-
-#### `timeshift_buffer`: an unchanged manifest is rebuilt and re-serialized on every poll
-
-**Opened 2026-11-22; optimization, measured.** On the warm path (playlist mtime and size unchanged)
-`_get_live_manifest()` still rebuilds the segment dicts and `_serve_manifest()` serializes them: 2.6 ms per poll at
-the default 1,800 segments, 13-16 ms at the 7,200 cap, and a live-edge viewer polls two to three times a second.
-Proposal: keep the built list and the encoded body in the `_manifest_cache` entry, recomputing only `ended` on a hit;
-extract the offsets loop as a pure function. A larger option, an `ETag`/304 answer to skip the 239-965 KiB body,
-changes the protocol on both sides.
 
 #### In-progress recording playback re-fetches the lookup and the whole playlist up to twice a second
 
