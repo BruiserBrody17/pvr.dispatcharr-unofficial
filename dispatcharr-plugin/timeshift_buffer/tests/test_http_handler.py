@@ -941,6 +941,18 @@ def test_the_manifest_route_answers_the_get_live_manifest_poll_as_json(served, p
     assert served.heartbeats == []
 
 
+def test_the_manifest_route_sends_a_built_segment_list_with_its_kept_json(served, polls, monkeypatch):
+    # The answer the real poll gives: a _SegmentList, whose JSON the route encodes once and splices in (0.8.20).
+    segments, total_bytes, total_ms = plugin._manifest_offsets([(3, "a.ts", 100, 2000), (4, "b.ts", 50, 2000)])
+    answer = {"status": "ok", "http_port": 9192, "segments": segments, "total_bytes": total_bytes, "ended": False}
+    monkeypatch.setattr(plugin.Plugin, "_answer_live_manifest_poll", staticmethod(lambda *a, **k: answer))
+    status, headers, body = _request(served, "GET", f"/{_UUID}/manifest.json?token={_TOKEN}")
+    assert status == 200
+    assert int(headers["Content-Length"]) == len(body)
+    assert json.loads(body) == json.loads(json.dumps(answer))
+    assert segments.encoded == json.dumps(list(segments))  # kept for the next poll that answers with this list
+
+
 def test_the_manifest_route_passes_an_error_answer_through_as_200(served, polls, monkeypatch):
     # "not ready" and "fatal" are the plugin's answers, not the transport's: the addon reads them as it reads the
     # action's.

@@ -43,6 +43,13 @@ compare against.
 
 Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
 
+### Changed
+
+- Answering the addon's buffer checks during Server-side playback takes much less of the server's time: a few
+  milliseconds less per check at the default buffer length, and over ten at the longest. The addon checks two or three
+  times a second while you watch near live. The plugin uses up to about 1 MB more memory per watched channel in each
+  of Dispatcharr's worker processes at the defaults, and about 3 MB more at the longest buffer.
+
 ### Fixed
 
 - A channel started in Server-side mode at the moment the plugin was being disabled or deleted could keep recording to
