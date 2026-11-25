@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**20 open, 469 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**19 open, 470 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -17,9 +17,10 @@ confirmed. The open ones came from:
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Eleven from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
+- Ten from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
   against the code), in a section of their own at the end of the list; nine more (the three CI test-speed items, the
-  `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day.
+  `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day, and the startup's
+  repeated settings and user reads on 2026-11-24.
 
 Nothing is left from the 2026-10-18 read-only audit of the whole project (28 findings), from the 2026-10-23 sweep
 (five read-only reviews by area, 17 findings, the last fixed on 2026-11-04), from the 2026-10-24 sweep
@@ -44,8 +45,8 @@ two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding'
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 11 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 413 |
+| Open: Refactoring and optimization | 10 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 414 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -270,16 +271,6 @@ risk for a gain that matters only over HTTPS or a WAN), coalescing the plugin's 
 incident history), splitting `timeshift_buffer/plugin.py` into several files (the loader allows it, but about 800 test
 monkeypatches target the one module and every Omega port would conflict) and trimming comment history wholesale.
 
-
-#### Startup fetches the core settings and the current user three times each
-
-**Opened 2026-11-22; round trips, needs a live check.** `Initialise()`'s five `Sync*FromDispatcharr()` calls GET
-`/api/core/settings/` three times (`FindCoreSettingsRow()`: padding, timezone, global catch-up) and
-`/api/accounts/users/me/` three times (`IsCurrentUserAdmin()`, the per-user catch-up flag, `GetCurrentUserDvrAccess()`),
-each on a new connection, and the two user readers treat a missing `user_level` differently. Proposal: one pure parser
-of the user answer beside `DvrAccessFromAnsweredUserJson()`, one fetch of each endpoint handed to the five syncs (or a
-few-second memo that the padding write's read-modify-write bypasses); `RetryDeferredServerSyncs()` must keep working.
-Saves four startup round trips.
 
 #### Every recording refresh cycle fetches the recordings list and the recurring rules twice
 

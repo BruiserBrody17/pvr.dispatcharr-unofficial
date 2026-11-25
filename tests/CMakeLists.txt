@@ -84,6 +84,7 @@ add_executable(pvr_dispatcharr_tests
   test_web_socket_client.cpp
   test_managed_recurring_rule.cpp
   test_dvr_access.cpp
+  test_reusable_answer.cpp
   test_recording_epg_links.cpp
   test_unprobeable_segment.cpp
   test_recurring_rule_renewal.cpp

@@ -6,6 +6,41 @@
 
 ### Fixed
 
+#### Startup fetches the core settings and the current user three times each
+
+**Opened 2026-11-22; round trips, needs a live check.** `Initialise()`'s five `Sync*FromDispatcharr()` calls GET
+`/api/core/settings/` three times (`FindCoreSettingsRow()`: padding, timezone, global catch-up) and
+`/api/accounts/users/me/` three times (`IsCurrentUserAdmin()`, the per-user catch-up flag, `GetCurrentUserDvrAccess()`),
+each on a new connection, and the two user readers treat a missing `user_level` differently. Proposal: one pure parser
+of the user answer beside `DvrAccessFromAnsweredUserJson()`, one fetch of each endpoint handed to the five syncs (or a
+few-second memo that the padding write's read-modify-write bypasses); `RetryDeferredServerSyncs()` must keep working.
+Saves four startup round trips.
+
+**Fixed 2026-11-24 with the memo.** `DispatcharrClient` keeps its last answer from each endpoint for 30 s
+(`ReusableAnswer.h`, `GetReusableAnswer()`), so the five syncs make one request to each. The background thread's
+first cycle, seconds later, can reuse it too, which only matters for an answer whose content changes within 30 s; its
+later retries come minutes apart and ask again, as does any retry after a failed read, which stores nothing. The padding write's read-modify-write (`SetDvrOffsetMinutesLocked()`) reads
+afresh, as it must merge into what the server holds now, and clears the settings memo after its PATCH, whatever the
+PATCH answered. A read that started before that write cannot store its older answer after it (the memo's ticket).
+Only a successful answer is stored, so a failed read is not reused. The single pure parser of the user answer was not
+needed for this and was left out: the two readers' handling of a missing `user_level` is unchanged (the admin check
+fails and is retried, the DVR access level falls back to its fail-open level), which matters only for an answer
+without one.
+Unit tests for the memo (`tests/test_reusable_answer.cpp`) and the glue scenario `startup_fetches` (in CI): one GET of
+each endpoint at startup, and one fresh settings read for a padding push. Both mutation-checked (`docs/TEST_COVERAGE.md`,
+`ReusableAnswer`).
+
+**Confirmed live 2026-11-24 on Kodi 22 RC2 (Linux)**, counting requests through a forwarder on the VM, with CI builds.
+- **Cold starts:** the current `Piers` build made three GETs of each endpoint; this change made one of each, on two
+  cold starts in a row.
+- **A padding edit in Kodi's settings:** one fresh GET of the settings, then the PATCH, and the server held the new
+  value.
+- **A start with the server unreachable** (every connection dropped for 40 s): the syncs ran at the first background
+  cycle after it came back, with one GET of each endpoint between them. Nothing from the failed period was reused.
+
+The server's padding was put back through the addon afterwards.
+
+
 #### Kodi 22 crashes when the addon restarts after a change of server address
 
 **Opened 2026-11-24, from the live check of the DVR padding hand-off (`CLOSED_ITEMS.md`, "Changing the server and the

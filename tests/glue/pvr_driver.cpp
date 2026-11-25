@@ -2564,6 +2564,42 @@ int main(int argc, char** argv)
       FAIL("%d re-delivered setting(s) asked for a restart", restarts.load());
     g_afterSet = nullptr;
   }
+  else if (what == "startup_fetches")
+  {
+    // The constructor's five syncs read /api/core/settings/ (the padding, the zone, the global catch-up flag) and
+    // /api/accounts/users/me/ (the admin flag, the per-user catch-up flag, the DVR access level): one request each,
+    // the rest answered from DispatcharrClient's reusable answer (ReusableAnswer.h). Also after the background
+    // thread's first cycle, which has nothing left to sync.
+    auto stat = [&](const char* key) -> long
+    {
+      const std::string st = http("/__stats");
+      const std::string k = std::string("\"") + key + "\": ";
+      const size_t at = st.find(k);
+      return at == std::string::npos ? 0 : atol(st.c_str() + at + k.size());
+    };
+    sleep_ms(2000);
+    const long settings = stat("GET /api/core/settings/"), me = stat("GET /api/accounts/users/me/");
+    INFO("startup: %ld GET of the core settings, %ld of the current user", settings, me);
+    if (settings != 1 || me != 1)
+      FAIL("startup fetched the core settings %ld time(s) and the current user %ld time(s), not once each", settings,
+           me);
+    // A padding edit's push reads the settings afresh for its merge rather than from the memo. (That the memo is
+    // dropped after the PATCH is pinned by host_and_padding and padding_ctor moved: without it the new instance's
+    // padding sync reads the answer from before the PATCH and reverts Kodi's setting.)
+    set("recording_pre_offset_minutes", "6");
+    pvr->OnAddonSettingChanged("recording_pre_offset_minutes", kodi::addon::CSettingValue("6"));
+    long w0 = ms();
+    while (PaddingPatches() < 1 && ms() - w0 < 5000)
+      sleep_ms(100);
+    sleep_ms(500);
+    // Counted before ServerPre(), which reads the same endpoint.
+    const long afterPush = stat("GET /api/core/settings/");
+    if (PaddingPatches() != 1 || ServerPre() != 6)
+      FAIL("the padding edit was not pushed (%d PATCH(es), server pre %d)", PaddingPatches(), ServerPre());
+    INFO("after the padding push: %ld GET(s) of the core settings in all", afterPush);
+    if (afterPush != settings + 1)
+      FAIL("the padding push's merge read %ld fresh GET(s) of the core settings, not one", afterPush - settings);
+  }
   else if (what == "dtor_busy")
   {
     // destroy while Kodi-facing calls are idle but the addon's own threads are mid-fetch (slow server)

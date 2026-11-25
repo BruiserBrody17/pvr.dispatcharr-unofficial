@@ -75,6 +75,7 @@
 #include "RecordedStreamRegistry.h"
 #include "RecurringRuleEdit.h"
 #include "RequestTimeout.h"
+#include "ReusableAnswer.h"
 #include "SegmentFetchFailure.h"
 #include "UnprobeableSegment.h"
 
@@ -996,9 +997,9 @@ public:
   // (custom_properties.catchup_enabled) from the same response. Kept as
   // its own separate call rather than an extra out-parameter on
   // IsCurrentUserAdmin() itself, so each function still answers exactly
-  // one question -- the extra round trip is a one-time startup cost, not
-  // a hot path. See IsCatchupEnabledGlobally()'s own comment for the
-  // fail-open convention this matches.
+  // one question; the constructor's calls share one request
+  // (GetReusableAnswer()). See IsCatchupEnabledGlobally()'s own comment for
+  // the fail-open convention this matches.
   bool IsCatchupEnabledForCurrentUser(bool& enabledOut, std::string& error);
 
   // Raw byte-range recording playback, called through the addon's
@@ -1191,8 +1192,21 @@ private:
   // SetDvrOffsetMinutes() (key kDvrSettingsKey) and GetSystemTimeZone()
   // (key kSystemSettingsKey) all need this same lookup, just against
   // different rows of the same /api/core/settings/ list.
+  //
+  // Reuses a recent answer (GetReusableAnswer()) unless reuseRecentAnswer is false, as for the padding write's
+  // read-modify-write, which must merge into what the server holds now.
   bool FindCoreSettingsRow(const std::string& key, int& idOut, nlohmann::json& valueOut, std::string& error,
-                           bool* valueWasObjectOut = nullptr);
+                           bool* valueWasObjectOut = nullptr, bool reuseRecentAnswer = true);
+
+  // GET `path`, or the answer to it stored in `memo` if that is recent enough (ReusableAnswer.h): the constructor's
+  // syncs read /api/core/settings/ and /api/accounts/users/me/ three times each. Only a successful answer is stored.
+  using ReusableJson = dispatcharr::ReusableAnswer<std::shared_ptr<const nlohmann::json>>;
+  bool GetReusableAnswer(const char* path, ReusableJson& memo, nlohmann::json& responseOut, std::string& error,
+                         bool reuseRecentAnswer = true);
+  // Guards the two memos below, never held across a request.
+  std::mutex m_reusableAnswersMutex;
+  ReusableJson m_coreSettingsAnswer{dispatcharr::kReusableAnswerMaxAge};
+  ReusableJson m_currentUserAnswer{dispatcharr::kReusableAnswerMaxAge};
 
   // Shared by GetRecordings() (once per list item) and GetRecordingById()
   // (once, for its single item) so the two never drift apart -- same
