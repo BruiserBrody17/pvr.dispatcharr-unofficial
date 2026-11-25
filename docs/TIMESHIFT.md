@@ -2007,7 +2007,12 @@ is checked cheaply via the playlist file's own `mtime`/`size` (one
   pay for a `stat()` call. Byte/time offsets are still recomputed on
   every call regardless of cache hits -- cheap, in-memory-only
   arithmetic, not themselves cacheable, since they're deliberately
-  window-relative (see this function's own docstring).
+  window-relative (see this function's own docstring). *Update
+  2026-11-24 (`timeshift_buffer` 0.8.20):* no longer so. The list with its
+  offsets is built when the playlist changes and returned as it is while
+  it has not, with its JSON kept for the file server
+  (`docs/CLOSED_ITEMS.md`, "`timeshift_buffer`: an unchanged manifest is
+  rebuilt and re-serialized on every poll").
 
 Being per-worker rather than cross-worker means the benefit depends on
 how consistently Dispatcharr's WSGI layer routes one viewer's repeated

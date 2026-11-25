@@ -3579,6 +3579,22 @@ and the orphan sweep finds a listener an old reaper bound just before its event 
 reverted. The four stop-order tests now expect the second scan, and the manifest route's settings test the new
 fallback. Every new test but the controls fails on 0.8.19.
 
+0.8.20 also: the manifest's segment list is built once per change and reused (`docs/CLOSED_ITEMS.md`, "`timeshift_buffer`:
+an unchanged manifest is rebuilt and re-serialized on every poll"). `_manifest_offsets()` (cumulative offsets and the
+totals, an empty list), `_without_newest_segment()` and `_with_newest_segment_resized()` (each equal to a rebuild of
+the changed list, a new list, the old one left as it was; an empty list unchanged) and `_encode_manifest_answer()` (the
+spliced body decodes to the answer, the segment JSON is kept on the list and reused, plain JSON for any other answer)
+are pure. On a real directory: an unchanged playlist returns the same list object; a newest segment that grew gives a
+new list with the new size and total, stored for the next call; a changed playlist builds a new list; a newest segment
+gone on the fast path is left out of the answer and not stored. The two tests that seed the cache now seed the new
+entry shape. Mutation-checked: rebuilding on every call, not storing a resized list, not keeping the JSON and skipping
+the fast path's newest-segment re-stat each fail at least one test (the last also the existing re-stat tests).
+The manifest route's own test (`tests/test_http_handler.py`) sends a built list through the threaded file server: the
+body decodes to the answer, `Content-Length` matches and the list keeps its JSON; it fails with the route back on plain
+`json.dumps()`, which no other route test notices (they answer with a plain list).
+Measured with a standalone script, not in the suite: a warm poll (manifest and body) went from 3.3 to 0.08 ms at 1,800
+segments and from 13.3 to 0.72 ms at 7,200, the body the same JSON when decoded (the segment list moved last).
+
 ## Tools
 
 ### `tools/tests/`

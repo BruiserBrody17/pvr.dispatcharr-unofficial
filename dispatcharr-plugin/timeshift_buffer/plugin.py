@@ -1164,7 +1164,7 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
                 logger,
                 from_file_server=True,
             )
-            body = json.dumps(answer).encode("utf-8")
+            body = _encode_manifest_answer(answer)
         except Exception:
             logger.exception("timeshift_buffer http: manifest route failed for %s, answering 503", channel_uuid)
             self.send_error(503, "Service unavailable")
@@ -4145,14 +4145,16 @@ def _scrub_orphaned_dirs(storage_path: str, min_age_seconds: int, logger) -> lis
 
 _manifest_cache = {}
 _manifest_cache_lock = threading.Lock()
-# The most channels one worker keeps a cached manifest for. An entry holds a dict of every visible segment
-# (about 400 KB at the defaults), and it is only removed in the worker that tears the buffer down
-# (_delete_buffer_state()), so in every other worker an entry for a channel nobody watches any more stayed
-# for the life of the process: 100 channels surfed was about 40 MB per worker (found by the twelfth
-# hardening sweep); about 1.7 MB at _MAX_VISIBLE_SEGMENTS, which bounds the cache at about 28 MB. A dropped
-# entry only means a cold rebuild on that channel's next call, which is what a
-# worker that never served it does anyway. Well above max_concurrent_buffers (default 4), so a busy server
-# never evicts a buffer that is in use.
+# The most channels one worker keeps a cached manifest for. An entry holds the segment list a manifest answers
+# with, and once the file server has answered with it, its JSON (0.8.20, _SegmentList): about 1 MB at the
+# defaults (1,800 segments) and 4.4 MB at _MAX_VISIBLE_SEGMENTS, measured, against 0.4 and 1.8 MB for the
+# compact table it replaced, which was rebuilt into that list on every poll. It is only removed in the worker
+# that tears the buffer down (_delete_buffer_state()), so in every other worker an entry for a channel nobody
+# watches any more stayed for the life of the process: 100 channels surfed was about 40 MB per worker (found by
+# the twelfth hardening sweep). This bound keeps it at about 17 MB at the defaults and 71 MB if every entry is
+# at _MAX_VISIBLE_SEGMENTS; one entry per watched buffer is the usual case. A dropped entry only means a cold
+# rebuild on that channel's next call, which is what a worker that never served it does anyway. Well above
+# max_concurrent_buffers (default 4), so a busy server never evicts a buffer that is in use.
 _MANIFEST_CACHE_MAX_ENTRIES = 16
 
 
@@ -4163,6 +4165,77 @@ def _remember_manifest(channel_uuid, entry):
     _manifest_cache[channel_uuid] = entry
     while len(_manifest_cache) > _MANIFEST_CACHE_MAX_ENTRIES:
         _manifest_cache.pop(next(iter(_manifest_cache)))
+
+
+class _SegmentList(list):
+    """A manifest's segment list as _get_live_manifest() returns it, built once per change of the buffer and reused
+    unchanged on every poll after (0.8.20; docs/CLOSED_ITEMS.md, "`timeshift_buffer`: an unchanged manifest is rebuilt
+    and re-serialized on every poll"). Never mutated once built: a change builds a new one. `encoded` is its JSON,
+    filled in by the first file-server answer that needs it (_encode_manifest_answer()) and kept with the list, so an
+    unchanged manifest is not serialized again either."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.encoded = None
+
+
+def _manifest_offsets(ordered):
+    """The segment list a manifest answers with, from (sequence, filename, byte_size, duration_ms) tuples in playlist
+    order: each with its cumulative byte and time offsets, plus the two totals. Pure, so it is unit-tested directly."""
+    segments = _SegmentList()
+    cumulative_bytes = 0
+    cumulative_ms = 0
+    for sequence, seg_name, size, duration_ms in ordered:
+        segments.append(
+            {
+                "filename": seg_name,
+                "sequence": sequence,
+                "byte_offset": cumulative_bytes,
+                "byte_size": size,
+                "time_offset_ms": cumulative_ms,
+                "duration_ms": duration_ms,
+            }
+        )
+        cumulative_bytes += size
+        cumulative_ms += duration_ms
+    return segments, cumulative_bytes, cumulative_ms
+
+
+def _without_newest_segment(segments, total_bytes, total_ms):
+    """`segments` (a manifest's _SegmentList) without its last entry, and the two totals to match. The other entries'
+    offsets do not depend on it. Pure, so it is unit-tested directly."""
+    if not segments:
+        return segments, total_bytes, total_ms
+    newest = segments[-1]
+    return _SegmentList(segments[:-1]), total_bytes - newest["byte_size"], total_ms - newest["duration_ms"]
+
+
+def _with_newest_segment_resized(segments, total_bytes, new_size):
+    """`segments` (a manifest's _SegmentList) with its last entry's byte size replaced, and the byte total to match. The
+    last entry's own offset and every other entry depend only on the ones before it. A new list: the old one may be
+    in another request's hands. Pure, so it is unit-tested directly."""
+    newest = segments[-1]
+    resized = _SegmentList(segments[:-1])
+    resized.append({**newest, "byte_size": new_size})
+    return resized, total_bytes - newest["byte_size"] + new_size
+
+
+def _encode_manifest_answer(answer) -> bytes:
+    """A manifest poll's answer as the file server's JSON body. The segment list, nearly all of it, is serialized
+    once per _SegmentList and spliced in after the rest of the answer, which is the part that differs between polls.
+    Any other answer is plain json.dumps(). Pure but for filling in the list's `encoded`, so it is unit-tested
+    directly."""
+    segments = answer.get("segments")
+    if not isinstance(segments, _SegmentList):
+        return json.dumps(answer).encode("utf-8")
+    encoded = segments.encoded
+    if encoded is None:
+        # Two requests may both get here for the same list; they compute the same string.
+        encoded = json.dumps(segments)
+        segments.encoded = encoded
+    rest = {key: value for key, value in answer.items() if key != "segments"}
+    head = json.dumps(rest)
+    return (head[:-1] + (", " if rest else "") + '"segments": ' + encoded + "}").encode("utf-8")
 
 
 def _parse_live_playlist_lines(lines):
@@ -4290,9 +4363,10 @@ def _get_live_manifest(state: dict, logger) -> dict:
     the list), which is stable for the life of the buffer regardless of how
     the visible window slides, and is what a client should key its own
     merged/cumulative table on instead of list position. (Byte/time offsets
-    themselves are always recomputed from the resolved segment list on
-    every call, cache hit or not -- cheap, in-memory-only arithmetic, but
-    not themselves cacheable, precisely because they're window-relative.)"""
+    are window-relative, so they are built for the list as it stands when the
+    playlist changes; while it has not, the list built then is returned as is,
+    along with its JSON once a file-server answer has encoded it -- 0.8.20,
+    _SegmentList.)"""
     channel_uuid = state["channel_uuid"]
     try:
         channel_dir = _channel_dir(state["storage_path"], channel_uuid)
@@ -4432,12 +4506,13 @@ def _get_live_manifest(state: dict, logger) -> dict:
         ):
             # Nothing on disk has changed since our own last read of this
             # exact playlist file -- reuse it outright, no re-parse, not
-            # even a re-read of the (small but non-zero) text file. dict
-            # insertion order is what supplies list order here (guaranteed
-            # since Python 3.7), matching how by_sequence was built below
-            # on the call that populated this cache entry.
+            # even a re-read of the (small but non-zero) text file.
             media_sequence = cached["media_sequence"]
-            ordered = [(seq,) + entry for seq, entry in cached["by_sequence"].items()]
+            # The segment list built when the playlist last changed is returned as it is while the newest entry's
+            # size below holds (0.8.20): nothing else in it can change while the playlist has not.
+            segments = cached["segments"]
+            total_bytes = cached["total_bytes"]
+            total_ms = cached["total_duration_ms"]
 
             # Still re-stat()s the newest (last-listed) entry even on this
             # fast, nothing-changed path -- a real gap found via a
@@ -4455,22 +4530,25 @@ def _get_live_manifest(state: dict, logger) -> dict:
             # Only matters if the underlying cross-process stat()
             # visibility lag this guards against is real (e.g. some
             # network filesystems); costs one extra stat() per call, same
-            # as the other branch already accepts. Updates the cached
-            # entry in place too (same dict object `cached` is), so a
-            # corrected size is what the *next* fast-path hit reuses.
-            if ordered:
-                newest_seq, newest_name, _stale_size, newest_duration_ms = ordered[-1]
+            # as the other branch already accepts. A corrected size is
+            # stored in the cached entry too, so it is what the *next*
+            # fast-path hit reuses.
+            if segments:
+                newest = segments[-1]
                 try:
-                    newest_size = (channel_dir / newest_name).stat().st_size
+                    newest_size = (channel_dir / newest["filename"]).stat().st_size
                 except OSError:
                     # Recycled between being listed and this re-stat --
                     # drop it rather than report a segment that may no
                     # longer exist (same handling the other branch already
-                    # gives its own newest-segment stat failure).
-                    ordered = ordered[:-1]
+                    # gives its own newest-segment stat failure). Not
+                    # stored: the next call re-stats it again, as before.
+                    segments, total_bytes, total_ms = _without_newest_segment(segments, total_bytes, total_ms)
                 else:
-                    ordered[-1] = (newest_seq, newest_name, newest_size, newest_duration_ms)
-                    cached["by_sequence"][newest_seq] = (newest_name, newest_size, newest_duration_ms)
+                    if newest_size != newest["byte_size"]:
+                        segments, total_bytes = _with_newest_segment_resized(segments, total_bytes, newest_size)
+                        cached["segments"] = segments
+                        cached["total_bytes"] = total_bytes
         else:
             # First pass: the (sequence, filename, duration_ms) triples in
             # playlist order, with no segment stat()ed yet -- any carried
@@ -4479,8 +4557,10 @@ def _get_live_manifest(state: dict, logger) -> dict:
             # the newest one.
             media_sequence, parsed = _listed_segments(channel_dir, _listed_limit(state))
 
-            old_by_sequence = cached["by_sequence"] if cached else {}
-            new_by_sequence = {}
+            # What the last build found, by sequence: (filename, byte_size).
+            old_by_sequence = (
+                {seg["sequence"]: (seg["filename"], seg["byte_size"]) for seg in cached["segments"]} if cached else {}
+            )
             ordered = []
             newest_index = len(parsed) - 1
             for idx, (sequence, seg_name, duration_ms) in enumerate(parsed):
@@ -4528,10 +4608,11 @@ def _get_live_manifest(state: dict, logger) -> dict:
                         # above, not from what survives here).
                         continue
 
-                entry = (seg_name, size, duration_ms)
-                new_by_sequence[sequence] = entry
-                ordered.append((sequence,) + entry)
+                ordered.append((sequence, seg_name, size, duration_ms))
 
+            # Byte/time offsets are window-relative (see this function's own docstring), so they are built for the
+            # list as it stands now; an unchanged playlist then reuses them as they are (0.8.20).
+            segments, total_bytes, total_ms = _manifest_offsets(ordered)
             _remember_manifest(
                 channel_uuid,
                 {
@@ -4540,38 +4621,20 @@ def _get_live_manifest(state: dict, logger) -> dict:
                     "playlist_size": playlist_stat.st_size,
                     "earlier_key": earlier_key,
                     "media_sequence": media_sequence,
-                    "by_sequence": new_by_sequence,
+                    "segments": segments,
+                    "total_bytes": total_bytes,
+                    "total_duration_ms": total_ms,
                 },
             )
 
-    if not ordered:
+    if not segments:
         raise RuntimeError("no segments currently available -- the buffer may be too new")
-
-    # Byte/time offsets are always recomputed here, cache hit or not --
-    # cheap, in-memory-only arithmetic, but not themselves cacheable, since
-    # they're window-relative (see this function's own docstring).
-    segments = []
-    cumulative_bytes = 0
-    cumulative_ms = 0
-    for sequence, seg_name, size, duration_ms in ordered:
-        segments.append(
-            {
-                "filename": seg_name,
-                "sequence": sequence,
-                "byte_offset": cumulative_bytes,
-                "byte_size": size,
-                "time_offset_ms": cumulative_ms,
-                "duration_ms": duration_ms,
-            }
-        )
-        cumulative_bytes += size
-        cumulative_ms += duration_ms
 
     return {
         "media_sequence": media_sequence,
         "segments": segments,
-        "total_bytes": cumulative_bytes,
-        "total_duration_ms": cumulative_ms,
+        "total_bytes": total_bytes,
+        "total_duration_ms": total_ms,
         # True once ffmpeg has exited: the manifest is frozen, nothing more will ever be
         # appended. A reader behind the tail can carry on; one at the tail should end.
         "ended": ended,
