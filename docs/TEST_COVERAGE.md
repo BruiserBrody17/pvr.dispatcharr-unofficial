@@ -1518,6 +1518,16 @@ design decision first (it would remove an existing, if accidental,
 protection against the "which rules does this addon actually own"
 ambiguity that function's own comment already documents).
 
+2026-11-24: `IsRecurringRuleRenewalDue()` (`docs/CLOSED_ITEMS.md`, "Every recording refresh cycle fetches the recordings
+list and the recurring rules twice") is the part of `ShouldRenewRecurringRule()` that needs no recordings, so
+`RenewRecurringRules()` fetches them only when some rule is due or the one-time adoption is pending. Tested: due past the
+end date, with no end date, and with less than half the window left, not with half or more; never for a disabled rule
+or one the addon does not own; and, across end dates and enabled states, `ShouldRenewRecurringRule()` equals it with the
+recordings answered and is false with them failed, which is what lets a cycle with no rule due skip them. The wiring is
+the glue scenario `refresh_fetches` (two CI runs, the adoption already done): no GET of the recordings in the start
+pass with no rule due, and one GET and one renewal with an owned rule five days from its end (`seed_due_rule`).
+Mutation-checked: fetching them always fails the first, never the second.
+
 ### `RecurringRuleUtil`
 
 `RecurringRuleUtil` is the pure integer-arithmetic core of

@@ -1796,10 +1796,21 @@ void PVRDispatcharr::RenewRecurringRules()
   if (!m_client.GetRecurringRules(rules, error))
     return;
 
-  std::vector<Recording> recordings;
-  bool haveRecordings = m_client.GetRecordings(recordings, error);
-
   time_t now = time(nullptr);
+  // Only the occurrence checks need the recordings: the renewal's, for a rule that is due, and the one-time adoption's
+  // while it is pending. Otherwise Kodi's own GetRecordings() right after this cycle is the one fetch of them.
+  const bool adoptionPending = !(m_recurringAdoption.known && m_recurringAdoption.done);
+  const bool renewalDue =
+      std::any_of(rules.begin(), rules.end(), [now](const RecurringRule& rule)
+                  { return dispatcharr::IsRecurringRuleRenewalDue(rule, now, kRecurringRuleWindowDays); });
+  std::vector<Recording> recordings;
+  bool haveRecordings = false;
+  if (adoptionPending || renewalDue)
+  {
+    haveRecordings = m_client.GetRecordings(recordings, error);
+    now = time(nullptr);
+  }
+
   // The one-time tagging of rules that predate ownership -- see ManagedRecurringRule.h.
   AdoptExistingRecurringRulesOnce(rules, recordings, haveRecordings, now);
 
