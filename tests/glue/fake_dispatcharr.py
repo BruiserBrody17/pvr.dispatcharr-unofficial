@@ -802,6 +802,21 @@ class H(BaseHTTPRequestHandler):
                                 "description_mode": "contains",
                             }
                         )
+                if k == "seed_due_rule":
+                    # A recurring rule the addon owns with five days left of its window: due for renewal.
+                    today = datetime.datetime.now(datetime.timezone.utc).date()
+                    with DBL:
+                        DB["recurring"][950] = {
+                            "id": 950,
+                            "name": "ZZZ due rule [Kodi]",
+                            "channel": 1,
+                            "enabled": True,
+                            "days_of_week": [0, 1, 2, 3, 4, 5, 6],
+                            "start_time": "03:00:00",
+                            "end_time": "03:30:00",
+                            "start_date": (today - datetime.timedelta(days=25)).isoformat(),
+                            "end_date": (today + datetime.timedelta(days=5)).isoformat(),
+                        }
                 if k == "seed_offset_check":
                     # A recurring rule at 19:30 local and the occurrence the server materialized for it tomorrow at
                     # 11:30 UTC: UTC+8, while the table says UTC+9 for the server's zone. The dates follow the clock

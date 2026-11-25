@@ -8,6 +8,17 @@ namespace dispatcharr
 bool ShouldRenewRecurringRule(const RecurringRule& rule, const std::vector<Recording>& recordings, bool haveRecordings,
                               time_t now, int windowDays, int safetyMarginSeconds)
 {
+  if (!IsRecurringRuleRenewalDue(rule, now, windowDays))
+    return false;
+
+  // Skip a rule with an occurrence currently recording or about to start soon (a
+  // rule PATCH makes Dispatcharr drop and regenerate its future occurrences). If
+  // GetRecordings() itself failed, err toward skipping rather than renewing blind.
+  return !HasActiveOrImminentOccurrence(rule, recordings, haveRecordings, now, safetyMarginSeconds);
+}
+
+bool IsRecurringRuleRenewalDue(const RecurringRule& rule, time_t now, int windowDays)
+{
   if (!rule.enabled)
     return false; // nothing materializes for a disabled rule anyway
 
@@ -30,11 +41,7 @@ bool ShouldRenewRecurringRule(const RecurringRule& rule, const std::vector<Recor
     if (daysLeft >= windowDays / 2)
       return false; // still comfortably inside the window
   }
-
-  // Skip a rule with an occurrence currently recording or about to start soon (a
-  // rule PATCH makes Dispatcharr drop and regenerate its future occurrences). If
-  // GetRecordings() itself failed, err toward skipping rather than renewing blind.
-  return !HasActiveOrImminentOccurrence(rule, recordings, haveRecordings, now, safetyMarginSeconds);
+  return true;
 }
 
 bool ShouldExtendRecurringRuleEndDateOnUpdate(bool wasEnabled, bool enabled, time_t cachedEndDate, time_t now,

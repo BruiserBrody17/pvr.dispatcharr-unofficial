@@ -70,6 +70,13 @@ namespace dispatcharr
 bool ShouldRenewRecurringRule(const RecurringRule& rule, const std::vector<Recording>& recordings, bool haveRecordings,
                               time_t now, int windowDays, int safetyMarginSeconds);
 
+// The part of ShouldRenewRecurringRule() that needs no recordings: an enabled rule this addon owns that has run past
+// its end date, or has less than half its window left. ShouldRenewRecurringRule() is this plus the occurrence check,
+// so RenewRecurringRules() fetches the recordings only when some rule is due (docs/CLOSED_ITEMS.md, "Every recording
+// refresh cycle fetches the recordings list and the recurring rules twice"): almost always none is, a rule coming due
+// about once per 15 days.
+bool IsRecurringRuleRenewalDue(const RecurringRule& rule, time_t now, int windowDays);
+
 // Pure decision core of PVRDispatcharr::UpdateTimer()'s own recurring-rule
 // branch -- whether this edit should also push the rule's end_date
 // forward (via ExtendRecurringRuleEndDate(), alongside whatever else

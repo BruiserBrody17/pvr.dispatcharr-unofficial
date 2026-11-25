@@ -14,7 +14,8 @@ compare against.
 
 ### Changed
 
-- The addon makes four fewer requests to the server when it starts.
+- The addon makes four fewer requests to the server when it starts, and the recordings and timers refresh one fewer
+  each time it runs.
 - Loading the TV guide needs less memory (about one guide's size less at its peak, which matters for a large guide on
   a 32-bit device), and replacing a large guide no longer holds up a channel change or the guide screen for the
   moment it took to free the old one (up to a few hundred milliseconds for a very large guide).

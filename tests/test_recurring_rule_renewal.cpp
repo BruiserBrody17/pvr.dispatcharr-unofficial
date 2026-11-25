@@ -392,3 +392,39 @@ TEST_CASE("the on-update extension uses the same exact half-window boundary", "[
   CHECK_FALSE(ShouldExtendRecurringRuleEndDateOnUpdate(false, true, kNow + half, kNow, kWindowDays));
   CHECK(ShouldExtendRecurringRuleEndDateOnUpdate(false, true, kNow + half - 1, kNow, kWindowDays));
 }
+
+TEST_CASE("IsRecurringRuleRenewalDue: due past the end date or with less than half the window left",
+          "[RecurringRuleRenewal]")
+{
+  CHECK(IsRecurringRuleRenewalDue(MakeRule(1, kNow - 86400), kNow, kWindowDays));
+  CHECK(IsRecurringRuleRenewalDue(MakeRule(1, 0), kNow, kWindowDays)); // no end date: revived like an expired rule
+  CHECK(IsRecurringRuleRenewalDue(MakeRule(1, kNow + 14 * 86400), kNow, kWindowDays));
+  CHECK_FALSE(IsRecurringRuleRenewalDue(MakeRule(1, kNow + 15 * 86400), kNow, kWindowDays));
+  CHECK_FALSE(IsRecurringRuleRenewalDue(MakeRule(1, kNow + 30 * 86400), kNow, kWindowDays));
+}
+
+TEST_CASE("IsRecurringRuleRenewalDue: never for a disabled rule or one the addon does not own",
+          "[RecurringRuleRenewal]")
+{
+  CHECK_FALSE(IsRecurringRuleRenewalDue(MakeRule(1, kNow - 86400, /*enabled=*/false), kNow, kWindowDays));
+  RecurringRule notOurs = MakeRule(2, kNow - 86400);
+  notOurs.name = "Test Show";
+  CHECK_FALSE(IsRecurringRuleRenewalDue(notOurs, kNow, kWindowDays));
+}
+
+TEST_CASE("ShouldRenewRecurringRule is IsRecurringRuleRenewalDue plus the occurrence check", "[RecurringRuleRenewal]")
+{
+  // So a cycle with no rule due may skip the recordings: no rule that is not due is ever renewed, whatever they hold.
+  for (const time_t endDate : {kNow - 86400, time_t{0}, kNow + 10 * 86400, kNow + 20 * 86400})
+  {
+    for (const bool enabled : {true, false})
+    {
+      const RecurringRule rule = MakeRule(1, endDate, enabled);
+      const bool due = IsRecurringRuleRenewalDue(rule, kNow, kWindowDays);
+      CHECK(ShouldRenewRecurringRule(rule, {}, /*haveRecordings=*/true, kNow, kWindowDays, kSafetyMarginSeconds) ==
+            due);
+      CHECK_FALSE(
+          ShouldRenewRecurringRule(rule, {}, /*haveRecordings=*/false, kNow, kWindowDays, kSafetyMarginSeconds));
+    }
+  }
+}

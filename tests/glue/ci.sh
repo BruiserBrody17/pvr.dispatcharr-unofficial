@@ -114,6 +114,8 @@ run "PVR: owner stamps, address form changed" BIN=pvr_harness T=60 -- owner_stam
 run "PVR: owner stamps, confirmed on a recording open" BIN=pvr_harness T=120 CTL="api_down=1" -- owner_stamps 8000 late
 run "PVR: owner stamps, new key on a recording open" BIN=pvr_harness T=120 CTL="api_down=1&require_key=K2" -- owner_stamps 8000 late newkey
 run "PVR: startup reads the settings and the user once" BIN=pvr_harness T=60 -- startup_fetches
+run "PVR: refresh skips the recordings with no rule due" BIN=pvr_harness T=60 -- refresh_fetches
+run "PVR: refresh reads the recordings for a rule due" BIN=pvr_harness T=60 -- refresh_fetches 0 due
 run "PVR: settings written only after registration" BIN=pvr_harness T=60 CTL="channels_slow_ms=8000&epg_slow_ms=8000" -- held_writes
 run "PVR: held settings wait for Kodi after a missed save" BIN=pvr_harness T=60 -- held_writes 0 missed
 run "PVR: held API key leaves a key the user entered" BIN=pvr_harness T=60 -- held_writes 0 typed

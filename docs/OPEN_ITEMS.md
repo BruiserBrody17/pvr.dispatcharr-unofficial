@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**19 open, 470 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**18 open, 471 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -17,10 +17,10 @@ confirmed. The open ones came from:
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Ten from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
+- Nine from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
   against the code), in a section of their own at the end of the list; nine more (the three CI test-speed items, the
   `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day, and the startup's
-  repeated settings and user reads on 2026-11-24.
+  repeated settings and user reads and the recording refresh's second recordings fetch on 2026-11-24.
 
 Nothing is left from the 2026-10-18 read-only audit of the whole project (28 findings), from the 2026-10-23 sweep
 (five read-only reviews by area, 17 findings, the last fixed on 2026-11-04), from the 2026-10-24 sweep
@@ -45,8 +45,8 @@ two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding'
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 10 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 414 |
+| Open: Refactoring and optimization | 9 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 415 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -272,15 +272,6 @@ incident history), splitting `timeshift_buffer/plugin.py` into several files (th
 monkeypatches target the one module and every Omega port would conflict) and trimming comment history wholesale.
 
 
-#### Every recording refresh cycle fetches the recordings list and the recurring rules twice
-
-**Opened 2026-11-22; round trips, needs a live check.** Every `recording_refresh_minutes` the worker's
-`RenewRecurringRules()` GETs the recurring rules and the recordings, then invalidates both caches, and Kodi's
-`GetTimers()`/`GetRecordings()` fetch them again. `ShouldRenewRecurringRule()` reads the recordings only in its last
-step, reached about once per rule per 15 days. Proposal, in two steps: a pure renewal-due predicate and a recordings
-fetch only when a rule is due or adoption is pending (5 requests per cycle to 4); optionally, the worker fills the
-caches and hands them to the renewal (to 3, cache timing on the untested side). A view-only DVR account's 403 on the
-rules could also skip the fetch.
 
 #### `timeshift_buffer`: each file-server request re-reads state it already holds and asks Redis for the time
 

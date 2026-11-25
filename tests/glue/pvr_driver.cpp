@@ -492,6 +492,18 @@ int main(int argc, char** argv)
   }
   if (what == "timer_id_range")
     ctl("seed_huge_ids=1");
+  // refresh_fetches [due]: the one-time adoption of existing rules is already done, as at every start but the first.
+  if (what == "refresh_fetches")
+  {
+    FILE* f = fopen((g_userPath + "/recurring_rule_adoption.json").c_str(), "w");
+    if (f)
+    {
+      fputs("{\"version\": 1, \"done\": true, \"pending\": []}", f);
+      fclose(f);
+    }
+    if (argc > 4 && std::string(argv[4]) == "due")
+      ctl("seed_due_rule=1");
+  }
   if (what == "connection_resend")
     g_connDrop = true;
   // padding_ctor <ms> <mode>: the user's padding save (pre 1 to 7) lands while the instance is being constructed
@@ -2599,6 +2611,34 @@ int main(int argc, char** argv)
     INFO("after the padding push: %ld GET(s) of the core settings in all", afterPush);
     if (afterPush != settings + 1)
       FAIL("the padding push's merge read %ld fresh GET(s) of the core settings, not one", afterPush - settings);
+  }
+  else if (what == "refresh_fetches")
+  {
+    // The recording refresh worker's first pass runs at start. Its renewal reads the recurring rules, and the
+    // recordings only when a rule is due (or the one-time adoption is pending): Kodi's GetRecordings() after the cycle
+    // is otherwise the one fetch of them. With due, the seeded rule has five days left and is renewed.
+    const bool due = argc > 4 && std::string(argv[4]) == "due";
+    auto stat = [&](const char* key) -> long
+    {
+      const std::string st = http("/__stats");
+      const std::string k = std::string("\"") + key + "\": ";
+      const size_t at = st.find(k);
+      return at == std::string::npos ? 0 : atol(st.c_str() + at + k.size());
+    };
+    // Until the pass has visibly finished (the renewal's PATCH, with due), not one read after a fixed wait, which a
+    // slow runner could land between its requests.
+    long w0 = ms();
+    while (ms() - w0 < 3000 || (due && stat("PATCH /api/channels/recurring-rules/950/") < 1 && ms() - w0 < 15000))
+      sleep_ms(100);
+    const long rules = stat("GET /api/channels/recurring-rules/"), recs = stat("GET /api/channels/recordings/"),
+               renewed = stat("PATCH /api/channels/recurring-rules/950/");
+    INFO("first refresh pass: %ld GET of the rules, %ld of the recordings, %ld renewal(s)", rules, recs, renewed);
+    if (rules < 1)
+      FAIL("the refresh pass did not run");
+    if (recs != (due ? 1 : 0))
+      FAIL("%ld GET(s) of the recordings, not %d", recs, due ? 1 : 0);
+    if (renewed != (due ? 1 : 0))
+      FAIL("%ld renewal(s) of the due rule, not %d", renewed, due ? 1 : 0);
   }
   else if (what == "dtor_busy")
   {
