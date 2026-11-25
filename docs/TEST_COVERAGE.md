@@ -3595,6 +3595,19 @@ body decodes to the answer, `Content-Length` matches and the list keeps its JSON
 Measured with a standalone script, not in the suite: a warm poll (manifest and body) went from 3.3 to 0.08 ms at 1,800
 segments and from 13.3 to 0.72 ms at 7,200, the body the same JSON when decoded (the segment list moved last).
 
+0.8.20 also, two behaviour-preserving refactors from the 2026-11-22 sweep (`docs/OPEN_ITEMS.md`,
+"Structural refactors in `timeshift_buffer`").
+`_setting()` reads each default and range from `_SETTING_SPECS`, in place of 23 call sites that each wrote them out.
+The table is pinned to the values those call sites used (a literal copy in the test, so a changed default or range fails
+it); every setting falls back to its default when unset or unusable, every number is clamped
+to its range and every text is stripped, and `Plugin.fields` shows the table's defaults (one table test per setting).
+`_start_lock()` replaces six acquire/try/finally blocks: the token while the block runs and the release after it, also
+when it raises; None with no release when another holder has the lock; and, beside `_deferred_removals()`, the release
+before the removals. The six blocks were rewritten mechanically with their bodies unchanged, and the existing suite
+(start, restart, teardown and scrub contention) passes as before. Mutation-checked: no release on an exception, a
+release without a token (four existing contention tests fail too) and a resolver that does not clamp (four existing cap
+tests too).
+
 ## Tools
 
 ### `tools/tests/`

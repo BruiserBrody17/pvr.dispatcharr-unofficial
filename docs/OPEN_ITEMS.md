@@ -384,11 +384,10 @@ on both branches close together.
 
 #### Structural refactors in `timeshift_buffer`
 
-**Opened 2026-11-22; mostly tested side.** The plugin is identical on both branches.
-- Settings are resolved, defaulted and clamped at about twenty call sites (`storage_path`, `http_port` and the rest),
-  with another copy of every default in `Plugin.fields`: one pure resolver reading one defaults table.
-- The start-lock acquire/try/finally/release block is written six times: a context manager, keeping the release before
-  `_deferred_removals()`.
+**Opened 2026-11-22; mostly tested side.** The plugin is identical on both branches. Done on 2026-11-24, in the
+plugin's 0.8.20: one defaults table and resolver (`_SETTING_SPECS`, `_setting()`, which `Plugin.fields` reads too)
+and the start lock as a context manager (`_start_lock()`, released before the deferred removals);
+`docs/TEST_COVERAGE.md` has how they were checked. Still open:
 - Three parsers of `/proc/<pid>/stat` and three copies of the "is this pid still ours" check; `_is_stopped()` opens
   the file itself, outside the tests' `_read_proc_pid_stat()` stub.
 - `_reaper_loop()` carries its own leader election and a hand-rolled log throttle beside `_LogThrottle`: extract the

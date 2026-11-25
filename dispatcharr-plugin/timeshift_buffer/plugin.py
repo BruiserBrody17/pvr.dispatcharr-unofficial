@@ -517,6 +517,20 @@ return 0
 """
 
 
+@contextlib.contextmanager
+def _start_lock(channel_uuid: str):
+    """Holds the start lock of `channel_uuid` (or _START_SLOT_LOCK_ID) while the block runs and gives its token, or
+    None when another holder has it, for the block to answer that. Released on the way out, whatever happens; nested
+    inside _deferred_removals(), the release comes before the deferred removals. Written out as acquire, try and
+    finally six times until 0.8.20 (docs/OPEN_ITEMS.md, "Structural refactors in `timeshift_buffer`")."""
+    token = _acquire_start_buffer_lock(channel_uuid)
+    try:
+        yield token
+    finally:
+        if token is not None:
+            _release_start_buffer_lock(channel_uuid, token)
+
+
 def _release_start_buffer_lock(channel_uuid: str, token: str) -> None:
     """Only deletes the lock if it still holds the exact token this
     caller was given by _acquire_start_buffer_lock() -- guards against
@@ -1823,6 +1837,28 @@ def _str_setting(settings_dict: dict, key: str, default: str) -> str:
 
 _DEFAULT_INTERNAL_BASE_URL = "http://127.0.0.1:9191"
 
+# Every setting this plugin reads with a default and, for a number, a range: (kind, default, minimum, maximum). The one
+# copy of each, read by _setting() and by Plugin.fields (docs/OPEN_ITEMS.md, "Structural refactors in
+# `timeshift_buffer`"); a default or range used to be written out again at each of about twenty call sites.
+_SETTING_SPECS = {
+    "storage_path": ("str", "/data/timeshift", None, None),
+    "buffer_minutes": ("int", 60, 1, _MAX_BUFFER_MINUTES),
+    "segment_seconds": ("int", 2, 1, _MAX_SEGMENT_SECONDS),
+    "idle_timeout_seconds": ("int", 30, 1, _MAX_IDLE_TIMEOUT_SECONDS),
+    "max_concurrent_buffers": ("int", 4, 1, _MAX_CONCURRENT_BUFFERS),
+    "internal_base_url": ("str", _DEFAULT_INTERNAL_BASE_URL, None, None),
+    "http_port": ("int", 9192, 1, 65535),
+}
+
+
+def _setting(settings_dict: dict, key: str):
+    """The value of setting `key` (one of _SETTING_SPECS) from `settings_dict`, defaulted and, for a number, clamped:
+    _int_setting() or _str_setting() with the setting's own default and range. Pure, so it is unit-tested directly."""
+    kind, default, minimum, maximum = _SETTING_SPECS[key]
+    if kind == "int":
+        return _int_setting(settings_dict, key, default, minimum=minimum, maximum=maximum)
+    return _str_setting(settings_dict, key, default)
+
 
 def _loopback_answers(port: int) -> bool:
     """Whether something accepts a TCP connection on 127.0.0.1:`port` in this container (_internal_base_url())."""
@@ -1867,14 +1903,14 @@ def _internal_base_url(settings_dict: dict, environ, loopback_answers) -> str:
     the setting was changed by hand (docs/CLOSED_ITEMS.md). The loopback check never counts the plugin's own Buffer
     server port, already listening in this container by the time a buffer starts: with `DISPATCHARR_PORT` equal to
     it, the check would find the plugin itself and ffmpeg would ask it for Dispatcharr's stream."""
-    configured = _str_setting(settings_dict, "internal_base_url", _DEFAULT_INTERNAL_BASE_URL)
+    configured = _setting(settings_dict, "internal_base_url")
     if configured.rstrip("/") != _DEFAULT_INTERNAL_BASE_URL:
         return configured
     port = _dispatcharr_port(environ)
     loopback = f"http://127.0.0.1:{port}"
     if (environ.get("DISPATCHARR_ENV") or "").strip().lower() != "modular":
         return loopback
-    own_port = _int_setting(settings_dict, "http_port", 9192, minimum=1, maximum=65535)
+    own_port = _setting(settings_dict, "http_port")
     if int(port) != own_port and loopback_answers(int(port)):
         return loopback
     explicit = (environ.get("DISPATCHARR_INTERNAL_TS_BASE_URL") or "").strip()
@@ -2266,17 +2302,17 @@ def _start_ffmpeg(
     the channel switched upstream streams (_restart_after_stream_switch()), whose predecessor, `replaces` ((pid, start
     ticks)), is tracked and still alive, frozen, so it is neither reaped here nor kept from handing over the owner
     file."""
-    storage_path = _str_setting(settings_dict, "storage_path", "/data/timeshift")
-    segment_seconds = _int_setting(settings_dict, "segment_seconds", 2, minimum=1, maximum=_MAX_SEGMENT_SECONDS)
-    buffer_minutes = _int_setting(settings_dict, "buffer_minutes", 60, minimum=1, maximum=_MAX_BUFFER_MINUTES)
+    storage_path = _setting(settings_dict, "storage_path")
+    segment_seconds = _setting(settings_dict, "segment_seconds")
+    buffer_minutes = _setting(settings_dict, "buffer_minutes")
     base_url = _internal_base_url(settings_dict, os.environ, _loopback_answers)
-    if base_url.rstrip("/") != _str_setting(settings_dict, "internal_base_url", _DEFAULT_INTERNAL_BASE_URL).rstrip("/"):
+    if base_url.rstrip("/") != _setting(settings_dict, "internal_base_url").rstrip("/"):
         logger.info(
             "timeshift_buffer: Internal base URL is left at its default; reading the stream from %s, where "
             "Dispatcharr answers on this install",
             base_url,
         )
-    http_port = _int_setting(settings_dict, "http_port", 9192, minimum=1, maximum=65535)
+    http_port = _setting(settings_dict, "http_port")
 
     visible_segments, wrap_segments = _compute_segment_counts(buffer_minutes, segment_seconds)
     if visible_segments == _MAX_VISIBLE_SEGMENTS and visible_segments * segment_seconds < buffer_minutes * 60:
@@ -2511,16 +2547,12 @@ def _restart_without_audio_map(
 
     Under the channel's start lock, so no start_buffer runs meanwhile, and only for the instance `state` describes.
     True when the restart happened."""
-    with _deferred_removals(logger):
-        lock_token = _acquire_start_buffer_lock(channel_uuid)
+    with _deferred_removals(logger), _start_lock(channel_uuid) as lock_token:
         if lock_token is None:
             return False  # a start, or this same restart from another request, is under way
-        try:
-            return _restart_without_audio_map_locked(
-                channel_uuid, lock_token, state, settings_dict, logger, continue_playlist
-            )
-        finally:
-            _release_start_buffer_lock(channel_uuid, lock_token)
+        return _restart_without_audio_map_locked(
+            channel_uuid, lock_token, state, settings_dict, logger, continue_playlist
+        )
 
 
 def _restart_without_audio_map_locked(
@@ -2533,8 +2565,8 @@ def _restart_without_audio_map_locked(
         return False
     # The settings the new ffmpeg would start with must be the ones this buffer runs on: a changed storage path would
     # put it in another directory, and a changed port is start_buffer's to handle (_classify_existing_buffer()).
-    storage_path = _str_setting(settings_dict, "storage_path", "/data/timeshift")
-    http_port = _int_setting(settings_dict, "http_port", 9192, minimum=1, maximum=65535)
+    storage_path = _setting(settings_dict, "storage_path")
+    http_port = _setting(settings_dict, "http_port")
     if current.get("storage_path") != storage_path or current.get("http_port") != http_port:
         return False
     channel_dir = _channel_dir(storage_path, channel_uuid)
@@ -3065,8 +3097,8 @@ _SETTINGS_CHANGED_REASON = "the plugin's storage path or port changed since the 
 def _why_not_follow_stream_switch(state: dict, settings_dict: dict) -> str | None:
     """Why a switch on this buffer cannot be followed at all, or None. Checked before the hold, so a buffer that
     cannot be restarted is never frozen, and again under the lock."""
-    storage_path = _str_setting(settings_dict, "storage_path", "/data/timeshift")
-    http_port = _int_setting(settings_dict, "http_port", 9192, minimum=1, maximum=65535)
+    storage_path = _setting(settings_dict, "storage_path")
+    http_port = _setting(settings_dict, "http_port")
     if state.get("storage_path") != storage_path or state.get("http_port") != http_port:
         return _SETTINGS_CHANGED_REASON
     username = (state.get("input_params") or {}).get("username")
@@ -3147,16 +3179,12 @@ def _restart_after_stream_switch(
 
     Under the channel's start lock, only for the instance `state` describes and only while it is alive and has a
     playlist (a buffer still waiting for its first is left alone). True when the restart happened."""
-    with _deferred_removals(logger):
-        lock_token = _acquire_start_buffer_lock(channel_uuid)
+    with _deferred_removals(logger), _start_lock(channel_uuid) as lock_token:
         if lock_token is None:
             return False  # a start, or this same restart from another viewer's poll, is under way
-        try:
-            return _restart_after_stream_switch_locked(
-                channel_uuid, lock_token, state, upstream_stream_id, settings_dict, logger
-            )
-        finally:
-            _release_start_buffer_lock(channel_uuid, lock_token)
+        return _restart_after_stream_switch_locked(
+            channel_uuid, lock_token, state, upstream_stream_id, settings_dict, logger
+        )
 
 
 def _restart_after_stream_switch_locked(channel_uuid, lock_token, state, upstream_stream_id, settings_dict, logger):
@@ -3688,11 +3716,11 @@ _pending_removals = threading.local()
 @contextlib.contextmanager
 def _deferred_removals(logger):
     """While active on this thread, _move_aside_and_remove() only renames, and the tombstones are removed on exit.
-    Entered outside a start lock's try/finally, so the removals run after the release: the lock's
-    _START_BUFFER_LOCK_TTL is never renewed, and a removal under it (network storage, a buffer at
-    _MAX_BUFFER_MINUTES) could outlast it, letting a second start_buffer for the channel take the lock and run
-    beside the first -- two ffmpegs in one directory, or its state deleted by the first (2026-10-23 sweep). A nested
-    use leaves the removals to the outermost."""
+    Entered outside the start lock (`with _deferred_removals(logger), _start_lock(...)`), so the removals run after the
+    release: the lock's _START_BUFFER_LOCK_TTL is never renewed, and a removal under it (network storage, a buffer at
+    _MAX_BUFFER_MINUTES) could outlast it, letting a second start_buffer for the channel take the lock and run beside
+    the first -- two ffmpegs in one directory, or its state deleted by the first (2026-10-23 sweep). A nested use leaves
+    the removals to the outermost."""
     if getattr(_pending_removals, "paths", None) is not None:
         yield
         return
@@ -3972,29 +4000,26 @@ def _teardown_untracked_buffer(state: dict, logger) -> bool:
     re-read: a different instance now tracked means a start_buffer finished meanwhile and owns the
     directory. The files are only moved aside under the lock (_deferred_removals())."""
     channel_uuid = state["channel_uuid"]
-    with _deferred_removals(logger):
-        token = _acquire_start_buffer_lock(channel_uuid)
+    with _deferred_removals(logger), _start_lock(channel_uuid) as token:
         if token is None:
             logger.info(
-                "timeshift_buffer: not removing the files of channel %s -- a start_buffer is in progress", channel_uuid
+                "timeshift_buffer: not removing the files of channel %s -- a start_buffer is in progress",
+                channel_uuid,
             )
             return False
-        try:
-            current = _get_buffer_state(channel_uuid)
-            if current is not None and not _same_buffer_instance(current, state):
-                logger.warning(
-                    "timeshift_buffer: not tearing down channel %s -- a new buffer was started since (pid %s -> %s)",
-                    channel_uuid,
-                    state.get("pid"),
-                    current.get("pid"),
-                )
-                return False
-            _stop_ffmpeg(state, logger)
-            _remove_channel_files(state, logger)
-            _delete_buffer_state(channel_uuid)
-            return True
-        finally:
-            _release_start_buffer_lock(channel_uuid, token)
+        current = _get_buffer_state(channel_uuid)
+        if current is not None and not _same_buffer_instance(current, state):
+            logger.warning(
+                "timeshift_buffer: not tearing down channel %s -- a new buffer was started since (pid %s -> %s)",
+                channel_uuid,
+                state.get("pid"),
+                current.get("pid"),
+            )
+            return False
+        _stop_ffmpeg(state, logger)
+        _remove_channel_files(state, logger)
+        _delete_buffer_state(channel_uuid)
+        return True
 
 
 def _is_canonical_uuid(name: str) -> bool:
@@ -4114,10 +4139,9 @@ def _scrub_orphaned_dirs(storage_path: str, min_age_seconds: int, logger) -> lis
             # and the stale list would have stopped that new ffmpeg and deleted its directory (found by
             # the 2026-10-04 fourth hardening sweep; the rmtree half is older, the stop made the window
             # seconds wide). A start in progress holds the lock, and the scrub skips that channel.
-            token = _acquire_start_buffer_lock(entry.name)
-            if token is None:
-                continue
-            try:
+            with _start_lock(entry.name) as token:
+                if token is None:
+                    continue
                 if not _is_untracked_orphan(entry, min_age_seconds, time.time()):
                     continue
                 # An orphan with a live ffmpeg is the lost-Redis-state case: stop the process
@@ -4131,8 +4155,6 @@ def _scrub_orphaned_dirs(storage_path: str, min_age_seconds: int, logger) -> lis
                     continue
                 if _move_aside_and_remove(entry, logger):
                     removed.append(entry.name)
-            finally:
-                _release_start_buffer_lock(entry.name, token)
     if removed:
         logger.info(
             "timeshift_buffer: scrubbed %d orphaned buffer director%s: %s",
@@ -5059,8 +5081,8 @@ def _reaper_loop(settings_getter, logger, stop_event: threading.Event, idle_trac
             settings_dict = settings_getter()
             # Every worker, leader or not: each has its own listener.
             _refresh_http_server(
-                _str_setting(settings_dict, "storage_path", "/data/timeshift"),
-                _int_setting(settings_dict, "http_port", 9192, minimum=1, maximum=65535),
+                _setting(settings_dict, "storage_path"),
+                _setting(settings_dict, "http_port"),
                 logger,
                 stop_event,
             )
@@ -5077,10 +5099,8 @@ def _reaper_loop(settings_getter, logger, stop_event: threading.Event, idle_trac
                 # earlier term (a buffer would otherwise be judged by a value remembered long ago).
                 tracker.clear()
             if got_leadership:
-                idle_timeout = _int_setting(
-                    settings_dict, "idle_timeout_seconds", 30, minimum=1, maximum=_MAX_IDLE_TIMEOUT_SECONDS
-                )
-                reaper_storage_path = _str_setting(settings_dict, "storage_path", "/data/timeshift")
+                idle_timeout = _setting(settings_dict, "idle_timeout_seconds")
+                reaper_storage_path = _setting(settings_dict, "storage_path")
                 seen_keys = set()
                 failed_now = set()
                 for state in _iter_buffer_states():
@@ -5373,7 +5393,7 @@ class Plugin:
             "id": "storage_path",
             "label": "Buffer storage path",
             "type": "string",
-            "default": "/data/timeshift",
+            "default": _SETTING_SPECS["storage_path"][1],
             "help_text": (
                 "Container path where segment files are written. Point this "
                 "at a Docker volume mapped to real storage (the same way "
@@ -5386,7 +5406,7 @@ class Plugin:
             "id": "buffer_minutes",
             "label": "Buffer length (minutes)",
             "type": "number",
-            "default": 60,
+            "default": _SETTING_SPECS["buffer_minutes"][1],
             "help_text": (
                 "How far back a viewer can rewind. Drives both how many "
                 "segments the playlist lists and when old segment files are "
@@ -5400,7 +5420,7 @@ class Plugin:
             "id": "segment_seconds",
             "label": "Segment length (seconds)",
             "type": "number",
-            "default": 2,
+            "default": _SETTING_SPECS["segment_seconds"][1],
             "help_text": (
                 "ffmpeg -segment_time. A client only sees new content once a "
                 "segment closes, so shorter segments mean less stalling/"
@@ -5416,7 +5436,7 @@ class Plugin:
             "id": "idle_timeout_seconds",
             "label": "Idle timeout (seconds)",
             "type": "number",
-            "default": 30,
+            "default": _SETTING_SPECS["idle_timeout_seconds"][1],
             "help_text": (
                 "Stops a channel's buffer if no heartbeat arrives for this "
                 "long -- only a backstop for a client that disappears without "
@@ -5432,7 +5452,7 @@ class Plugin:
             "id": "max_concurrent_buffers",
             "label": "Max concurrent channel buffers",
             "type": "number",
-            "default": 4,
+            "default": _SETTING_SPECS["max_concurrent_buffers"][1],
             "help_text": (
                 "Safety cap -- each active buffer is a real ffmpeg process plus continuous disk writes. At most 64."
             ),
@@ -5441,7 +5461,7 @@ class Plugin:
             "id": "internal_base_url",
             "label": "Internal base URL",
             "type": "string",
-            "default": _DEFAULT_INTERNAL_BASE_URL,
+            "default": _SETTING_SPECS["internal_base_url"][1],
             "help_text": (
                 "How the plugin reaches Dispatcharr's own live proxy from inside its container. Left at this "
                 "default, the port follows DISPATCHARR_PORT, and a modular install (Dispatcharr's default "
@@ -5454,7 +5474,7 @@ class Plugin:
             "id": "http_port",
             "label": "Buffer server port",
             "type": "number",
-            "default": 9192,
+            "default": _SETTING_SPECS["http_port"][1],
             "help_text": (
                 "Port this plugin's own file server listens on (playlists "
                 "and segments are served directly by the plugin, not "
@@ -5580,7 +5600,7 @@ class Plugin:
         settings_dict = context.get("settings", {})
         logger = context.get("logger")
 
-        storage_path = _str_setting(settings_dict, "storage_path", "/data/timeshift")
+        storage_path = _setting(settings_dict, "storage_path")
         # Best-effort only -- a storage_path that can't be created (permission
         # denied, a read-only mount, or a path whose leaf already exists as a
         # plain file, which raises FileExistsError even with exist_ok=True)
@@ -5604,9 +5624,7 @@ class Plugin:
         # Before either thread is ensured: a reaper this starts must not find a token its worker has not adopted.
         _adopt_stop_token(logger)
         _publish_settings(settings_dict)
-        _ensure_http_server_running(
-            storage_path, _int_setting(settings_dict, "http_port", 9192, minimum=1, maximum=65535), logger
-        )
+        _ensure_http_server_running(storage_path, _setting(settings_dict, "http_port"), logger)
         _ensure_reaper_running(settings_dict, logger)
 
         if action == "start_buffer":
@@ -5773,18 +5791,14 @@ class Plugin:
         # instead of a quick, clean "try again shortly". The directories a
         # dead, stale-config or leftover buffer leaves are only moved aside
         # under it, and removed after the release (_deferred_removals()).
-        with _deferred_removals(logger):
-            lock_token = _acquire_start_buffer_lock(channel_uuid)
+        with _deferred_removals(logger), _start_lock(channel_uuid) as lock_token:
             if lock_token is None:
                 return {
                     "status": "error",
                     "retryable": True,
                     "message": "Another start_buffer call for this channel is already in progress -- retry in a moment",
                 }
-            try:
-                return self._start_buffer_locked(channel_uuid, lock_token, params, settings_dict, logger)
-            finally:
-                _release_start_buffer_lock(channel_uuid, lock_token)
+            return self._start_buffer_locked(channel_uuid, lock_token, params, settings_dict, logger)
 
     def _start_buffer_locked(self, channel_uuid, lock_token, params, settings_dict, logger):
         """The actual classify-then-spawn logic, unchanged from before
@@ -5812,8 +5826,8 @@ class Plugin:
         # genuinely fresh start) so a config-mismatch reattach can be
         # detected before deciding whether to reuse this buffer at all --
         # see _classify_existing_buffer()'s own "stale_config" comment.
-        current_http_port = _int_setting(settings_dict, "http_port", 9192, minimum=1, maximum=65535)
-        current_storage_path = _str_setting(settings_dict, "storage_path", "/data/timeshift")
+        current_http_port = _setting(settings_dict, "http_port")
+        current_storage_path = _setting(settings_dict, "storage_path")
         classification = _classify_existing_buffer(
             existing,
             is_alive,
@@ -5945,17 +5959,14 @@ class Plugin:
         # two starts for different channels each counted the same buffers, each saw room, and both spawned
         # (found by the 2026-10-04 sweep). One short global lock from the count to the state write makes the
         # count and the registration one step; the loser answers retryable like every other start-lock miss.
-        slot_token = _acquire_start_buffer_lock(_START_SLOT_LOCK_ID)
-        if slot_token is None:
-            return {
-                "status": "error",
-                "retryable": True,
-                "message": "Another buffer is being started right now -- retry in a moment",
-            }
-        try:
-            max_concurrent = _int_setting(
-                settings_dict, "max_concurrent_buffers", 4, minimum=1, maximum=_MAX_CONCURRENT_BUFFERS
-            )
+        with _start_lock(_START_SLOT_LOCK_ID) as slot_token:
+            if slot_token is None:
+                return {
+                    "status": "error",
+                    "retryable": True,
+                    "message": "Another buffer is being started right now -- retry in a moment",
+                }
+            max_concurrent = _setting(settings_dict, "max_concurrent_buffers")
             if len(_list_buffer_keys()) >= max_concurrent:
                 return {
                     "status": "error",
@@ -6023,8 +6034,6 @@ class Plugin:
                 "access_token": state["access_token"],
                 **_manifest_route_fields(channel_uuid),
             }
-        finally:
-            _release_start_buffer_lock(_START_SLOT_LOCK_ID, slot_token)
 
     @staticmethod
     def _still_holds_start_locks(channel_uuid, lock_token, slot_token) -> bool:
@@ -6410,7 +6419,7 @@ class Plugin:
             return False
         alive = _is_process_alive(state.get("pid"), state.get("pid_start_ticks"))
         log_text = _read_log_head(channel_dir) if alive else _read_log_tail(channel_dir)
-        segment_seconds = _int_setting(settings_dict, "segment_seconds", 2, minimum=1, maximum=_MAX_SEGMENT_SECONDS)
+        segment_seconds = _setting(settings_dict, "segment_seconds")
         if not _should_restart_without_audio_map(state, _shared_now(), segment_seconds, log_text, alive):
             return False
         try:
@@ -6459,10 +6468,8 @@ class Plugin:
         return {"status": "ok", "message": message, "stopped": stopped}
 
     def _scrub_orphaned_buffers(self, settings_dict, logger):
-        storage_path = _str_setting(settings_dict, "storage_path", "/data/timeshift")
-        idle_timeout = _int_setting(
-            settings_dict, "idle_timeout_seconds", 30, minimum=1, maximum=_MAX_IDLE_TIMEOUT_SECONDS
-        )
+        storage_path = _setting(settings_dict, "storage_path")
+        idle_timeout = _setting(settings_dict, "idle_timeout_seconds")
         # Same floor as the reaper's own automatic pass -- see
         # _find_orphaned_channel_dirs' comment on why an orphan (no
         # tracked state to double-check against) gets more margin than
