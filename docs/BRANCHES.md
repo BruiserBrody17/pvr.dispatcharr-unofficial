@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`f42ac30`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`ca6cb2e`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -265,6 +265,8 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `a2254d3` | `255cbbb` (`git cherry-pick -x`, without [skip ci]; by hand: `OPEN_ITEMS.md`'s counts and source list, the `TEST_COVERAGE.md` index; the open item on Kodi 22's restart crash left out, since Kodi 21 does not crash) | DVR padding edits saved during construction or together with a restart-needing setting reach the right server (`padding_handoff.json`); live-checked on Kodi 22 RC2 and Kodi 21.3 |
 | `8dc3d0b` | `25ee2a9` (by hand: the Kodi 21 lines only; the `OPEN_ITEMS.md` crash entry is `Piers` only) | The padding fix's Kodi 21 live check, and that Kodi 21 does not crash on an address change |
 | `f42ac30` | not ported: Kodi 21 does not crash on an address change (checked live 2026-11-24 with `Omega`'s build), so holding the settings writes would only change the timing there | The addon's settings writes are held until Kodi has registered the instance, fixing Kodi 22's abort on an in-session restart after a change of server address |
+| `9713ad1` | not ported yet: a request saving, nothing broken on Kodi 21; for a later batch (the `src/` change applies to `Omega` as is) | The core settings and the current user are read once at startup (`ReusableAnswer.h`), not three times each |
+| `ca6cb2e` | not ported yet: a request saving, nothing broken on Kodi 21; for a later batch (the `src/` change applies to `Omega` as is) | A recording refresh cycle fetches the recordings only when a recurring rule is due or the adoption is pending (`IsRecurringRuleRenewalDue()`) |
 
 ## Dependencies that differ by Kodi release
 
