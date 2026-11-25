@@ -268,7 +268,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `9713ad1` | not ported yet: a request saving, nothing broken on Kodi 21; for a later batch (the `src/` change applies to `Omega` as is) | The core settings and the current user are read once at startup (`ReusableAnswer.h`), not three times each |
 | `ca6cb2e` | not ported yet: a request saving, nothing broken on Kodi 21; for a later batch (the `src/` change applies to `Omega` as is) | A recording refresh cycle fetches the recordings only when a recurring rule is due or the adoption is pending (`IsRecurringRuleRenewalDue()`) |
 | `56cfc1a` | not ported yet: for the same later batch (the plugin is identical on both branches, so it cherry-picks as is) | `timeshift_buffer` 0.8.20: the manifest's segment list and its JSON are kept in the cache instead of rebuilt on every poll |
-| `90dbcec` | not ported yet: for the same later batch (the plugin is identical on both branches, so it cherry-picks as is) | `timeshift_buffer` 0.8.20: one settings table and resolver, and the start lock as a context manager (behaviour-preserving) |
+| `90dbcec` | not ported yet: for the same later batch (the plugin is identical on both branches, so it cherry-picks as is) | `timeshift_buffer` 0.8.20: one defaults table and resolver, and the start lock as a context manager (behaviour-preserving) |
 
 ## Dependencies that differ by Kodi release
 
