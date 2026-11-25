@@ -339,11 +339,11 @@ on both branches close together.
 
 #### Structural refactors in the pure-logic modules
 
-**Opened 2026-11-22; tested side.**
-- Seven plain structs (`Channel`, `ChannelGroup`, `ComskipInfo`, `Recording`, `TimerRule`, `RecurringRule`,
-  `RecordingEdlEntry`) live in the 2,099-line `DispatcharrClient.h`, which eleven pure headers include only for them:
-  a `DispatcharrTypes.h`, so a client-declaration edit stops rebuilding 18 test TUs (touches twelve headers; do both
-  branches in one sitting).
+**Opened 2026-11-22; tested side.** Done on 2026-11-25: the seven plain structs (`Channel`, `ChannelGroup`,
+`ComskipInfo`, `Recording`, `TimerRule`, `RecurringRule`, `RecordingEdlEntry`) moved verbatim out of
+`DispatcharrClient.h` into `DispatcharrTypes.h`, which the eleven pure headers now include instead, so no unit-test
+translation unit depends on the client's declarations any more (checked in the build's own dependency files; the 1,607
+unit tests and the glue scenarios unchanged), on `Piers` and `Omega` together. Still open:
 - The validated civil-fields-to-UTC step is written out in `ParseXmlTvTime()` and `TimeFromIso()` (and reduced in
   `TimeFromDateString()`), and the "+HHMM" offset is parsed twice with different strictness: one of each.
 - Day arithmetic: two `FloorDiv` definitions (one `long`, 32 bits on Windows), the floor-mod-by-86400 idiom at about

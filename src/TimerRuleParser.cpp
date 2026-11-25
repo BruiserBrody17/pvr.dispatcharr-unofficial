@@ -20,7 +20,7 @@ TimerRule ParseTimerRuleJson(const nlohmann::json& item)
   t.titlePattern = FieldOr<std::string>(item, "title_pattern", t.title);
   t.isSeries = true;
   t.recordNewOnly = FieldOr<std::string>(item, "mode", "all") == "new";
-  // See TimerRule::titleMode's own comment (DispatcharrClient.h) for why
+  // See TimerRule::titleMode's own comment (DispatcharrTypes.h) for why
   // these are cached at all -- defaults here match Dispatcharr's own
   // SeriesRulesAPIView.post() server-side defaults exactly, so a rule
   // that genuinely has none of these customized round-trips identically

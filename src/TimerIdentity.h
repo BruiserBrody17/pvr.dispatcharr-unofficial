@@ -405,7 +405,7 @@ inline bool IsSeriesRuleSafeToDeleteFromKodi(const std::string& title)
 // nothing. RuleT needs title/tvgId/epgSourceId members (duck-typed via
 // the template, matching this project's own convention for
 // SegmentLookup.h/LiveEdgeMargin.h/CatchUpUtil.h) so this stays
-// independent of DispatcharrClient.h's own (heavier) TimerRule type; see
+// independent of DispatcharrTypes.h's own (heavier) TimerRule type; see
 // ../tests/test_timer_identity.cpp.
 //
 // Returns kAmbiguousSeriesRuleIndex when two rules with different identities hash to the same ClientIndex: the 30-bit
