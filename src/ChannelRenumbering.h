@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ChannelNumber.h"
-#include "DispatcharrClient.h"
+#include "DispatcharrTypes.h"
 
 #include <string>
 #include <unordered_map>

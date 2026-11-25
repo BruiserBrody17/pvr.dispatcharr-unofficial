@@ -88,7 +88,7 @@ int FindEpgEntryIndexCoveringRecording(const std::vector<EpgEntry>& entries, tim
 // FindEpgEntryIndexCoveringRecording() above, for when a recording's own
 // true, never-padded/never-clamped programme start time is already
 // known (Recording::programStartTime -- see its own comment,
-// DispatcharrClient.h, and FindEpgEntryIndexCoveringRecording()'s own
+// DispatcharrTypes.h, and FindEpgEntryIndexCoveringRecording()'s own
 // comment above for why the padded/clamped recording window alone isn't
 // always enough). A small tolerance (rather than requiring exact
 // equality) allows for this addon's own XMLTV-parsed guide and

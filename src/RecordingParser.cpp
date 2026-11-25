@@ -182,7 +182,7 @@ Recording ParseRecordingFields(const nlohmann::json& item, time_t now)
       r.title = FieldOr<std::string>(program, "title", "");
       r.subtitle = FieldOr<std::string>(program, "sub_title", "");
       r.description = FieldOr<std::string>(program, "description", "");
-      // See Recording::programStartTime's own comment (DispatcharrClient.h)
+      // See Recording::programStartTime's own comment (DispatcharrTypes.h)
       // -- absent for a recording whose custom_properties.program was
       // never populated with times (this addon's own recordings, both
       // Kodi-created ones and their later server-side enrichment).

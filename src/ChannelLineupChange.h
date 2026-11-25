@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DispatcharrClient.h"
+#include "DispatcharrTypes.h"
 #include "Staleness.h"
 
 #include <chrono>

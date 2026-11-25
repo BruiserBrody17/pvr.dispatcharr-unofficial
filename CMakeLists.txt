@@ -120,6 +120,7 @@ set(DISPATCHARR_SOURCES
 set(DISPATCHARR_HEADERS
     src/PVRDispatcharr.h
     src/DispatcharrClient.h
+    src/DispatcharrTypes.h
     src/XmlTvParser.h
     src/WebSocketClient.h
     src/SocketWait.h
