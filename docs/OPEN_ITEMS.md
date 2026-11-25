@@ -263,9 +263,9 @@ None open.
 Proposals, not bugs, from the 2026-11-22 refactoring and optimization sweep: five read-only reviews by area
 (DispatcharrClient; PVRDispatcharr and WebSocketClient; the other `src/` modules and the Catch2 suite;
 `timeshift_buffer`; `recording_edl`, `tools/`, the glue harness's scaffolding, CI and the addon metadata), each
-proposal checked against the code before it was filed. The low-risk entries that need no live check come first, then
-those that save server or Redis round trips on the untested side and each need one, then five grouping the
-structural, behaviour-preserving refactors by area. Measurements are from out-of-tree builds on one Linux machine.
+proposal checked against the code before it was filed. The low-risk entries that needed no live check are all fixed;
+what is left is three that save server or Redis round trips on the untested side and each need one, then five grouping
+the structural, behaviour-preserving refactors by area. Measurements are from out-of-tree builds on one Linux machine.
 Considered and rejected there: a pool of reused curl handles for short requests (a free list of easy handles each
 keeping its own connection cache, outside the shared cache that crashed: 0.15 ms saved per request on loopback, medium
 risk for a gain that matters only over HTTPS or a WAN), coalescing the plugin's heartbeat writes (idle handling's
@@ -317,7 +317,8 @@ differs enough that each is a hand port.
   `SendLiveTimeshiftKeepAlive()`) differ by accident (one has no connect timeout): one HEAD helper plus RAII
   holders for the easy handle and header list.
 - The probe planning inside `RefreshInProgressRecordingManifest()` (which pending segments need a HEAD, the failed
-  probe count) can move beside `CountMergeableSegments()` as pure functions; the open cold-open item touches it.
+  probe count) can move beside `CountMergeableSegments()` as pure functions; keep the
+  cold-open fix of 2026-11-23 (no batch after a failed probe, none past the open's deadline) as it is.
 - Small duplications: the live-timeshift "stop the buffer, reset the state, bump the session" block (three copies in
   `OpenLiveTimeshiftStream()`), the token store in `Login()`/`RefreshAccessToken()`, the hand-built plugin action
   body (five places), the unused `recordingId` of `FetchRawInProgressPlaylist()`, the forwarding member
@@ -370,7 +371,7 @@ and the start lock as a context manager (`_start_lock()`, released before the de
 - Three parsers of `/proc/<pid>/stat` and three copies of the "is this pid still ours" check; `_is_stopped()` opens
   the file itself, outside the tests' `_read_proc_pid_stat()` stub.
 - `_reaper_loop()` carries its own leader election and a hand-rolled log throttle beside `_LogThrottle`: extract the
-  election as a testable function (with the open reaper-settings item).
+  election as a testable function, keeping the per-tick settings read that 0.8.20 added.
 - The request URL is parsed up to five times per request and the token expression is repeated three times.
 - Small CAS-helper duplications (`raw` fallback, the no-script fallbacks, the "not stopping and same instance" guard
   opening five closures, which differ deliberately and need a table test if unified).
@@ -381,7 +382,7 @@ and the start lock as a context manager (`_start_lock()`, released before the de
 **Opened 2026-11-22; CI and tooling.**
 - One `build` flag gates both platform builds and the glue job, and it is set by any change under `tests/` or
   `dispatcharr-plugin/`, which neither platform build reads: 30 of the last 123 building commits on `Piers` built only
-  for that. Split it into an addon flag and a glue flag, with the `depends/` item above in the same change.
+  for that. Split it into an addon flag and a glue flag.
 - The Windows leg re-implements `tools/normalize_zip.py` in untested PowerShell and is the only leg without
   `--check`: run the Python tool there as `build-unix` does.
 - "What is in a plugin zip" is defined four times (the workflow's `zip` line, a shell check after it, the
