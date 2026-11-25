@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`ca6cb2e`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`90dbcec`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -267,6 +267,8 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `f42ac30` | not ported: Kodi 21 does not crash on an address change (checked live 2026-11-24 with `Omega`'s build), so holding the settings writes would only change the timing there | The addon's settings writes are held until Kodi has registered the instance, fixing Kodi 22's abort on an in-session restart after a change of server address |
 | `9713ad1` | not ported yet: a request saving, nothing broken on Kodi 21; for a later batch (the `src/` change applies to `Omega` as is) | The core settings and the current user are read once at startup (`ReusableAnswer.h`), not three times each |
 | `ca6cb2e` | not ported yet: a request saving, nothing broken on Kodi 21; for a later batch (the `src/` change applies to `Omega` as is) | A recording refresh cycle fetches the recordings only when a recurring rule is due or the adoption is pending (`IsRecurringRuleRenewalDue()`) |
+| `56cfc1a` | not ported yet: for the same later batch (the plugin is identical on both branches, so it cherry-picks as is) | `timeshift_buffer` 0.8.20: the manifest's segment list and its JSON are kept in the cache instead of rebuilt on every poll |
+| `90dbcec` | not ported yet: for the same later batch (the plugin is identical on both branches, so it cherry-picks as is) | `timeshift_buffer` 0.8.20: one settings table and resolver, and the start lock as a context manager (behaviour-preserving) |
 
 ## Dependencies that differ by Kodi release
 
