@@ -11138,3 +11138,116 @@ def test_a_newest_segment_gone_on_the_fast_path_is_left_out_without_storing_the_
     second = timeshift_buffer_plugin._get_live_manifest(state, _FakeLogger())
     assert [s["filename"] for s in second["segments"]] == ["s0.ts"] and second["total_bytes"] == 10
     assert timeshift_buffer_plugin._manifest_cache[_UUID]["segments"] is first["segments"]
+
+
+# _SETTING_SPECS / _setting(): one default and range per setting (docs/OPEN_ITEMS.md, "Structural refactors in
+# `timeshift_buffer`").
+# ---------------------------------------------------------------------
+
+
+def test_the_settings_table_holds_the_defaults_and_ranges_the_plugin_has_always_used():
+    # Written out here, not read back from the table: every other settings test takes its expectations from it, so a
+    # changed default or range would pass them all.
+    p = timeshift_buffer_plugin
+    assert p._SETTING_SPECS == {
+        "storage_path": ("str", "/data/timeshift", None, None),
+        "buffer_minutes": ("int", 60, 1, 24 * 60),
+        "segment_seconds": ("int", 2, 1, 20),
+        "idle_timeout_seconds": ("int", 30, 1, p._BUFFER_STATE_TTL // 2),
+        "max_concurrent_buffers": ("int", 4, 1, 64),
+        "internal_base_url": ("str", "http://127.0.0.1:9191", None, None),
+        "http_port": ("int", 9192, 1, 65535),
+    }
+
+
+@pytest.mark.parametrize("key", sorted(timeshift_buffer_plugin._SETTING_SPECS))
+def test_each_setting_resolves_to_its_default_when_unset_or_unusable(key):
+    kind, default, _minimum, _maximum = timeshift_buffer_plugin._SETTING_SPECS[key]
+    assert timeshift_buffer_plugin._setting({}, key) == default
+    for unusable in (None, "", "   "):
+        assert timeshift_buffer_plugin._setting({key: unusable}, key) == default
+
+
+@pytest.mark.parametrize(
+    "key", sorted(k for k, spec in timeshift_buffer_plugin._SETTING_SPECS.items() if spec[0] == "int")
+)
+def test_each_number_setting_is_clamped_to_its_range(key):
+    _kind, default, minimum, maximum = timeshift_buffer_plugin._SETTING_SPECS[key]
+    assert timeshift_buffer_plugin._setting({key: minimum - 1}, key) == minimum
+    assert timeshift_buffer_plugin._setting({key: maximum + 1}, key) == maximum
+    assert timeshift_buffer_plugin._setting({key: str(maximum)}, key) == maximum
+    assert timeshift_buffer_plugin._setting({key: "not a number"}, key) == default
+
+
+@pytest.mark.parametrize(
+    "key", sorted(k for k, spec in timeshift_buffer_plugin._SETTING_SPECS.items() if spec[0] == "str")
+)
+def test_each_text_setting_is_stripped(key):
+    assert timeshift_buffer_plugin._setting({key: "  /x  "}, key) == "/x"
+
+
+def test_the_plugins_settings_form_shows_the_same_defaults_as_the_settings_table():
+    shown = {f["id"]: f.get("default") for f in timeshift_buffer_plugin.Plugin.fields}
+    for key, (_kind, default, _minimum, _maximum) in timeshift_buffer_plugin._SETTING_SPECS.items():
+        assert shown[key] == default, key
+
+
+def test_an_unknown_setting_name_is_a_programming_error():
+    with pytest.raises(KeyError):
+        timeshift_buffer_plugin._setting({}, "no_such_setting")
+
+
+# ---------------------------------------------------------------------
+# _start_lock(): the start lock's acquire and release in one place (docs/OPEN_ITEMS.md, "Structural refactors in
+# `timeshift_buffer`").
+# ---------------------------------------------------------------------
+
+
+@pytest.fixture()
+def lock_events(monkeypatch):
+    events = []
+    held = {"free": True}
+
+    def acquire(channel_uuid):
+        events.append(("acquire", channel_uuid))
+        return "tok-" + channel_uuid if held["free"] else None
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_acquire_start_buffer_lock", acquire)
+    monkeypatch.setattr(
+        timeshift_buffer_plugin,
+        "_release_start_buffer_lock",
+        lambda channel_uuid, token: events.append(("release", channel_uuid, token)),
+    )
+    monkeypatch.setattr(timeshift_buffer_plugin, "_remove_tree", lambda path, logger: events.append(("remove", path)))
+    return events, held
+
+
+def test_start_lock_gives_its_token_and_releases_it_after_the_block(lock_events):
+    events, _ = lock_events
+    with timeshift_buffer_plugin._start_lock("c1") as token:
+        assert token == "tok-c1"
+        events.append(("body",))
+    assert events == [("acquire", "c1"), ("body",), ("release", "c1", "tok-c1")]
+
+
+def test_start_lock_releases_when_the_block_raises(lock_events):
+    events, _ = lock_events
+    with pytest.raises(RuntimeError), timeshift_buffer_plugin._start_lock("c1"):
+        raise RuntimeError("boom")
+    assert events[-1] == ("release", "c1", "tok-c1")
+
+
+def test_start_lock_held_by_another_gives_none_and_releases_nothing(lock_events):
+    events, held = lock_events
+    held["free"] = False
+    with timeshift_buffer_plugin._start_lock("c1") as token:
+        assert token is None
+    assert events == [("acquire", "c1")]
+
+
+def test_the_start_lock_is_released_before_the_deferred_removals_run(lock_events):
+    # The order every caller relies on: a removal under the lock could outlast its TTL (_deferred_removals()).
+    events, _ = lock_events
+    with timeshift_buffer_plugin._deferred_removals(_FakeLogger()), timeshift_buffer_plugin._start_lock("c1"):
+        timeshift_buffer_plugin._pending_removals.paths.append("/tmp/x.removing-0")
+    assert events == [("acquire", "c1"), ("release", "c1", "tok-c1"), ("remove", "/tmp/x.removing-0")]
