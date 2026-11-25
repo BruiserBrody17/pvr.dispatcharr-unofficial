@@ -2068,14 +2068,37 @@ bool DispatcharrClient::ExtendRecurringRuleEndDate(int ruleId, time_t newEndDate
   return Request("PATCH", std::string(kRecurringRulesPath) + std::to_string(ruleId) + "/", body, response, error);
 }
 
+bool DispatcharrClient::GetReusableAnswer(const char* path, ReusableJson& memo, json& responseOut, std::string& error,
+                                          bool reuseRecentAnswer)
+{
+  std::uint64_t ticket = 0;
+  {
+    std::lock_guard<std::mutex> lock(m_reusableAnswersMutex);
+    if (reuseRecentAnswer)
+    {
+      if (const auto recent = memo.Get(std::chrono::steady_clock::now()))
+      {
+        responseOut = **recent;
+        return true;
+      }
+    }
+    ticket = memo.Ticket();
+  }
+  if (!Request("GET", path, json(), responseOut, error))
+    return false;
+  std::lock_guard<std::mutex> lock(m_reusableAnswersMutex);
+  memo.Store(std::make_shared<const json>(responseOut), std::chrono::steady_clock::now(), ticket);
+  return true;
+}
+
 bool DispatcharrClient::FindCoreSettingsRow(const std::string& key, int& idOut, json& valueOut, std::string& error,
-                                            bool* valueWasObjectOut)
+                                            bool* valueWasObjectOut, bool reuseRecentAnswer)
 {
   if (!EnsureAuthenticated(error))
     return false;
 
   json response;
-  if (!Request("GET", kCoreSettingsPath, json(), response, error))
+  if (!GetReusableAnswer(kCoreSettingsPath, m_coreSettingsAnswer, response, error, reuseRecentAnswer))
     return false;
 
   // Confirmed against a live instance: a bare array, not {"results": [...]}
@@ -2172,7 +2195,7 @@ bool DispatcharrClient::SetDvrOffsetMinutesLocked(const int* preMinutes, const i
   int id = 0;
   json value;
   bool valueWasObject = false;
-  if (!FindCoreSettingsRow(kDvrSettingsKey, id, value, error, &valueWasObject))
+  if (!FindCoreSettingsRow(kDvrSettingsKey, id, value, error, &valueWasObject, false))
     return false;
   // Fix for a real, confirmed gap: a dvr_settings row whose real "value"
   // wasn't a JSON object (however that happened server-side) used to be
@@ -2193,7 +2216,12 @@ bool DispatcharrClient::SetDvrOffsetMinutesLocked(const int* preMinutes, const i
   // function's own comment.
   json body = {{"value", MergeDvrOffsetMinutes(value, preMinutes, postMinutes)}};
   json response;
-  return Request("PATCH", std::string(kCoreSettingsPath) + std::to_string(id) + "/", body, response, error);
+  const bool ok = Request("PATCH", std::string(kCoreSettingsPath) + std::to_string(id) + "/", body, response, error);
+  // Whatever it answered (a timeout may still have been applied), the stored settings answer may no longer be the
+  // server's, and the padding sync must not read it back as current.
+  std::lock_guard<std::mutex> lock(m_reusableAnswersMutex);
+  m_coreSettingsAnswer.Forget();
+  return ok;
 }
 
 bool DispatcharrClient::GetSystemTimeZone(std::string& timeZoneOut, std::string& error)
@@ -2273,7 +2301,7 @@ bool DispatcharrClient::IsCurrentUserAdmin(bool& isAdminOut, std::string& error)
   if (!EnsureAuthenticated(error))
     return false;
   json response;
-  if (!Request("GET", kCurrentUserPath, json(), response, error))
+  if (!GetReusableAnswer(kCurrentUserPath, m_currentUserAnswer, response, error))
     return false;
   if (!response.contains("user_level"))
   {
@@ -2289,7 +2317,7 @@ bool DispatcharrClient::GetCurrentUserDvrAccess(DvrAccess& accessOut, bool& leve
   if (!EnsureAuthenticated(error))
     return false;
   json response;
-  if (!Request("GET", kCurrentUserPath, json(), response, error))
+  if (!GetReusableAnswer(kCurrentUserPath, m_currentUserAnswer, response, error))
     return false;
   accessOut = DvrAccessFromAnsweredUserJson(response, levelKnownOut);
   return true;
@@ -2310,7 +2338,7 @@ bool DispatcharrClient::IsCatchupEnabledForCurrentUser(bool& enabledOut, std::st
   if (!EnsureAuthenticated(error))
     return false;
   json response;
-  if (!Request("GET", kCurrentUserPath, json(), response, error))
+  if (!GetReusableAnswer(kCurrentUserPath, m_currentUserAnswer, response, error))
     return false;
   const json& customProperties = FieldRefOrNull(response, "custom_properties");
   enabledOut = FieldOr(customProperties, "catchup_enabled", true);

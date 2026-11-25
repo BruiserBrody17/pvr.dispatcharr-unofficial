@@ -179,6 +179,7 @@ set(DISPATCHARR_HEADERS
     src/RecordingVisibility.h
     src/Staleness.h
     src/RequestTimeout.h
+    src/ReusableAnswer.h
     src/ServerOffsetCrossCheck.h
     src/RefreshEvents.h
     src/PluginUrlUtil.h
