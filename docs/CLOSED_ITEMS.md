@@ -72,6 +72,8 @@ rules. The rule was deleted afterwards and its occurrences went with it. Two ear
 on the same account renewing the rule within seconds, before the test build's cycle came round: any client of the addon
 renews an owned rule that is due, which is how it is meant to work.
 
+**Kodi 21.3 (2026-11-25), with the `Omega` port's CI build:** four requests a one-minute cycle (the worker's rules,
+then Kodi's rules, series rules and recordings), against five with the released 0.13.5.
 
 #### Startup fetches the core settings and the current user three times each
 
@@ -107,6 +109,8 @@ each endpoint at startup, and one fresh settings read for a padding push. Both m
 
 The server's padding was put back through the addon afterwards.
 
+**Kodi 21.3 (2026-11-25), with the `Omega` port's CI build:** one GET of each endpoint at a cold start, against three
+of each with the released 0.13.5, counted through the same forwarder.
 
 #### Kodi 22 crashes when the addon restarts after a change of server address
 
