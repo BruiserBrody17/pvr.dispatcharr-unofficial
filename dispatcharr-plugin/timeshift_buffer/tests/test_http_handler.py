@@ -26,6 +26,9 @@ plugin = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(plugin)
 
 _UUID = "11111111-2222-3333-4444-555555555555"
+# The real Redis-backed state functions, before any fixture replaces them (the round-trip tests at the end use them).
+_REAL_GET_BUFFER_STATE = plugin._get_buffer_state
+_REAL_UPDATE_BUFFER_STATE = plugin._update_buffer_state
 _TOKEN = "s3cret-token"
 _SEGMENT = bytes(range(256)) * 4  # 1024 bytes, every byte value distinct per 256
 
@@ -51,7 +54,7 @@ def served(tmp_path, monkeypatch):
 
     heartbeats = []
     monkeypatch.setattr(plugin, "_get_buffer_state", lambda uuid: {"access_token": _TOKEN} if uuid == _UUID else None)
-    monkeypatch.setattr(plugin, "_update_buffer_state", lambda uuid, fn: heartbeats.append(uuid))
+    monkeypatch.setattr(plugin, "_update_buffer_state", lambda uuid, fn, initial=None: heartbeats.append(uuid))
 
     logger = _Logger()
     server = plugin._BufferHTTPServer(("127.0.0.1", 0), plugin._BufferRequestHandler)
@@ -312,7 +315,7 @@ def test_the_token_never_reaches_the_log(served):
 
 
 def test_a_heartbeat_failure_does_not_fail_the_response(served, monkeypatch):
-    def boom(uuid, fn):
+    def boom(uuid, fn, initial=None):
         raise RuntimeError("redis is down")
 
     monkeypatch.setattr(plugin, "_update_buffer_state", boom)
@@ -756,7 +759,9 @@ def test_a_fetch_stamps_the_buffer_heartbeat_with_the_shared_clock(served, monke
 
     monkeypatch.setattr(plugin, "_redis", lambda: _Redis())
     monkeypatch.setattr(plugin.time, "time", lambda: 1.0)
-    monkeypatch.setattr(plugin, "_update_buffer_state", lambda uuid, fn: stamped.update(fn({"viewers": []})))
+    monkeypatch.setattr(
+        plugin, "_update_buffer_state", lambda uuid, fn, initial=None: stamped.update(fn({"viewers": []}))
+    )
 
     status, _headers, _body = _request(served, "GET", _url())
 
@@ -920,8 +925,10 @@ def polls(served, monkeypatch):
     """Records each call the manifest route makes into the shared poll answer, which returns a fixed manifest."""
     calls = []
 
-    def answer(channel_uuid, viewer_id, supplied_token, settings_dict, logger, from_file_server=False):
-        calls.append((channel_uuid, viewer_id, supplied_token, settings_dict, from_file_server))
+    def answer(channel_uuid, viewer_id, supplied_token, settings_dict, logger, from_file_server=False, state=None):
+        calls.append(
+            (channel_uuid, viewer_id, supplied_token, plugin._settings_of(settings_dict), from_file_server, state)
+        )
         return {"status": "ok", "segments": [], "http_port": 9192}
 
     monkeypatch.setattr(plugin.Plugin, "_answer_live_manifest_poll", staticmethod(answer))
@@ -935,8 +942,9 @@ def test_the_manifest_route_answers_the_get_live_manifest_poll_as_json(served, p
     assert headers["Content-Type"] == "application/json"
     assert headers["Cache-Control"] == "no-store"
     assert json.loads(body) == {"status": "ok", "segments": [], "http_port": 9192}
-    # The same poll the action makes, with this request's viewer and token and the process's latest settings.
-    assert polls == [(_UUID, "v1", _TOKEN, {"http_port": 9192}, True)]
+    # The same poll the action makes, with this request's viewer and token, the process's latest settings and the
+    # state the token check read (not read a second time).
+    assert polls == [(_UUID, "v1", _TOKEN, {"http_port": 9192}, True, {"access_token": _TOKEN})]
     # The poll itself refreshes the buffer (_touch_after_manifest_poll()); the route adds no second write.
     assert served.heartbeats == []
 
@@ -1018,3 +1026,121 @@ def test_the_manifest_route_answers_503_when_the_token_cannot_be_checked(served,
     status, _, _ = _request(served, "GET", f"/{_UUID}/manifest.json?token={_TOKEN}")
     assert status == 503
     assert polls == []
+
+
+# -- Redis round trips per request (2026-11-22 refactoring sweep) ----------------------------------------------------
+
+
+class _CountingRedis:
+    """The Redis commands a file-server request sends, over a dict: GET, SET, the compare-and-set's EVAL, TIME and the
+    stream-switch check's HMGET. Every call is recorded in `calls`."""
+
+    def __init__(self, now=50_000.0):
+        self.store = {}
+        self.calls = []
+        self.now = now
+        self.before_eval = None
+
+    def get(self, key):
+        self.calls.append(f"GET {key}")
+        return self.store.get(key)
+
+    def set(self, key, value, ex=None, nx=False):  # noqa: ARG002
+        self.calls.append(f"SET {key}")
+        self.store[key] = value
+        return True
+
+    def eval(self, script, numkeys, key, expected, new=None, ttl=None):  # noqa: ARG002
+        self.calls.append(f"EVAL {key}")
+        if self.before_eval is not None:
+            self.before_eval(self)
+        if self.store.get(key) != expected:
+            return 0
+        self.store[key] = new
+        return 1
+
+    def time(self):
+        self.calls.append("TIME")
+        return (int(self.now), int((self.now % 1) * 1_000_000))
+
+    def hmget(self, key, *fields):
+        self.calls.append(f"HMGET {key}")
+        return [None] * len(fields)
+
+
+@pytest.fixture()
+def counted(served, monkeypatch):
+    """The file server over a running buffer whose state is in a counting fake Redis (the real state functions)."""
+    redis = _CountingRedis()
+    monkeypatch.setattr(plugin, "_redis", lambda: redis)
+    monkeypatch.setattr(plugin, "_get_buffer_state", _REAL_GET_BUFFER_STATE)
+    monkeypatch.setattr(plugin, "_update_buffer_state", _REAL_UPDATE_BUFFER_STATE)
+    monkeypatch.setattr(plugin, "_shared_clock_sync", None)
+    # The reading below stays current however slow the runner is, so no TIME lands in the counted calls.
+    monkeypatch.setattr(plugin, "_SHARED_CLOCK_RESYNC_SECONDS", 3600.0)
+    playlist = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:2.0,\nseg_00001.ts\n"
+    (served.channel_dir / "live.m3u8").write_text(playlist)
+    state = {
+        "channel_uuid": _UUID,
+        "storage_path": str(served.root),
+        "access_token": _TOKEN,
+        "http_port": 9192,
+        "pid": None,
+        "viewers": ["v1"],
+        "viewer_heartbeats": {"v1": 1.0},
+        "last_heartbeat": 1.0,
+    }
+    redis.store[plugin._buffer_key(_UUID)] = json.dumps(state)
+    plugin._shared_now()  # this process has read the shared clock once already, as a running one has
+    redis.calls.clear()
+    served.redis = redis
+    return served
+
+
+def _stored_state(counted):
+    return json.loads(counted.redis.store[plugin._buffer_key(_UUID)])
+
+
+def test_a_segment_read_costs_two_redis_round_trips(counted):
+    """The token check's GET and the heartbeat's compare-and-set: no second GET of the state, no TIME."""
+    status, _, body = _request(counted, "GET", _url() + "&viewer_id=v1")
+    assert status == 200
+    assert body == _SEGMENT
+    key = plugin._buffer_key(_UUID)
+    assert counted.redis.calls == [f"GET {key}", f"EVAL {key}"]
+    assert _stored_state(counted)["viewer_heartbeats"]["v1"] == pytest.approx(50_000.0, abs=1.0)
+
+
+def test_a_manifest_poll_costs_three_redis_round_trips_and_no_settings_read(counted):
+    """The token check's GET, the heartbeat's compare-and-set and the stream-switch check's HMGET. The settings are not
+    read: a steady poll uses none."""
+    status, _, body = _request(counted, "GET", f"/{_UUID}/manifest.json?token={_TOKEN}&viewer_id=v1")
+    assert status == 200
+    answer = json.loads(body)
+    assert answer["status"] == "ok"
+    assert len(answer["segments"]) == 1
+    key = plugin._buffer_key(_UUID)
+    assert [call.split(" ")[0] for call in counted.redis.calls] == ["GET", "EVAL", "HMGET"]
+    assert counted.redis.calls[:2] == [f"GET {key}", f"EVAL {key}"]
+    assert _stored_state(counted)["viewer_heartbeats"]["v1"] == pytest.approx(50_000.0, abs=1.0)
+
+
+def test_a_write_between_the_token_check_and_the_heartbeat_is_kept(counted):
+    """Another request registers a viewer after this one's token check: the compare-and-set refuses the copy the check
+    read, and the heartbeat is applied to a fresh read, so the registration survives."""
+    key = plugin._buffer_key(_UUID)
+
+    def register_another_viewer(redis):
+        redis.before_eval = None
+        state = json.loads(redis.store[key])
+        state["viewers"].append("v2")
+        state["viewer_heartbeats"]["v2"] = 2.0
+        redis.store[key] = json.dumps(state)
+
+    counted.redis.before_eval = register_another_viewer
+    status, _, _ = _request(counted, "GET", _url() + "&viewer_id=v1")
+    assert status == 200
+    assert counted.redis.calls == [f"GET {key}", f"EVAL {key}", f"GET {key}", f"EVAL {key}"]
+    stored = _stored_state(counted)
+    assert stored["viewers"] == ["v1", "v2"]
+    assert stored["viewer_heartbeats"] == {"v1": pytest.approx(50_000.0, abs=1.0), "v2": 2.0}

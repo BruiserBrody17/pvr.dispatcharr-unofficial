@@ -303,7 +303,7 @@ def _cas_buffer_state(channel_uuid, expected, new_state) -> bool:
         return True
 
 
-def _update_buffer_state(channel_uuid, mutate):
+def _update_buffer_state(channel_uuid, mutate, initial=None):
     """Atomic read-modify-write of one buffer's state, for every writer that
     used to do a plain GET then SET.
 
@@ -323,9 +323,22 @@ def _update_buffer_state(channel_uuid, mutate):
     heartbeat overwriting another request's viewer registration, a heartbeat
     overwriting the "stopping" marker so a start_buffer could reattach to a
     buffer mid-teardown, and a heartbeat read just before a teardown being
-    written back afterwards, resurrecting a deleted state."""
-    for _ in range(_STATE_UPDATE_ATTEMPTS):
-        state = _get_buffer_state(channel_uuid)
+    written back afterwards, resurrecting a deleted state.
+
+    `initial`: a state this request has just read (a _BufferState with its `raw`), tried first instead of reading it
+    again: a file-server request reads the state for its token check a moment before its heartbeat write, and the
+    second GET was one of the round trips per segment read and manifest poll (2026-11-22 refactoring sweep). Safe
+    because the compare-and-set compares the raw text: if anything was written since, the attempt is refused and the
+    loop re-reads as before. `mutate` gets a copy parsed from `raw`, so the caller's dict is never changed. Not used
+    once this Redis has refused the script, since the unguarded fallback write would store a state built from the
+    older read (the refusal that first reveals it writes from it once, as unguarded as any fallback write)."""
+    for attempt in range(_STATE_UPDATE_ATTEMPTS):
+        state = None
+        if attempt == 0 and getattr(initial, "raw", None) is not None and not _cas_fallback_logged:
+            state = _BufferState(json.loads(initial.raw))
+            state.raw = initial.raw
+        if state is None:
+            state = _get_buffer_state(channel_uuid)
         if state is None:
             return "absent", None
         expected = getattr(state, "raw", None)
@@ -598,6 +611,30 @@ def _renew_start_buffer_lock(channel_uuid: str, token: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
+#: How long _shared_now() counts on from one reading of Redis TIME before it asks again.
+_SHARED_CLOCK_RESYNC_SECONDS = 5.0
+
+# The last reading of Redis TIME: (the client asked, its seconds, this process's monotonic clock then). Replaced
+# whole, never changed in place, so a thread reading it sees one consistent reading.
+_shared_clock_sync = None
+
+
+def _shared_clock_reading(sync, client, monotonic_now: float, resync_seconds: float) -> float | None:
+    """The shared time a reading of Redis TIME (_shared_clock_sync's shape) implies at `monotonic_now`: the reading plus
+    the monotonic time since. None when Redis must be asked again: no reading yet, one from another client (Dispatcharr
+    keeps one per process; a new one may reach another server), one `resync_seconds` old, or a monotonic clock that
+    reads earlier than it did then."""
+    if sync is None:
+        return None
+    synced_client, redis_seconds, synced_monotonic = sync
+    if synced_client is not client:
+        return None
+    elapsed = monotonic_now - synced_monotonic
+    if elapsed < 0 or elapsed >= resync_seconds:
+        return None
+    return redis_seconds + elapsed
+
+
 def _shared_now() -> float:
     """Seconds since the epoch on the one clock every Dispatcharr worker shares: Redis's own TIME.
 
@@ -610,12 +647,26 @@ def _shared_now() -> float:
     clock (`_IdleTracker`, 0.8.14). Falls back to this process's wall clock when Redis cannot say (not reachable, or a
     stand-in without TIME), which is what these timestamps always were.
     Timestamps that are only compared with this process's own filesystem (a directory's mtime, the owner file) stay on
-    time.time()."""
+    time.time().
+
+    Redis is asked at most every _SHARED_CLOCK_RESYNC_SECONDS; in between the last answer is carried forward on this
+    process's monotonic clock (_shared_clock_reading()). Every stamp was a TIME round trip of its own, one more for each
+    retried compare-and-set (2026-11-22 refactoring sweep). The cost: a step of the Redis
+    host's clock reaches this process up to that long later, against the 30 s and 120 s windows these stamps are
+    compared with (_TEARDOWN_GRACE_SECONDS, _RESTART_MARKER_SECONDS, _STOPPED_VIEWER_TTL_SECONDS). A failed TIME is
+    not remembered: the next call asks again, as before."""
+    global _shared_clock_sync
     try:
         client = _redis()
         if client is not None:
+            carried = _shared_clock_reading(_shared_clock_sync, client, time.monotonic(), _SHARED_CLOCK_RESYNC_SECONDS)
+            if carried is not None:
+                return carried
+            before = time.monotonic()
             seconds, microseconds = client.time()
-            return float(seconds) + float(microseconds) / 1_000_000.0
+            now = float(seconds) + float(microseconds) / 1_000_000.0
+            _shared_clock_sync = (client, now, (before + time.monotonic()) / 2.0)
+            return now
     except Exception:
         pass
     return time.time()
@@ -771,8 +822,9 @@ def _apply_read_heartbeat(state: dict, now: float, viewer_id, supplied_token):
     """The state write for one served file-server request (_touch_heartbeat()), or None to write nothing.
 
     None when the request's token names a buffer this state has replaced since _check_access_token() let the request
-    through: the token is checked with one read and the write re-reads, so another worker's teardown and start can
-    land in between, and the read would otherwise register its viewer on the replacement (the same check the heartbeat
+    through: the token is checked with one read and the write happens later (from that read, or a re-read when the
+    compare-and-set refuses it), so another worker's teardown and start can land in between, and the read would
+    otherwise register its viewer on the replacement (the same check the heartbeat
     and get_live_manifest actions make inside their atomic update). Otherwise _apply_heartbeat() with the request's
     viewer_id, except that an id not already listed is added only while fewer than _MAX_VIEWERS_ADDED_BY_READS are;
     past that the read refreshes only the buffer-wide stamp."""
@@ -836,6 +888,25 @@ def _route_settings() -> dict:
     except Exception:
         pass
     return _last_known_settings if _last_known_settings is not None else _latest_settings_dict
+
+
+def _read_once(read):
+    """A zero-argument callable that calls `read` the first time and gives that answer every time after."""
+    answers = []
+
+    def once():
+        if not answers:
+            answers.append(read())
+        return answers[0]
+
+    return once
+
+
+def _settings_of(settings) -> dict:
+    """A manifest poll's settings as a dict. They come as one (the get_live_manifest action has them already) or as a
+    callable that reads them (the file server's route, _read_once(_route_settings)), which is called only here, where a
+    poll is about to use a setting: a steady poll never does, and the Redis read was one of its round trips."""
+    return settings() if callable(settings) else settings
 
 
 def _close_thread_db_connections():
@@ -1020,7 +1091,7 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
         request doesn't map to a real file under storage_path."""
         return _resolve_request_path(self.path, self.server.storage_path)
 
-    def _touch_heartbeat(self, channel_uuid):
+    def _touch_heartbeat(self, channel_uuid, state=None):
         # Every successful fetch (playlist or segment) counts as "someone's
         # still watching" -- this is what lets the idle reaper work without
         # the Kodi addon (or any other client) needing to separately call
@@ -1035,11 +1106,16 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
         # 0.14.2 / 0.13.2) refreshes that viewer's own stamp too, through the same _apply_heartbeat() the heartbeat
         # action uses: a stopped viewer's in-flight read does not add it back, and one the reaper pruned is re-added
         # (_apply_read_heartbeat()).
+        #
+        # `state` is what the token check read; the write tries it first instead of reading it again
+        # (_update_buffer_state()'s `initial`).
         viewer_id = _viewer_id_from_request_path(self.path)
         token = parse_qs(urlparse(self.path).query).get("token", [None])[0]
         try:
             _update_buffer_state(
-                channel_uuid, lambda state: _apply_read_heartbeat(state, _shared_now(), viewer_id, token)
+                channel_uuid,
+                lambda current: _apply_read_heartbeat(current, _shared_now(), viewer_id, token),
+                initial=state,
             )
         except Exception:
             logger = getattr(self.server, "plugin_logger", None)
@@ -1078,6 +1154,8 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
         return start, min(end, file_size - 1)
 
     def _check_access_token(self, channel_uuid):
+        """The buffer's state when the request carries its token, else None; the heartbeat write and the manifest poll
+        go on from that read (_touch_heartbeat(), _serve_manifest())."""
         # Requires the caller to already know this specific buffer's own
         # token, issued only via the authenticated start_buffer/heartbeat
         # plugin actions (see _start_buffer's own comment) -- this file
@@ -1092,10 +1170,10 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
         state = _get_buffer_state(channel_uuid)
         expected = state.get("access_token") if state else None
         if not expected:
-            return False
+            return None
         provided = parse_qs(urlparse(self.path).query).get("token", [None])[0]
         if provided is None:
-            return False
+            return None
         # secrets.compare_digest() only accepts bytes-like objects or
         # ASCII-only strings -- a percent-encoded non-ASCII query value
         # (e.g. "?token=%C3%A9") raised an uncaught TypeError here, which
@@ -1108,31 +1186,35 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
         # for a well-formed str, but a request path shouldn't be trusted
         # to always produce one).
         try:
-            return secrets.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
+            matches = secrets.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
         except UnicodeEncodeError:
-            return False
+            return None
+        return state if matches else None
 
     def _resolve_and_authorize(self):
         """Shared do_GET/do_HEAD preamble: resolves the request path,
         checks the access token, and confirms the target file exists --
         sending the appropriate error response itself on any failure.
-        Returns (channel_uuid, target) on success, (None, None) otherwise
-        (caller should just return immediately in that case)."""
+        Returns (channel_uuid, target, the buffer's state as the token check
+        read it) on success, (None, None, None) otherwise (caller should just
+        return immediately in that case)."""
         channel_uuid, target = self._resolve_path()
         if channel_uuid is None:
             self.send_error(404, "Not found")
-            return None, None
-        if not self._authorize(channel_uuid):
-            return None, None
+            return None, None, None
+        state = self._authorize(channel_uuid)
+        if state is None:
+            return None, None, None
         if target is None or not target.is_file() or not _is_servable_name(target.name):
             self.send_error(404, "Not found")
-            return None, None
-        return channel_uuid, target
+            return None, None, None
+        return channel_uuid, target, state
 
-    def _authorize(self, channel_uuid) -> bool:
-        """Checks the request's token for `channel_uuid`, sending the 403 or 503 itself when it fails."""
+    def _authorize(self, channel_uuid):
+        """Checks the request's token for `channel_uuid`: the buffer's state when it matches (_check_access_token()),
+        else None after sending the 403 or 503 itself."""
         try:
-            authorized = self._check_access_token(channel_uuid)
+            state = self._check_access_token(channel_uuid)
         except Exception:
             # The token lives in Redis, and redis-py's ConnectionError/TimeoutError are not the built-in ones (a
             # corrupt state raises ValueError): uncaught, every playlist and segment request during an outage ended in
@@ -1147,11 +1229,11 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
                     suppressed,
                 )
             self.send_error(503, "Service unavailable")
-            return False
-        if not authorized:
+            return None
+        if state is None:
             self.send_error(403, "Forbidden")
-            return False
-        return True
+            return None
+        return state
 
     def _manifest_route_channel(self):
         """The channel uuid when this request names a buffer's manifest route (_MANIFEST_ROUTE_NAME), else None. Only
@@ -1165,18 +1247,22 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
         return parts[0]
 
     def _serve_manifest(self, channel_uuid):
-        if not self._authorize(channel_uuid):
+        state = self._authorize(channel_uuid)
+        if state is None:
             return
         logger = getattr(self.server, "plugin_logger", None) or logging.getLogger(__name__)
         token = parse_qs(urlparse(self.path).query).get("token", [None])[0]
         try:
+            # The settings are read from Redis only if this poll decides a restart or a stream switch: a steady poll
+            # never reads them (_settings_of()).
             answer = Plugin._answer_live_manifest_poll(
                 channel_uuid,
                 _viewer_id_from_request_path(self.path),
                 token,
-                _route_settings(),
+                _read_once(_route_settings),
                 logger,
                 from_file_server=True,
+                state=state,
             )
             body = _encode_manifest_answer(answer)
         except Exception:
@@ -1226,7 +1312,7 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
         if manifest_channel is not None:
             self._serve_manifest(manifest_channel)
             return
-        channel_uuid, target = self._resolve_and_authorize()
+        channel_uuid, target, state = self._resolve_and_authorize()
         if channel_uuid is None:
             return
 
@@ -1261,7 +1347,7 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
                 return
 
             status, start, length, content_range = self._plan_range_response(range_result, file_size)
-            self._touch_heartbeat(channel_uuid)
+            self._touch_heartbeat(channel_uuid, state)
 
             f.seek(start)
             remaining = file_size - start if length is None else length
@@ -1298,7 +1384,7 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
                 remaining -= len(chunk)
 
     def do_HEAD(self):
-        channel_uuid, target = self._resolve_and_authorize()
+        channel_uuid, target, state = self._resolve_and_authorize()
         if channel_uuid is None:
             return
 
@@ -1315,7 +1401,7 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
             self.send_error(404, "Not found")
             return
 
-        self._touch_heartbeat(channel_uuid)
+        self._touch_heartbeat(channel_uuid, state)
         self.send_response(200)
         self.send_header("Content-Type", self._content_type_for(target))
         self.send_header("Content-Length", str(file_size))
@@ -4883,11 +4969,13 @@ def _apply_heartbeat(state: dict, now: float, viewer_id=None) -> dict:
     Pulled out specifically so it's unit-testable standalone; see
     tests/test_timeshift_buffer.py.
 
-    Callers matter as much as this function: each call site re-reads
-    state from Redis immediately before calling this and writing the
-    result back, rather than reusing a copy read earlier and held
-    across any real work in between (_get_live_manifest() can mean up
-    to ~1,800 stat() calls). Real, confirmed race this fixes: a
+    Callers matter as much as this function: every write goes through
+    _update_buffer_state(), whose compare-and-set refuses a state that
+    changed since it was read, so a copy read earlier and held across
+    real work in between (_get_live_manifest() can mean up to ~1,800
+    stat() calls) is never written over a newer one; since 0.8.20 such a
+    copy may be tried first (`initial`) and is re-read when refused.
+    Real, confirmed race this closes: a
     concurrent start_buffer registering a new viewer in that gap had
     its registration silently overwritten once the expensive work
     finished and the stale, viewer-less copy got written back -- the
@@ -6202,12 +6290,14 @@ class Plugin:
 
     @classmethod
     def _answer_live_manifest_poll(
-        cls, channel_uuid, viewer_id, supplied_token, settings_dict, logger, from_file_server=False
+        cls, channel_uuid, viewer_id, supplied_token, settings_dict, logger, from_file_server=False, state=None
     ):
         """One manifest poll, the same answer whether it came as the get_live_manifest action or as a GET of the file
         server's manifest route (_BufferRequestHandler._serve_manifest(), _MANIFEST_ROUTE_NAME). `from_file_server`:
         the route needs only the buffer's token, not a Dispatcharr login, so its poll registers a new viewer only as a
-        segment read does (_apply_read_heartbeat()'s cap)."""
+        segment read does (_apply_read_heartbeat()'s cap). `settings_dict`: a dict, or a callable read only when a
+        setting is used (_settings_of()). `state`: the buffer's state as the route's token check just read it, used
+        instead of reading it again."""
         # Real, confirmed bug this fixes (found live 2026-09-28, see
         # docs/OPEN_ITEMS.md): this call site used to only refresh the
         # buffer-wide last_heartbeat, never this specific viewer's own
@@ -6222,7 +6312,8 @@ class Plugin:
         # viewer -- confirmed live end-to-end against a real Kodi client.
         # (That is why the caller passes `viewer_id`.)
 
-        state = _get_buffer_state(channel_uuid)
+        if state is None:
+            state = _get_buffer_state(channel_uuid)
         if not state:
             # By the time a caller is polling get_live_manifest at all, it
             # already went through a successful start_buffer, which writes
@@ -6283,7 +6374,9 @@ class Plugin:
             # slow to answer looked idle from its start and the reaper ended it idle_timeout_seconds in, while the
             # addon was still polling (docs/CLOSED_ITEMS.md, "`timeshift_buffer` reaps a buffer that has not written
             # its first playlist yet as idle").
-            cls._touch_after_manifest_poll(channel_uuid, supplied_token, viewer_id, from_file_server)
+            cls._touch_after_manifest_poll(
+                channel_uuid, supplied_token, viewer_id, from_file_server, initial=None if restarted else state
+            )
             if restarted:
                 return {"status": "error", "message": _RESTARTED_WITHOUT_AUDIO_MAP_MESSAGE}
             return {"status": "error", "message": str(exc)}
@@ -6292,14 +6385,14 @@ class Plugin:
             return {"status": "error", "message": str(exc)}
 
         # Asking for the manifest is itself a sign this buffer is actively
-        # being watched. Re-fetch a fresh copy of state right before
-        # writing back, rather than reusing the copy read at the top of
-        # this call: _get_live_manifest() above can mean up to ~1,800
-        # stat() calls, long enough for a concurrent start_buffer to
-        # register a new viewer in the meantime -- writing back the
-        # stale, viewer-less copy would otherwise silently overwrite
-        # that registration (a real, confirmed race; see
-        # _apply_heartbeat()'s own comment). state itself (http_port
+        # being watched. The write-back must never store the copy read at
+        # the top of this call over a newer state: _get_live_manifest()
+        # above can mean up to ~1,800 stat() calls, long enough for a
+        # concurrent start_buffer to register a new viewer in the meantime
+        # -- writing back the stale, viewer-less copy would silently
+        # overwrite that registration (a real, confirmed race; see
+        # _apply_heartbeat()'s own comment). The compare-and-set in
+        # _update_buffer_state() is what prevents it (below). state itself (http_port
         # etc., used in the response below) is stable, set-once metadata
         # unaffected by this, so the original read is still fine to
         # answer the caller from.
@@ -6314,7 +6407,12 @@ class Plugin:
         # heartbeat, undoing the teardown. The manifest itself was
         # already built successfully and is still returned to the caller
         # either way; only the write-back is skipped.
-        cls._touch_after_manifest_poll(channel_uuid, supplied_token, viewer_id, from_file_server)
+        #
+        # Since 0.8.20 the write tries the copy read at the top first (`initial`), and the compare-and-set refuses it if
+        # anything was written since (a registration, a teardown), then re-reads (_update_buffer_state()). The
+        # manifest build is cached (_manifest_cache), so that copy is usually still current, and its second GET was
+        # one of the poll's round trips.
+        cls._touch_after_manifest_poll(channel_uuid, supplied_token, viewer_id, from_file_server, initial=state)
         if manifest.get("ended"):
             fresh = _get_buffer_state(channel_uuid)
             if (fresh and _dead_only_for_a_restart(state, fresh, _shared_now())) or cls._restart_if_switch_was_refused(
@@ -6353,25 +6451,31 @@ class Plugin:
             if step == "record":
                 _record_upstream_stream_id(channel_uuid, state, upstream_stream_id)
             elif step == "wait":
-                _freeze_for_stream_switch(channel_uuid, state, upstream_stream_id, settings_dict, logger)
+                _freeze_for_stream_switch(channel_uuid, state, upstream_stream_id, _settings_of(settings_dict), logger)
             elif step == "thaw":
                 _thaw_after_stream_switch(channel_uuid, state)
             elif step == "restart":
-                _start_stream_switch_restart(channel_uuid, state, upstream_stream_id, settings_dict, logger)
+                _start_stream_switch_restart(
+                    channel_uuid, state, upstream_stream_id, _settings_of(settings_dict), logger
+                )
         except Exception:
             logger.exception("timeshift_buffer: couldn't follow a stream switch on %s", channel_uuid)
 
     @staticmethod
-    def _touch_after_manifest_poll(channel_uuid, supplied_token, viewer_id, from_file_server=False) -> None:
+    def _touch_after_manifest_poll(
+        channel_uuid, supplied_token, viewer_id, from_file_server=False, initial=None
+    ) -> None:
         """A get_live_manifest poll, answered or "not ready", counts as activity for the buffer and its caller.
-        Applied to a fresh read, never the copy read before the manifest was built: a concurrent start_buffer may have
-        registered a viewer meanwhile (_apply_heartbeat()), and a buffer torn down meanwhile stays gone. The token is
-        checked again, as in _heartbeat(): a replacement started in the meantime must not get this caller registered
-        on it."""
+        Applied to the stored state, never written over it from the copy read before the manifest was built: a
+        concurrent start_buffer may have registered a viewer meanwhile (_apply_heartbeat()), and a buffer torn down
+        meanwhile stays gone. That copy (`initial`) is tried first and refused by the compare-and-set if either
+        happened (_update_buffer_state()). The token is checked again, as in _heartbeat(): a replacement started in
+        the meantime must not get this caller registered on it."""
         if from_file_server:
             _update_buffer_state(
                 channel_uuid,
                 lambda fresh_state: _apply_read_heartbeat(fresh_state, _shared_now(), viewer_id, supplied_token),
+                initial=initial,
             )
             return
         _update_buffer_state(
@@ -6381,6 +6485,7 @@ class Plugin:
                 if _is_stale_access_token(fresh_state, supplied_token)
                 else _apply_heartbeat(fresh_state, _shared_now(), viewer_id)
             ),
+            initial=initial,
         )
 
     @staticmethod
@@ -6399,7 +6504,9 @@ class Plugin:
         if not _should_restart_without_audio_map(state, _shared_now(), 0, _read_log_tail(channel_dir), alive=False):
             return False
         try:
-            return _restart_without_audio_map(channel_uuid, state, settings_dict, logger, continue_playlist=True)
+            return _restart_without_audio_map(
+                channel_uuid, state, _settings_of(settings_dict), logger, continue_playlist=True
+            )
         except Exception:
             logger.exception(
                 "timeshift_buffer: restarting the buffer for %s without the audio map after its stream switch failed",
@@ -6419,6 +6526,7 @@ class Plugin:
             return False
         alive = _is_process_alive(state.get("pid"), state.get("pid_start_ticks"))
         log_text = _read_log_head(channel_dir) if alive else _read_log_tail(channel_dir)
+        settings_dict = _settings_of(settings_dict)
         segment_seconds = _setting(settings_dict, "segment_seconds")
         if not _should_restart_without_audio_map(state, _shared_now(), segment_seconds, log_text, alive):
             return False

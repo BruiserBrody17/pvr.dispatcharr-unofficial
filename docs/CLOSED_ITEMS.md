@@ -6,6 +6,43 @@
 
 ### Fixed
 
+#### `timeshift_buffer`: each file-server request re-reads state it already holds and asks Redis for the time
+
+**Opened 2026-11-22; Redis round trips, prototyped, needs a live check.** A manifest-route poll GETs the buffer state
+for the token check, the published settings, the state again in `_answer_live_manifest_poll()` and a third time for
+the heartbeat CAS; a segment read GETs it twice. Settings are only used when a stream switch or restart is decided.
+Every stamp is `_shared_now()`, a Redis `TIME` round trip (23 call sites, some inside CAS closures that a retry repeats).
+Proposal: hand the state already read to the CAS as its first attempt (a lost CAS re-reads as today), resolve settings
+only where used, and cache the Redis-to-monotonic clock offset per process with a re-sync every few seconds (the arithmetic
+a pure function). Prototype counted against a fake Redis: manifest poll 7 round trips to 3, segment read 4 to 2;
+the clock cache notices a step of the Redis host's clock up to one sync interval late.
+
+**Fixed 2026-11-26 in `timeshift_buffer` 0.8.20 (unreleased), as proposed.** `_check_access_token()` returns the state
+it read, and the poll and the segment read's heartbeat go on from it; `_update_buffer_state()` tries it first as
+`initial` (a copy parsed from its text, so the caller's dict is untouched), and the compare-and-set refuses it if
+anything was written since, re-reading as before. Not used on a Redis that refuses scripts, where the fallback write is
+unguarded. The route hands the poll a read-once settings callable used only by the restart and stream-switch steps
+(`_settings_of()`). `_shared_now()` reads Redis TIME at most every 5 s per process and carries it forward on the
+monotonic clock (`_shared_clock_reading()`), asking again at once for another client or after a failed reading.
+Counted through the real file server against a counting fake Redis: a manifest poll 7 round trips to 3 (GET, EVAL,
+HMGET) and a segment read 4 to 2 (GET, EVAL). The sweep's further option, skipping heartbeat writes under a second
+old, was not taken. `docs/TIMESHIFT.md`, "Fewer Redis round trips per file-server request (0.8.20)", has the design;
+tests and mutation checks are in `docs/TEST_COVERAGE.md` (`timeshift_buffer`).
+
+**Confirmed live 2026-11-26** on a throwaway all-in-one Dispatcharr 0.34.1 in Docker on the Kodi VM (the lab server
+untouched), Kodi 21.3 with the released 0.13.5 in Server-side mode on a channel with two paced test streams, Redis
+`MONITOR` in the container (commands run inside the compare-and-set script left out) and a counting forwarder in front
+of the file server. The same 62 s of playing at the live edge: the current plugin 2,233 round trips for 295 polls and
+39 segment reads (6.7 a request, matching 7 and 4 plus the reaper's), this change 1,012 for 302 and 39 (3.0): one
+compare-and-set per request, TIME 334 to 13 and the settings GET 299 to 5 (the reaper's). Paused 47 s: 534 to 243
+for 75 polls. Then, on this change: a seek back played on; a forced stream switch (`next_stream`) restarted the
+buffer's ffmpeg onto the new stream, reading the settings for it, and playback went on; a second viewer polling and
+reading from inside the container for a minute kept both viewers listed throughout, with 874 compare-and-sets for about
+850 requests (the refused ones re-read and written, no error), and was pruned after it stopped while Kodi's own stamp
+read 0.1 s from Redis's TIME; Kodi killed without a stop left the buffer reaped as idle 38 s later. No plugin error or
+contended write in Dispatcharr's log. The stack, its volume and image were removed afterwards.
+
+
 #### In-progress recording playback re-fetches the lookup and the whole playlist up to twice a second
 
 **Opened 2026-11-22; round trips, medium risk, needs a live check.** `RefreshInProgressRecordingManifest()` is

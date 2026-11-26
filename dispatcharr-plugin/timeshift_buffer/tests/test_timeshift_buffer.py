@@ -114,6 +114,13 @@ def _cas_over_patched_state_functions(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_shared_clock_reading(monkeypatch):
+    """_shared_clock_sync is module-global: without a reset, a test reusing one fake client within 5 s of another's
+    reading would get the carried-forward time instead of its fake's TIME."""
+    monkeypatch.setattr(timeshift_buffer_plugin, "_shared_clock_sync", None)
+
+
+@pytest.fixture(autouse=True)
 def _no_last_known_settings(monkeypatch):
     """_last_known_settings is module-global and every Plugin.run() sets it (_publish_settings()); without a reset one
     test's settings would answer another's _route_settings()."""
@@ -434,7 +441,7 @@ def test_check_access_token_accepts_matching_token(monkeypatch):
 
     handler = _fake_handler("/segment0.ts?token=secret123")
 
-    assert _check_access_token(handler, "chan-uuid") is True
+    assert _check_access_token(handler, "chan-uuid") == {"access_token": "secret123"}  # the state, for the write
 
 
 def test_check_access_token_rejects_wrong_token(monkeypatch):
@@ -442,7 +449,7 @@ def test_check_access_token_rejects_wrong_token(monkeypatch):
 
     handler = _fake_handler("/segment0.ts?token=wrong")
 
-    assert _check_access_token(handler, "chan-uuid") is False
+    assert _check_access_token(handler, "chan-uuid") is None
 
 
 def test_check_access_token_rejects_missing_token_query_param(monkeypatch):
@@ -450,7 +457,7 @@ def test_check_access_token_rejects_missing_token_query_param(monkeypatch):
 
     handler = _fake_handler("/segment0.ts")  # no ?token= at all
 
-    assert _check_access_token(handler, "chan-uuid") is False
+    assert _check_access_token(handler, "chan-uuid") is None
 
 
 def test_check_access_token_rejects_when_no_buffer_state_exists(monkeypatch):
@@ -461,7 +468,7 @@ def test_check_access_token_rejects_when_no_buffer_state_exists(monkeypatch):
 
     handler = _fake_handler("/segment0.ts?token=anything")
 
-    assert _check_access_token(handler, "chan-uuid") is False
+    assert _check_access_token(handler, "chan-uuid") is None
 
 
 def test_check_access_token_rejects_when_expected_token_is_empty_string(monkeypatch):
@@ -471,20 +478,20 @@ def test_check_access_token_rejects_when_expected_token_is_empty_string(monkeypa
 
     handler = _fake_handler("/segment0.ts?token=")
 
-    assert _check_access_token(handler, "chan-uuid") is False
+    assert _check_access_token(handler, "chan-uuid") is None
 
 
 def test_check_access_token_rejects_a_non_ascii_token_instead_of_raising(monkeypatch):
     """Regression test for a real bug: secrets.compare_digest() only
     accepts bytes-like objects or ASCII-only strings -- a percent-encoded
     non-ASCII query value used to raise an uncaught TypeError here rather
-    than a clean False, propagating straight through do_GET()/do_HEAD()
+    than a clean refusal, propagating straight through do_GET()/do_HEAD()
     with no response ever sent."""
     monkeypatch.setattr(timeshift_buffer_plugin, "_get_buffer_state", lambda uuid: {"access_token": "secret123"})
 
     handler = _fake_handler("/segment0.ts?token=%C3%A9")  # decodes to "é"
 
-    assert _check_access_token(handler, "chan-uuid") is False
+    assert _check_access_token(handler, "chan-uuid") is None
 
 
 # ---------------------------------------------------------------------
@@ -3994,7 +4001,9 @@ def test_run_get_live_manifest_for_an_ended_buffer_serves_the_manifest_and_does_
         "ended": True,
     }
     monkeypatch.setattr(timeshift_buffer_plugin, "_get_live_manifest", lambda s, logger: manifest)
-    monkeypatch.setattr(timeshift_buffer_plugin, "_update_buffer_state", lambda uuid, mutate: ("updated", state))
+    monkeypatch.setattr(
+        timeshift_buffer_plugin, "_update_buffer_state", lambda uuid, mutate, initial=None: ("updated", state)
+    )
     teardown_calls = []
     monkeypatch.setattr(
         timeshift_buffer_plugin, "_teardown_buffer", lambda s, logger, **kw: teardown_calls.append(s["channel_uuid"])
@@ -4023,7 +4032,9 @@ def test_a_manifest_poll_through_the_file_server_adds_a_new_viewer_only_under_th
     written = []
     monkeypatch.setattr(timeshift_buffer_plugin, "_shared_now", lambda: 1000.0)
     monkeypatch.setattr(
-        timeshift_buffer_plugin, "_update_buffer_state", lambda uuid, mutate: written.append(mutate(dict(full)))
+        timeshift_buffer_plugin,
+        "_update_buffer_state",
+        lambda uuid, mutate, initial=None: written.append(mutate(dict(full))),
     )
     touch = timeshift_buffer_plugin.Plugin._touch_after_manifest_poll
 
@@ -4054,7 +4065,9 @@ def test_a_manifest_route_poll_does_not_add_a_new_viewer_past_the_read_cap(monke
     monkeypatch.setattr(timeshift_buffer_plugin, "_get_live_manifest", lambda state, logger: manifest)
     monkeypatch.setattr(timeshift_buffer_plugin, "_shared_now", lambda: 1000.0)
     monkeypatch.setattr(
-        timeshift_buffer_plugin, "_update_buffer_state", lambda uuid, mutate: written.append(mutate(dict(full)))
+        timeshift_buffer_plugin,
+        "_update_buffer_state",
+        lambda uuid, mutate, initial=None: written.append(mutate(dict(full))),
     )
     monkeypatch.setattr(timeshift_buffer_plugin.Plugin, "_follow_stream_switch", staticmethod(lambda *a: None))
     poll = timeshift_buffer_plugin.Plugin._answer_live_manifest_poll
@@ -5793,6 +5806,101 @@ def test_cas_buffer_state_falls_back_to_a_plain_write_when_scripts_are_refused(s
     assert _stored(state_redis)["pid"] == 2
 
 
+class _CountingGets(_FakeStateRedis):
+    def __init__(self):
+        super().__init__()
+        self.get_calls = 0
+
+    def get(self, key):
+        self.get_calls += 1
+        return super().get(key)
+
+
+@pytest.fixture
+def counting_state_redis(monkeypatch):
+    client = _CountingGets()
+    monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: client)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_cas_buffer_state", _REAL_CAS)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_cas_fallback_logged", False)
+    return client
+
+
+def test_update_buffer_state_writes_from_a_current_initial_without_reading_again(counting_state_redis):
+    _seed(counting_state_redis, {"channel_uuid": _UUID, "pid": 1})
+    initial = timeshift_buffer_plugin._get_buffer_state(_UUID)
+    counting_state_redis.get_calls = 0
+
+    outcome, written = timeshift_buffer_plugin._update_buffer_state(
+        _UUID, lambda s: s.update(pid=2) or s, initial=initial
+    )
+
+    assert outcome == "written"
+    assert written["pid"] == 2
+    assert _stored(counting_state_redis)["pid"] == 2
+    assert counting_state_redis.get_calls == 0
+    assert counting_state_redis.eval_calls == 1
+    assert initial == {"channel_uuid": _UUID, "pid": 1}  # mutate got a copy: the caller still uses its own
+
+
+def test_update_buffer_state_rereads_when_the_initial_is_out_of_date(counting_state_redis):
+    _seed(counting_state_redis, {"channel_uuid": _UUID, "pid": 1, "viewers": []})
+    initial = timeshift_buffer_plugin._get_buffer_state(_UUID)
+    _seed(counting_state_redis, {"channel_uuid": _UUID, "pid": 1, "viewers": ["registered meanwhile"]})
+    counting_state_redis.get_calls = 0
+
+    outcome, _ = timeshift_buffer_plugin._update_buffer_state(_UUID, lambda s: s.update(pid=2) or s, initial=initial)
+
+    assert outcome == "written"
+    assert _stored(counting_state_redis) == {"channel_uuid": _UUID, "pid": 2, "viewers": ["registered meanwhile"]}
+    assert counting_state_redis.get_calls == 1
+    assert counting_state_redis.eval_calls == 2
+
+
+def test_update_buffer_state_never_resurrects_a_state_deleted_after_the_initial_read(counting_state_redis):
+    _seed(counting_state_redis, {"channel_uuid": _UUID, "pid": 1})
+    initial = timeshift_buffer_plugin._get_buffer_state(_UUID)
+    timeshift_buffer_plugin._delete_buffer_state(_UUID)
+
+    outcome, _ = timeshift_buffer_plugin._update_buffer_state(_UUID, lambda s: s.update(pid=2) or s, initial=initial)
+
+    assert outcome == "absent"
+    assert timeshift_buffer_plugin._buffer_key(_UUID) not in counting_state_redis.store
+
+
+def test_update_buffer_state_ignores_an_initial_without_its_raw_text(counting_state_redis):
+    """A plain dict (no `raw`) cannot be compared byte for byte with what Redis holds: it is read again."""
+    _seed(counting_state_redis, {"channel_uuid": _UUID, "pid": 1})
+    counting_state_redis.get_calls = 0
+
+    outcome, _ = timeshift_buffer_plugin._update_buffer_state(
+        _UUID, lambda s: s.update(pid=2) or s, initial={"channel_uuid": _UUID, "pid": 7}
+    )
+
+    assert outcome == "written"
+    assert counting_state_redis.get_calls == 1
+    assert _stored(counting_state_redis)["pid"] == 2
+
+
+def test_update_buffer_state_reads_again_once_this_redis_has_refused_the_script(counting_state_redis, monkeypatch):
+    """The unguarded fallback write would store a state built from the older read, so the initial is not used."""
+
+    class ResponseError(Exception):
+        pass
+
+    counting_state_redis.eval_error = ResponseError("unknown command 'eval'")
+    monkeypatch.setattr(timeshift_buffer_plugin, "_cas_fallback_logged", True)
+    _seed(counting_state_redis, {"channel_uuid": _UUID, "pid": 1, "viewers": []})
+    initial = timeshift_buffer_plugin._get_buffer_state(_UUID)
+    _seed(counting_state_redis, {"channel_uuid": _UUID, "pid": 1, "viewers": ["registered meanwhile"]})
+    counting_state_redis.get_calls = 0
+
+    outcome, _ = timeshift_buffer_plugin._update_buffer_state(_UUID, lambda s: s.update(pid=2) or s, initial=initial)
+
+    assert outcome == "written"
+    assert counting_state_redis.get_calls == 1
+    assert _stored(counting_state_redis)["viewers"] == ["registered meanwhile"]
+
+
 def test_cas_buffer_state_propagates_a_connection_error(state_redis):
     class ConnectionError_(Exception):
         pass
@@ -7385,7 +7493,9 @@ def test_a_stale_config_teardown_does_not_retake_the_start_lock_it_already_holds
     existing = {"channel_uuid": _UUID, "pid": 100, "started_at": 5.0, "http_port": 1111, "storage_path": "/old"}
     monkeypatch.setattr(timeshift_buffer_plugin, "_get_buffer_state", lambda uuid: existing)
     monkeypatch.setattr(timeshift_buffer_plugin, "_is_process_alive", lambda pid, ticks=None: True)
-    monkeypatch.setattr(timeshift_buffer_plugin, "_update_buffer_state", lambda uuid, fn: ("absent", None))
+    monkeypatch.setattr(
+        timeshift_buffer_plugin, "_update_buffer_state", lambda uuid, fn, initial=None: ("absent", None)
+    )
     monkeypatch.setattr(timeshift_buffer_plugin, "_list_buffer_keys", lambda: [])
     steps = []
     monkeypatch.setattr(timeshift_buffer_plugin, "_stop_ffmpeg", lambda s, logger: steps.append("stop"))
@@ -7945,7 +8055,9 @@ def test_a_trailing_extinf_with_no_uri_after_it_yields_no_entry_and_no_error():
 def test_stop_buffer_reports_a_contended_state_write_as_retryable(monkeypatch, tmp_path):
     state = {"channel_uuid": _UUID, "viewers": ["v1", "v2"], "viewer_heartbeats": {}}
     monkeypatch.setattr(timeshift_buffer_plugin, "_get_buffer_state", lambda uuid: dict(state))
-    monkeypatch.setattr(timeshift_buffer_plugin, "_update_buffer_state", lambda uuid, mutate: ("contended", None))
+    monkeypatch.setattr(
+        timeshift_buffer_plugin, "_update_buffer_state", lambda uuid, mutate, initial=None: ("contended", None)
+    )
     result, _logger = _run(monkeypatch, "stop_buffer", {"channel_uuid": _UUID, "viewer_id": "v1"}, {}, tmp_path)
     assert result["status"] == "error"
     assert result["retryable"] is True
@@ -8185,6 +8297,86 @@ def test_shared_now_falls_back_to_the_wall_clock_when_redis_cannot_say(monkeypat
     assert timeshift_buffer_plugin._shared_now() == 777.0
 
 
+# -- the shared clock carried forward between readings (_shared_clock_reading(), 2026-11-22 refactoring sweep) --
+
+_reading = timeshift_buffer_plugin._shared_clock_reading
+
+
+def test_shared_clock_reading_carries_a_reading_forward_on_the_monotonic_clock():
+    client = object()
+    assert _reading((client, 1_000.0, 50.0), client, 50.0, 5.0) == pytest.approx(1_000.0)
+    assert _reading((client, 1_000.0, 50.0), client, 54.9, 5.0) == pytest.approx(1_004.9)
+
+
+def test_shared_clock_reading_asks_again_when_it_must():
+    client = object()
+    assert _reading(None, client, 50.0, 5.0) is None  # nothing read yet
+    assert _reading((client, 1_000.0, 50.0), client, 55.0, 5.0) is None  # the reading is resync_seconds old
+    assert _reading((client, 1_000.0, 50.0), client, 49.9, 5.0) is None  # a monotonic clock that went back
+    assert _reading((client, 1_000.0, 50.0), object(), 51.0, 5.0) is None  # another client, maybe another server
+
+
+class _CountingClock(_FakeReaperRedisClient):
+    def __init__(self, now):
+        super().__init__()
+        self.now = now
+        self.time_calls = 0
+
+    def time(self):
+        self.time_calls += 1
+        return (int(self.now), int(round((self.now % 1) * 1_000_000)))
+
+
+def test_shared_now_asks_redis_once_per_resync_interval(monkeypatch):
+    client = _CountingClock(10_000.0)
+    monotonic = [500.0]
+    monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: client)
+    monkeypatch.setattr(timeshift_buffer_plugin.time, "monotonic", lambda: monotonic[0])
+    monkeypatch.setattr(timeshift_buffer_plugin.time, "time", lambda: 1.0)  # never consulted while Redis answers
+    monkeypatch.setattr(timeshift_buffer_plugin, "_shared_clock_sync", None)
+    interval = timeshift_buffer_plugin._SHARED_CLOCK_RESYNC_SECONDS
+
+    assert timeshift_buffer_plugin._shared_now() == pytest.approx(10_000.0)
+    client.now = 99_999.0  # the Redis host's clock is stepped: not seen until the next reading
+    monotonic[0] = 500.0 + interval - 0.5
+    assert timeshift_buffer_plugin._shared_now() == pytest.approx(10_000.0 + interval - 0.5)
+    assert client.time_calls == 1
+    monotonic[0] = 500.0 + interval
+    assert timeshift_buffer_plugin._shared_now() == pytest.approx(99_999.0)
+    assert client.time_calls == 2
+
+
+def test_shared_now_asks_a_new_client_at_once(monkeypatch):
+    first, second = _CountingClock(10_000.0), _CountingClock(20_000.0)
+    current = [first]
+    monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: current[0])
+    monkeypatch.setattr(timeshift_buffer_plugin.time, "monotonic", lambda: 500.0)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_shared_clock_sync", None)
+
+    assert timeshift_buffer_plugin._shared_now() == pytest.approx(10_000.0)
+    current[0] = second
+    assert timeshift_buffer_plugin._shared_now() == pytest.approx(20_000.0)
+    assert (first.time_calls, second.time_calls) == (1, 1)
+
+
+def test_shared_now_does_not_remember_a_failed_reading(monkeypatch):
+    class _FailsOnce(_CountingClock):
+        def time(self):
+            self.time_calls += 1
+            if self.time_calls == 1:
+                raise ConnectionError("gone")
+            return super().time()
+
+    client = _FailsOnce(10_000.0)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: client)
+    monkeypatch.setattr(timeshift_buffer_plugin.time, "monotonic", lambda: 500.0)
+    monkeypatch.setattr(timeshift_buffer_plugin.time, "time", lambda: 777.0)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_shared_clock_sync", None)
+
+    assert timeshift_buffer_plugin._shared_now() == 777.0  # this process's wall clock, as before
+    assert timeshift_buffer_plugin._shared_now() == pytest.approx(10_000.0)  # and Redis is asked again at once
+
+
 def test_a_stepped_host_wall_clock_does_not_make_the_reaper_tear_down_a_watched_buffer(monkeypatch):
     """The buffer's last heartbeat was written 10 s ago on the shared clock. This worker's own wall clock has been
     stepped an hour forward (a VM resume, a manual change): with time.time() the reaper read the heartbeat as an
@@ -8214,7 +8406,9 @@ def test_a_heartbeat_is_stamped_with_the_shared_clock(monkeypatch):
     monkeypatch.setattr(
         timeshift_buffer_plugin,
         "_update_buffer_state",
-        lambda uuid, fn: stamped.update(fn({"viewers": ["v"], "viewer_heartbeats": {}, "last_heartbeat": 0}))
+        lambda uuid, fn, initial=None: stamped.update(
+            fn({"viewers": ["v"], "viewer_heartbeats": {}, "last_heartbeat": 0})
+        )
         or ("ok", stamped),
     )
     monkeypatch.setattr(timeshift_buffer_plugin, "_get_buffer_state", lambda uuid: {"channel_uuid": uuid})
@@ -8317,7 +8511,7 @@ def test_a_teardown_marks_stopping_with_the_shared_clock(monkeypatch):
     marked = {}
     outcomes = iter(["written", "contended"])
 
-    def update(uuid, fn):
+    def update(uuid, fn, initial=None):
         marked.update(fn(dict(state)) or {})
         return (next(outcomes), None)
 
