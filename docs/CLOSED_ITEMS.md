@@ -6,6 +6,71 @@
 
 ### Fixed
 
+#### Structural refactors in `timeshift_buffer`
+
+**Opened 2026-11-22; mostly tested side.** The plugin is identical on both branches. Done on 2026-11-24, in the
+plugin's 0.8.20: one defaults table and resolver (`_SETTING_SPECS`, `_setting()`, which `Plugin.fields` reads too)
+and the start lock as a context manager (`_start_lock()`, released before the deferred removals);
+`docs/TEST_COVERAGE.md` has how they were checked. Still open:
+- Three parsers of `/proc/<pid>/stat` and three copies of the "is this pid still ours" check; `_is_stopped()` opens
+  the file itself, outside the tests' `_read_proc_pid_stat()` stub.
+- `_reaper_loop()` carries its own leader election and a hand-rolled log throttle beside `_LogThrottle`: extract the
+  election as a testable function, keeping the per-tick settings read that 0.8.20 added.
+- The request URL is parsed up to five times per request and the token expression is repeated three times.
+- Small CAS-helper duplications (`raw` fallback, the no-script fallbacks, the "not stopping and same instance" guard
+  opening five closures, which differ deliberately and need a table test if unified).
+- Test runtime: 35-42 s, 15 s of it three wall-clock deadline tests; separate processes per file would halve it.
+
+**Fixed 2026-11-26 in `timeshift_buffer` 0.8.20 (unreleased), all five, behaviour-preserving.** `/proc/<pid>/stat`:
+one parser, `_parse_proc_pid_stat()` (state and start ticks, counted from the last `)`), replaces
+`_is_zombie_proc_stat()`, `_proc_start_ticks_from_stat()` and the inline parse in `_is_stopped()`, which now reads
+through `_read_proc_pid_stat()` like every other reader; one "still ours" check, `_start_ticks_differ()` (both start
+times known and different), with `_pid_taken_by_another_process()` for `_signal_tracked_ffmpeg()` and `_stop_ffmpeg()`,
+which read `/proc` only when a start time was recorded, as before. `_is_process_alive()` keeps its single read for both
+questions. The three copies parsed alike; the one real difference was the inline parse outside the tests' stub. The
+reaper: `_claim_reaper_leadership()` is the election (take the free lease, or renew the one it holds), and the tick's
+own failure count is a `_LogThrottle`, whose `reset()` now returns the count it drops so the recovery line still
+reports it; the settings are still read on every tick. The handler parses its URL once per request
+(`_request_url()`, keyed by `self.path`, so a second request on one connection parses again) through the pure
+`_parse_request_url()`, with one token accessor (`_request_token()`) and `_viewer_id_from_query()` and
+`_resolve_url_path()` in place of the helpers that took the raw path. The copies differed in one way, kept: the
+manifest route and the viewer id took `urlparse()`'s ValueError for "none", the path resolution and the token read let
+it propagate. That needs a request target `urlparse()` rejects: an absolute-form `http://[...` with an unbalanced
+bracket reaches the handler as written (a leading `//[` too, on a Python without `http.server`'s open-redirect fix,
+which collapses it to one `/`), and both old and new code then log a traceback and send nothing; filed under "Fix
+known, not yet done" (`docs/OPEN_ITEMS.md`) by the branch's review. The CAS helpers: `_expected_text()` for the two `raw` fallbacks (identical);
+`_eval_unless_refused()` and `_decode_token()` for the start lock's release and renewal, whose script-or-fallback
+steps were identical; the guard as `_still_running_instance()` in the five closures and the two locked restarts' own
+checks, each keeping its extra condition (an `upstream_stream_id` already recorded, a restart in progress, and
+`not current` before the two checks). Left as they were: the state's compare-and-set and compare-and-delete fallbacks,
+which call `eval` without the missing-method check, log their own refusal once each with their own consequence, and
+of which the compare-and-set's flag is also the "this Redis refused scripts" state `_update_buffer_state()` reads.
+Test runtime: measured first, 884 tests in 34.6 s, 14 s of it the three body-deadline tests; run as two processes,
+the two files took as long in total as in one, so that suggestion would not have halved it. The three tests now move the
+plugin's monotonic clock instead of waiting for it, with real socket timeouts: 935 tests in about 22 s. Checked by
+the full plugin suite and `tools/tests`, by the new tests (the guard's table, driven through all seven former sites,
+passes on the code before and after the change), by mutating the body deadline and its per-chunk clamp, which the
+rewritten tests still catch, and by the six plugin integration scenarios (`tests/glue/plugin_integration/`, two worker
+processes and a real ffmpeg), which pass unchanged. `docs/TEST_COVERAGE.md` (`timeshift_buffer`) has the tests.
+
+**Confirmed live 2026-11-26** on a throwaway all-in-one Dispatcharr 0.34.1 in Docker on the Kodi VM (the lab server
+untouched), Kodi 21.3 with the released 0.13.5 in Server-side mode, the branch's plugin imported. Playback started in
+14 s and a seek back played on (306 manifest polls and 64 segment reads in the first minute and a half, the viewer's
+heartbeat stamp advancing from them); the right token got 200 on the playlist, the manifest and a HEAD, a wrong or
+missing one 403, a traversal 404, and no token reached the log. One worker held the reaper lease and renewed it. A
+forced stream switch (`next_stream`) restarted ffmpeg onto the new stream and playback went on. Stopping from Kodi
+ended ffmpeg 1.8 s after `Player.Stop`, and 1.2 s for an ffmpeg first stopped with SIGSTOP (`_is_stopped()` through the
+stubbable read). One stop needed the SIGKILL after 2 s and left a zombie under the celery worker that started it; the
+branch's own helpers, run in the container against that zombie, read it as state Z and not alive, so the stop's poll
+saw a genuinely live ffmpeg, and the zombie is the spawning worker not waiting on its child (`_is_process_alive()`'s
+docstring), which this change does not touch. A leader lease turned into a hash for 55 s made the reaper log one
+traceback, suppress the next two ticks and then log "recovered after 2 failed tick(s)". Kodi killed without a stop
+left the buffer reaped as idle 42 s later. The stack, its volume and image were removed and the Kodi profile restored
+(every file's checksum matched) afterwards.
+
+**Ported to `Omega` 2026-11-26** with `git cherry-pick -x`; the plugin is the same files on both branches, and the
+live check above already ran with a Kodi 21 client.
+
 #### Structural refactors in the pure-logic modules
 
 **Opened 2026-11-22; tested side.** Done on 2026-11-25: the seven plain structs (`Channel`, `ChannelGroup`,

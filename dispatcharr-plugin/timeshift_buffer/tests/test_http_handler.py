@@ -166,7 +166,7 @@ def test_a_resolve_that_raises_is_404_on_any_python(served, monkeypatch):
     status, _, _ = _request(served, "GET", _url())
     assert status == 404
     monkeypatch.setattr(plugin, "Path", type(Path()))
-    assert plugin._resolve_request_path(_url(), str(served.root))[0] == _UUID
+    assert plugin._resolve_url_path(plugin._parse_request_url(_url())[0], str(served.root))[0] == _UUID
 
 
 class _RedisConnectionError(Exception):
@@ -653,32 +653,63 @@ def test_a_global_refusal_does_not_leak_the_per_client_slot(served, monkeypatch)
         _stop(server, thread)
 
 
+class _ShiftedTime:
+    """Stands in for the plugin's `time` module: its monotonic clock runs `offset` seconds ahead of the real one, so a
+    test moves the body deadline's clock on instead of waiting it out. The sockets' own timeouts stay real, and so does
+    everything else in the module. The three body-deadline tests below waited 4 to 7 s each for the real clock, most
+    of it a slow reader working through the several MiB the kernel had buffered after the cut (2026-11-26)."""
+
+    def __init__(self):
+        self.offset = 0.0
+
+    def monotonic(self):
+        return time.monotonic() + self.offset
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+def _shift_the_plugins_clock(monkeypatch):
+    clock = _ShiftedTime()
+    monkeypatch.setattr(plugin, "time", clock)
+    return clock
+
+
+def _drain_to_eof(sock):
+    """Reads what is left of a response as fast as it comes, until the server closes the connection: the whole body
+    when nothing cut it off. A server that holds the connection open fails the read with a timeout."""
+    received = 0
+    while True:
+        try:
+            chunk = sock.recv(1 << 20)
+        except ConnectionResetError:
+            break
+        if not chunk:
+            break
+        received += len(chunk)
+    return received
+
+
 def test_a_client_draining_the_body_slowly_is_cut_off_at_the_body_deadline(served, monkeypatch):
     # Chunked sends made the 60 s bound per 256 KiB chunk: a client taking nearly that long per chunk
     # held the connection for size/256 KiB times the timeout. The body now has one absolute deadline:
-    # the per-operation timeout plus the time the whole body needs at the floor rate.
+    # the per-operation timeout plus the time the whole body needs at the floor rate. Once the plugin's clock is moved
+    # past that deadline the client reads at full speed, so what this pins is the cut-off itself, not a slow drain.
     big = bytes(range(256)) * (16 * 4096)  # 16 MiB
     (served.channel_dir / "seg_88888.ts").write_bytes(big)
     monkeypatch.setattr(plugin._BufferRequestHandler, "timeout", 1)
     monkeypatch.setattr(plugin._BufferRequestHandler, "body_min_rate_bytes_per_second", 8 * 1024 * 1024)
+    clock = _shift_the_plugins_clock(monkeypatch)
     sock = socket.create_connection(("127.0.0.1", served.port), timeout=10)
     try:
         sock.sendall(f"GET {_url('seg_88888.ts')} HTTP/1.0\r\n\r\n".encode())
         received = 0
-        start = time.monotonic()
-        sock.settimeout(10)
-        while time.monotonic() - start < 20:
+        for _ in range(2):
             time.sleep(0.3)  # about 0.8 MB/s: far under the 8 MiB/s floor
-            try:
-                chunk = sock.recv(256 * 1024)
-            except OSError:
-                break
-            if not chunk:
-                break
-            received += len(chunk)
-        elapsed = time.monotonic() - start
+            received += len(sock.recv(256 * 1024))
+        clock.offset += 3.5  # past the deadline (1 + 16 MiB / 8 MiB/s = 3 s after the headers)
+        received += _drain_to_eof(sock)
         assert received < len(big), "the slow drain was served to the end"
-        assert elapsed < 15, "the body deadline did not cut the connection off"
     finally:
         sock.close()
 
@@ -692,24 +723,20 @@ def test_a_client_reading_steadily_but_under_the_floor_rate_is_cut_off_by_the_ab
     (served.channel_dir / "seg_66666.ts").write_bytes(big)
     monkeypatch.setattr(plugin._BufferRequestHandler, "timeout", 2)
     monkeypatch.setattr(plugin._BufferRequestHandler, "body_min_rate_bytes_per_second", 32 * 1024 * 1024)
+    clock = _shift_the_plugins_clock(monkeypatch)
     sock = socket.create_connection(("127.0.0.1", served.port), timeout=10)
     try:
         sock.sendall(f"GET {_url('seg_66666.ts')} HTTP/1.0\r\n\r\n".encode())
         received = 0
-        start = time.monotonic()
-        sock.settimeout(10)
-        while time.monotonic() - start < 12:
-            try:
-                chunk = sock.recv(256 * 1024)
-            except OSError:
-                break
-            if not chunk:
-                break
-            received += len(chunk)
+        for _ in range(5):
+            received += len(sock.recv(256 * 1024))
             time.sleep(0.1)
-        elapsed = time.monotonic() - start
+        clock.offset += 3.0  # past the 2.5 s deadline, with every write so far well inside its timeout
+        for _ in range(3):
+            received += len(sock.recv(256 * 1024))
+            time.sleep(0.1)
+        received += _drain_to_eof(sock)
         assert received < len(big), "the body was served to the end past its deadline"
-        assert elapsed < 5.5, f"the connection lasted {elapsed:.1f} s; the deadline is 2.5 s"
     finally:
         sock.close()
 
@@ -723,6 +750,7 @@ def test_one_stalled_write_cannot_overrun_the_body_deadline_by_a_whole_timeout(s
     (served.channel_dir / "seg_77777.ts").write_bytes(big)
     monkeypatch.setattr(plugin._BufferRequestHandler, "timeout", 3)
     monkeypatch.setattr(plugin._BufferRequestHandler, "body_min_rate_bytes_per_second", 16 * 1024 * 1024)
+    clock = _shift_the_plugins_clock(monkeypatch)
     server, thread = _serve(served, plugin._BufferHTTPServer)
     # deadline = 3 + 16 MiB / 16 MiB/s = 4 s after the headers
     sock = socket.create_connection(("127.0.0.1", server.server_port), timeout=10)
@@ -730,19 +758,26 @@ def test_one_stalled_write_cannot_overrun_the_body_deadline_by_a_whole_timeout(s
         sock.sendall(f"GET {_url('seg_77777.ts')} HTTP/1.0\r\n\r\n".encode())
         start = time.monotonic()
         sock.settimeout(10)
-        while time.monotonic() - start < 3.5:  # drain slowly, keeping the server's writes succeeding
+        for _ in range(2):  # drain slowly, keeping the server's writes succeeding
             time.sleep(0.3)
             sock.recv(256 * 1024)
-        # Stop reading. The server is now blocked in a write; with the per-chunk clamp it gives up at
-        # the 4 s deadline (about 0.5 s from now), without it only after the full 3 s timeout (6.5 s).
-        released_at = None
-        while time.monotonic() - start < 8:
-            if not server._client_counts:
-                released_at = time.monotonic() - start
-                break
+        # 1.2 s before the deadline on the plugin's clock. A few more reads let the write that was blocked when the
+        # clock moved finish, so the ones after it start with what is left of the deadline as their timeout.
+        clock.offset = start + 2.8 - time.monotonic()
+        for _ in range(3):
             time.sleep(0.1)
-        assert released_at is not None, "the handler thread never ended"
-        assert released_at < 5.5, f"the stalled write ran {released_at - 4:.1f} s past the body deadline"
+            sock.recv(256 * 1024)
+        stopped_at = time.monotonic()
+        # Stop reading. The server is now blocked in a write; with the per-chunk clamp it gives up at
+        # the deadline (about 0.9 s from now), without it only after the full 3 s timeout.
+        released_after = None
+        while time.monotonic() - stopped_at < 5:
+            if not server._client_counts:
+                released_after = time.monotonic() - stopped_at
+                break
+            time.sleep(0.05)
+        assert released_after is not None, "the handler thread never ended"
+        assert released_after < 2.0, f"the stalled write ran {released_after - 0.9:.1f} s past the body deadline"
     finally:
         sock.close()
         _stop(server, thread)
@@ -947,6 +982,24 @@ def test_the_manifest_route_answers_the_get_live_manifest_poll_as_json(served, p
     assert polls == [(_UUID, "v1", _TOKEN, {"http_port": 9192}, True, {"access_token": _TOKEN})]
     # The poll itself refreshes the buffer (_touch_after_manifest_poll()); the route adds no second write.
     assert served.heartbeats == []
+
+
+def test_a_request_url_is_parsed_once_per_request(served, polls, monkeypatch):
+    """The route check, the path resolution, the token check and the heartbeat each parsed self.path themselves, up
+    to five times a request (2026-11-22 refactoring sweep)."""
+    parsed = []
+    real = plugin._parse_request_url
+    monkeypatch.setattr(plugin, "_parse_request_url", lambda path: parsed.append(path) or real(path))
+
+    for method, path in (
+        ("GET", _url() + "&viewer_id=v1"),
+        ("HEAD", _url()),
+        ("GET", f"/{_UUID}/manifest.json?token={_TOKEN}&viewer_id=v1"),
+    ):
+        parsed.clear()
+        status, _, _ = _request(served, method, path)
+        assert status == 200
+        assert parsed == [path]
 
 
 def test_the_manifest_route_sends_a_built_segment_list_with_its_kept_json(served, polls, monkeypatch):

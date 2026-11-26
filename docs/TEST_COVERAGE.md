@@ -3005,7 +3005,7 @@ response a client sees, not just the underlying helpers in isolation).
 ### `timeshift_buffer`
 
 `timeshift_buffer` covers `_channel_dir`, `Plugin._resolve_channel_uuid`,
-`_resolve_request_path`, `_BufferRequestHandler._parse_range`, `_proxy_url`,
+`_resolve_url_path` (`_resolve_request_path` until 2026-11-26), `_BufferRequestHandler._parse_range`, `_proxy_url`,
 `_int_setting` (added 2026-09-26, a 20th-pass audit, fixing a real,
 confirmed bug found via a project-wide review, not itself independently
 reproduced: every one of this plugin's numeric settings was read with a
@@ -3067,9 +3067,9 @@ own `_read_proc_pid_stat` helper, including the documented conservative
 or an unreadable `/proc/<pid>/stat`, and the zombie-detection path this
 adds: `kill(pid, 0)` alone can't tell a zombie -- already exited, not
 yet reaped by its real parent -- apart from a genuinely running
-process, since both answer signal 0 successfully; `_is_zombie_proc_stat`
-is the pure `/proc/<pid>/stat`-state-field parser behind that check,
-covering its own comm-containing-spaces-or-parens caveat),
+process, since both answer signal 0 successfully; `_parse_proc_pid_stat`
+(`_is_zombie_proc_stat` until 2026-11-26) is the pure `/proc/<pid>/stat`
+parser behind that check, covering its own comm-containing-spaces-or-parens caveat),
 `_build_ffmpeg_command` (the pure argv-assembly core of `_start_ffmpeg`,
 including the `-headers`-must-precede-`-i` ordering and the deliberate
 absence of `-reset_timestamps`), `_stop_ffmpeg`'s own SIGTERM/poll/
@@ -3420,8 +3420,9 @@ the first version of the fix (the sixth pins what did not change). Not covered: 
 2026-11-03 (that entry).
 
 2026-11-04 (still the plugin's 0.8.17, `docs/CLOSED_ITEMS.md`'s "timeshift_buffer: a stop from the last listed viewer
-ends a buffer another viewer is still reading"): `_viewer_id_from_request_path()` reads a file-server request's
-`viewer_id` param (the first of several, percent-decoded) and ignores an empty one or one over 128 characters;
+ends a buffer another viewer is still reading"): `_viewer_id_from_query()` (named for the request path until
+2026-11-26) reads a file-server request's `viewer_id` param (the first of several, percent-decoded) and ignores an
+empty one or one over 128 characters;
 `_touch_heartbeat()` refreshes the named viewer's own stamp as well as the buffer-wide one, only the buffer-wide one
 for a request that names nobody, and does not add back a viewer stopped moments ago. `_apply_read_heartbeat()` writes
 nothing for a request whose token names a replaced buffer (also through `_touch_heartbeat()`), and adds a new viewer
@@ -3637,7 +3638,7 @@ body decodes to the answer, `Content-Length` matches and the list keeps its JSON
 Measured with a standalone script, not in the suite: a warm poll (manifest and body) went from 3.3 to 0.08 ms at 1,800
 segments and from 13.3 to 0.72 ms at 7,200, the body the same JSON when decoded (the segment list moved last).
 
-0.8.20 also, two behaviour-preserving refactors from the 2026-11-22 sweep (`docs/OPEN_ITEMS.md`,
+0.8.20 also, two behaviour-preserving refactors from the 2026-11-22 sweep (`docs/CLOSED_ITEMS.md`,
 "Structural refactors in `timeshift_buffer`").
 `_setting()` reads each default and range from `_SETTING_SPECS`, in place of 23 call sites that each wrote them out.
 The table is pinned to the values those call sites used (a literal copy in the test, so a changed default or range fails
@@ -3665,6 +3666,30 @@ state or None, and the test fakes of `_update_buffer_state()` take the new keywo
 clock on every stamp (four), reading the settings on every poll and a token check that answers True all fail at least
 one test. The plugin integration scenarios (`tests/glue/plugin_integration/`, two worker processes and a real ffmpeg)
 pass unchanged.
+
+2026-11-26, still 0.8.20: the rest of the sweep's structural refactors (`docs/CLOSED_ITEMS.md`, "Structural refactors in
+`timeshift_buffer`"), all behaviour-preserving. `_parse_proc_pid_stat()` is the one parser of a `/proc/<pid>/stat` line
+(state and start ticks; the tests of the two parsers it replaces now run against it), `_start_ticks_differ()` and
+`_pid_taken_by_another_process()` the one "still ours" check (a table of known and unknown start times, `/proc` read
+only when a start time was recorded, and `_signal_tracked_ffmpeg()` and `_stop_ffmpeg()` leaving a recycled pid alone),
+and `_is_stopped()` reads through `_read_proc_pid_stat()`, so a stub of it decides (the real-process test is unchanged).
+The zombie check is pinned through `_is_process_alive()` for each state letter. `_claim_reaper_leadership()` takes a
+free lease, renews its own (text or bytes) and leaves another's; `_LogThrottle.reset()` returns the count it drops,
+which the reaper's recovery line reports (the loop's three error-throttle tests pass unchanged). `_parse_request_url()`
+decodes the path and splits the query and raises on what `urlparse()` rejects; through the real file server a segment
+GET, a HEAD and a manifest poll each parse once; a handler parses again for a new `self.path`; and for a rejected path
+the manifest route and the viewer id still answer none while the path resolution and the token read raise.
+`_still_running_instance()`: one table of states (stopping true, truthy, false, 0 or None; another pid or start time),
+driven through each of the seven former sites -- the closures `mark`, `record`, `freeze` and `handled` captured from
+their own functions, `adopt` through the restart rig, and the two locked restarts' own checks -- passes on the code
+before and after; each closure's extra condition is pinned beside it. Also `_expected_text()` and
+`_eval_unless_refused()` (no `eval`, a ResponseError or its NOPERM subclass, any other error raised). The three
+body-deadline tests of `tests/test_http_handler.py` no longer wait on the wall clock: the plugin's `time` is a stand-in
+whose monotonic clock the test moves past, or to just before, the deadline, the socket timeouts stay real, and a client
+already cut off reads the rest at full speed. Mutation-checked: without the body deadline all three fail, without the
+per-chunk clamp the stalled-write test fails. The suite went from 884 tests in about 35 s to 935 in about 22 s on one
+machine. Run as two processes, the two files had taken the same total time as one, so separate processes would not have
+halved it; the three tests' wall-clock waits were most of what was saved.
 
 ## Tools
 

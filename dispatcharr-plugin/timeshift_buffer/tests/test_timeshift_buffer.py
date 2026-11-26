@@ -225,38 +225,42 @@ def test_remove_channel_files_logs_but_does_not_raise_on_other_os_errors(tmp_pat
 
 
 # ---------------------------------------------------------------------
-# _resolve_request_path
+# _resolve_url_path (through _parse_request_url, as the handler calls it)
 # ---------------------------------------------------------------------
 
 
-def test_resolve_request_path_valid():
-    channel_uuid, path = timeshift_buffer_plugin._resolve_request_path(
-        f"/{_UUID}/live.m3u8?token=abc", "/data/timeshift"
+def _resolve_request(request_path, storage_path):
+    return timeshift_buffer_plugin._resolve_url_path(
+        timeshift_buffer_plugin._parse_request_url(request_path)[0], storage_path
     )
+
+
+def test_resolve_url_path_valid():
+    channel_uuid, path = _resolve_request(f"/{_UUID}/live.m3u8?token=abc", "/data/timeshift")
     assert channel_uuid == _UUID
     assert path == Path("/data/timeshift") / _UUID / "live.m3u8"
 
 
-def test_resolve_request_path_rejects_dotdot_component():
-    channel_uuid, path = timeshift_buffer_plugin._resolve_request_path(f"/{_UUID}/../../etc/passwd", "/data/timeshift")
+def test_resolve_url_path_rejects_dotdot_component():
+    channel_uuid, path = _resolve_request(f"/{_UUID}/../../etc/passwd", "/data/timeshift")
     assert (channel_uuid, path) == (None, None)
 
 
-def test_resolve_request_path_rejects_missing_filename():
-    channel_uuid, path = timeshift_buffer_plugin._resolve_request_path(f"/{_UUID}", "/data/timeshift")
+def test_resolve_url_path_rejects_missing_filename():
+    channel_uuid, path = _resolve_request(f"/{_UUID}", "/data/timeshift")
     assert (channel_uuid, path) == (None, None)
 
 
-def test_resolve_request_path_rejects_embedded_null_byte():
+def test_resolve_url_path_rejects_embedded_null_byte():
     """A 52nd-pass audit regression case: a percent-encoded null byte
     (%00) decodes to a literal "\\x00", which Path.resolve() raises an
     uncaught ValueError on if not caught here first -- this function's
     own caller has nothing to catch that."""
-    channel_uuid, path = timeshift_buffer_plugin._resolve_request_path(f"/{_UUID}/%00evil.ts", "/data/timeshift")
+    channel_uuid, path = _resolve_request(f"/{_UUID}/%00evil.ts", "/data/timeshift")
     assert (channel_uuid, path) == (None, None)
 
 
-def test_resolve_request_path_rejects_symlink_escape(tmp_path):
+def test_resolve_url_path_rejects_symlink_escape(tmp_path):
     """A symlink inside storage_path that resolves outside it must still
     be rejected even though the raw request string has no literal ".."
     component -- this is exactly why the function re-checks via
@@ -269,7 +273,7 @@ def test_resolve_request_path_rejects_symlink_escape(tmp_path):
     (outside / "secret.txt").write_text("secret")
     (storage / "escape").symlink_to(outside)
 
-    channel_uuid, path = timeshift_buffer_plugin._resolve_request_path("/escape/secret.txt", str(storage))
+    channel_uuid, path = _resolve_request("/escape/secret.txt", str(storage))
     assert (channel_uuid, path) == (None, None)
 
 
@@ -423,17 +427,22 @@ def test_plan_range_response_first_byte_only():
 # _BufferRequestHandler._check_access_token -- the only access control on
 # this file server (see its own comment). Not a static method (needs
 # self.path), and BaseHTTPRequestHandler.__init__ does real socket I/O, so
-# a plain object with just a .path attribute stands in for self here --
-# the method only ever touches that one attribute plus the module-level
-# _get_buffer_state call, which is monkeypatched the same way elsewhere
-# in this file.
+# an instance made without __init__ (_fake_handler()) stands in for self
+# here, with only .path set -- the method reads that attribute through the
+# handler's own _request_token(), plus the module-level _get_buffer_state
+# call, which is monkeypatched the same way elsewhere in this file.
 # ---------------------------------------------------------------------
 
 _check_access_token = timeshift_buffer_plugin._BufferRequestHandler._check_access_token
 
 
-def _fake_handler(path):
-    return types.SimpleNamespace(path=path)
+def _fake_handler(path, **attrs):
+    """A real handler instance without the socket I/O of its __init__: only what the method under test reads is set."""
+    handler = timeshift_buffer_plugin._BufferRequestHandler.__new__(timeshift_buffer_plugin._BufferRequestHandler)
+    handler.path = path
+    for name, value in attrs.items():
+        setattr(handler, name, value)
+    return handler
 
 
 def test_check_access_token_accepts_matching_token(monkeypatch):
@@ -492,6 +501,48 @@ def test_check_access_token_rejects_a_non_ascii_token_instead_of_raising(monkeyp
     handler = _fake_handler("/segment0.ts?token=%C3%A9")  # decodes to "é"
 
     assert _check_access_token(handler, "chan-uuid") is None
+
+
+def test_parse_request_url_decodes_the_path_and_splits_the_query():
+    parse = timeshift_buffer_plugin._parse_request_url
+    assert parse(f"/{_UUID}/seg%5F1.ts?token=a%20b&viewer_id=v&token=c") == (
+        f"/{_UUID}/seg_1.ts",
+        {"token": ["a b", "c"], "viewer_id": ["v"]},
+    )
+    assert parse("/x/%2e%2e/y") == ("/x/../y", {})
+    assert parse("/x/a.ts?token=") == ("/x/a.ts", {})  # parse_qs drops a blank value
+    with pytest.raises(ValueError):
+        parse("//[bad/live.m3u8?token=a")
+
+
+def test_the_handler_parses_a_request_once_and_again_for_the_next_request(monkeypatch):
+    calls = []
+    real = timeshift_buffer_plugin._parse_request_url
+    monkeypatch.setattr(timeshift_buffer_plugin, "_parse_request_url", lambda path: calls.append(path) or real(path))
+    handler = _fake_handler(f"/{_UUID}/live.m3u8?token=t&viewer_id=v")
+
+    assert handler._request_token() == "t"
+    assert handler._request_viewer_id() == "v"
+    assert handler._request_url()[0] == f"/{_UUID}/live.m3u8"
+    assert len(calls) == 1
+
+    handler.path = f"/{_UUID}/seg_00001.ts?token=u"  # the next request on the same connection
+    assert handler._request_token() == "u"
+    assert handler._request_viewer_id() is None
+    assert len(calls) == 2
+
+
+def test_each_reader_of_a_path_urlparse_rejects_keeps_its_own_answer():
+    """The manifest route and the viewer id took the ValueError for "none"; the path resolution and the token read
+    let it propagate (to handle_error()), as each did with its own parse."""
+    handler = _fake_handler("//[bad/live.m3u8?token=t&viewer_id=v", server=types.SimpleNamespace(storage_path="/x"))
+
+    assert handler._manifest_route_channel() is None
+    assert handler._request_viewer_id() is None
+    with pytest.raises(ValueError):
+        handler._resolve_path()
+    with pytest.raises(ValueError):
+        handler._request_token()
 
 
 # ---------------------------------------------------------------------
@@ -2054,30 +2105,46 @@ def test_is_process_alive_true_when_proc_stat_unreadable(monkeypatch):
 
 
 # ---------------------------------------------------------------------
-# _is_zombie_proc_stat -- pure parsing of /proc/<pid>/stat's own state
-# field.
+# _parse_proc_pid_stat -- pure parsing of /proc/<pid>/stat's own state
+# field (its start time is tested further down, with _stat()).
 # ---------------------------------------------------------------------
 
 
-def test_is_zombie_proc_stat_true_for_zombie_state():
-    assert timeshift_buffer_plugin._is_zombie_proc_stat("1234 (ffmpeg) Z 1 1234 ...") is True
+def _proc_state(stat_text):
+    return timeshift_buffer_plugin._parse_proc_pid_stat(stat_text)[0]
 
 
-def test_is_zombie_proc_stat_false_for_running_state():
-    assert timeshift_buffer_plugin._is_zombie_proc_stat("1234 (ffmpeg) R 1 1234 ...") is False
+def test_parse_proc_pid_stat_reads_the_state_field():
+    assert _proc_state("1234 (ffmpeg) Z 1 1234 ...") == "Z"
+    assert _proc_state("1234 (ffmpeg) R 1 1234 ...") == "R"
+    assert _proc_state("1234 (ffmpeg) T 1 1234 ...") == "T"
 
 
-def test_is_zombie_proc_stat_handles_comm_containing_spaces_and_parens():
+def test_parse_proc_pid_stat_handles_comm_containing_spaces_and_parens():
     """comm (the process name in parens) can itself contain spaces or
     parentheses -- this must find the LAST ')' to locate the state field,
     not the first."""
-    assert timeshift_buffer_plugin._is_zombie_proc_stat("1234 (ffmpeg (child) worker) Z 1 ...") is True
-    assert timeshift_buffer_plugin._is_zombie_proc_stat("1234 (ffmpeg (child) worker) R 1 ...") is False
+    assert _proc_state("1234 (ffmpeg (child) worker) Z 1 ...") == "Z"
+    assert _proc_state("1234 (ffmpeg (child) worker) R 1 ...") == "R"
+    assert _proc_state("1234 (x) T) S 1 ...") == "S"
 
 
-def test_is_zombie_proc_stat_false_for_malformed_text():
-    assert timeshift_buffer_plugin._is_zombie_proc_stat("") is False
-    assert timeshift_buffer_plugin._is_zombie_proc_stat("no parens here") is False
+def test_parse_proc_pid_stat_has_no_state_for_malformed_text():
+    for text in ("", "no parens here", "1234 (ffmpeg)", "1234 (ffmpeg)   \n"):
+        assert timeshift_buffer_plugin._parse_proc_pid_stat(text) == (None, None)
+
+
+def test_is_stopped_reads_through_the_stubbable_stat_read(monkeypatch):
+    """It opened /proc itself until 0.8.20, outside the stub every other /proc reader goes through."""
+    texts = {
+        1: "1 (ffmpeg) T 1 ...",
+        2: "2 (ffmpeg) R 1 ...",
+        3: "3 (a) T) R 1 ...",
+        4: "garbage",
+        5: None,
+    }
+    monkeypatch.setattr(timeshift_buffer_plugin, "_read_proc_pid_stat", texts.get)
+    assert [timeshift_buffer_plugin._is_stopped(pid) for pid in texts] == [True, False, False, False, False]
 
 
 # ---------------------------------------------------------------------
@@ -6807,17 +6874,58 @@ def _stat(pid, comm, ticks):
     return f"{pid} ({comm}) " + _STAT_FIELDS_AFTER_COMM.format(ticks=ticks)
 
 
+def _start_ticks_of(stat_text):
+    return timeshift_buffer_plugin._parse_proc_pid_stat(stat_text)[1]
+
+
 def test_proc_start_ticks_reads_field_22():
-    assert timeshift_buffer_plugin._proc_start_ticks_from_stat(_stat(4242, "ffmpeg", 987654)) == 987654
+    assert timeshift_buffer_plugin._parse_proc_pid_stat(_stat(4242, "ffmpeg", 987654)) == ("S", 987654)
 
 
 def test_proc_start_ticks_survives_a_comm_with_spaces_and_parentheses():
-    assert timeshift_buffer_plugin._proc_start_ticks_from_stat(_stat(7, "weird (name) x", 555)) == 555
+    assert _start_ticks_of(_stat(7, "weird (name) x", 555)) == 555
 
 
 def test_proc_start_ticks_is_none_for_text_it_cannot_read():
     for text in ("", "garbage", "1234 (ffmpeg) Z 1 ...", "1 (x) S 1 2", _stat(1, "x", "notanumber")):
-        assert timeshift_buffer_plugin._proc_start_ticks_from_stat(text) is None
+        assert _start_ticks_of(text) is None
+    # The state is still read from a line too short for a start time.
+    assert timeshift_buffer_plugin._parse_proc_pid_stat("1234 (ffmpeg) Z 1 ...") == ("Z", None)
+
+
+@pytest.mark.parametrize(
+    ("recorded", "actual", "differ"),
+    [(111, 111, False), (111, 222, True), (None, 222, False), (111, None, False), (None, None, False), (0, 1, True)],
+)
+def test_start_ticks_differ_only_when_both_are_known_and_different(recorded, actual, differ):
+    assert timeshift_buffer_plugin._start_ticks_differ(recorded, actual) is differ
+
+
+def test_pid_taken_by_another_process_reads_proc_only_with_a_recorded_start_time(monkeypatch):
+    reads = []
+    stats = {1: _stat(1, "ffmpeg", 111), 2: _stat(2, "other", 222), 3: None}
+    monkeypatch.setattr(timeshift_buffer_plugin, "_read_proc_pid_stat", lambda pid: reads.append(pid) or stats[pid])
+    taken = timeshift_buffer_plugin._pid_taken_by_another_process
+
+    assert taken(1, None) is False and reads == []
+    assert taken(1, 111) is False
+    assert taken(2, 111) is True
+    assert taken(3, 111) is False  # gone or unreadable: not provably someone else's
+    assert reads == [1, 2, 3]
+
+
+def test_signal_tracked_ffmpeg_and_stop_ffmpeg_leave_a_recycled_pid_alone(monkeypatch):
+    signals = []
+    monkeypatch.setattr(timeshift_buffer_plugin.os, "killpg", lambda pid, sig: signals.append((pid, sig)))
+    monkeypatch.setattr(timeshift_buffer_plugin, "_read_proc_pid_stat", lambda pid: _stat(pid, "other", 222))
+    state = {"pid": 4242, "pid_start_ticks": 111}
+
+    assert timeshift_buffer_plugin._signal_tracked_ffmpeg(state, signal.SIGSTOP) is False
+    timeshift_buffer_plugin._stop_ffmpeg(state, _FakeLogger())
+    assert signals == []
+
+    assert timeshift_buffer_plugin._signal_tracked_ffmpeg({"pid": 4242, "pid_start_ticks": 222}, signal.SIGSTOP)
+    assert signals == [(4242, signal.SIGSTOP)]
 
 
 def test_start_ffmpeg_records_the_processes_start_time(tmp_path, monkeypatch):
@@ -7378,6 +7486,32 @@ def test_should_log_reaper_error_is_the_first_then_once_per_interval():
     assert not f(100.0, 100.0, 300)
 
 
+@pytest.mark.parametrize(
+    ("held_by", "leads", "renewed"),
+    [(None, True, False), ("me:1.0", True, True), (b"me:1.0", True, True), ("other:2.0", False, False)],
+)
+def test_claim_reaper_leadership_takes_a_free_lease_renews_its_own_and_leaves_anothers(held_by, leads, renewed):
+    client = _FakeReaperRedisClient(leader_value=held_by)
+    key, ttl = timeshift_buffer_plugin._REDIS_LEADER_KEY, timeshift_buffer_plugin._REDIS_LEADER_TTL
+
+    assert timeshift_buffer_plugin._claim_reaper_leadership(client, "me:1.0") is leads
+
+    assert client.expire_calls == ([(key, ttl)] if renewed else [])
+    assert client.store[key] == (held_by if held_by is not None else "me:1.0")
+
+
+def test_log_throttle_reset_gives_the_count_it_drops():
+    now = [0.0]
+    throttle = timeshift_buffer_plugin._LogThrottle(interval=300, clock=lambda: now[0])
+    assert throttle.reset() == 0
+    assert throttle.check() == (True, 0)
+    assert throttle.check() == (False, 0)
+    assert throttle.check() == (False, 0)
+    assert throttle.reset() == 2
+    assert throttle.reset() == 0
+    assert throttle.check() == (True, 0)  # logged at once after a reset, inside the interval
+
+
 # ---------------------------------------------------------------------
 # Mutation survivors from the 2026-10-04 fifth hardening sweep
 # ---------------------------------------------------------------------
@@ -7405,7 +7539,9 @@ def test_is_servable_name(name, servable):
 
 
 def test_proc_start_ticks_needs_the_full_set_of_fields():
-    ticks = timeshift_buffer_plugin._proc_start_ticks_from_stat
+    def ticks(text):
+        return timeshift_buffer_plugin._parse_proc_pid_stat(text)[1]
+
     # After the last ")" the fields are state (3) .. starttime (22): 20 fields end exactly at starttime.
     twenty = "1 (ffmpeg) S " + " ".join(str(n) for n in range(4, 22))
     assert len(twenty.rsplit(")", 1)[1].split()) == 19  # one short: no starttime
@@ -7834,8 +7970,11 @@ def test_build_ffmpeg_command_pins_the_log_level():
     "state,zombie",
     [("Z", True), ("S", False), ("R", False), ("D", False), ("X", False), ("T", False)],
 )
-def test_is_zombie_proc_stat_only_for_state_z(state, zombie):
-    assert timeshift_buffer_plugin._is_zombie_proc_stat(f"123 (ffmpeg) {state} 1 2 3") is zombie
+def test_is_process_alive_takes_only_state_z_for_a_zombie(monkeypatch, state, zombie):
+    monkeypatch.setattr(timeshift_buffer_plugin.os, "killpg", lambda pid, sig: None)
+    monkeypatch.setattr(timeshift_buffer_plugin.os, "waitpid", lambda pid, flags: (0, 0))
+    monkeypatch.setattr(timeshift_buffer_plugin, "_read_proc_pid_stat", lambda pid: f"123 (ffmpeg) {state} 1 2 3")
+    assert timeshift_buffer_plugin._is_process_alive(123) is not zombie
 
 
 # ---------------------------------------------------------------------
@@ -7940,9 +8079,9 @@ def test_a_freshly_started_manual_buffer_also_prints_the_url(monkeypatch, tmp_pa
     assert result["access_token"] == saved["access_token"]
 
 
-def test_is_zombie_proc_stat_with_nothing_after_the_command_name():
-    assert timeshift_buffer_plugin._is_zombie_proc_stat("123 (ffmpeg)") is False
-    assert timeshift_buffer_plugin._is_zombie_proc_stat("123 (ffmpeg) Z 1") is True
+def test_parse_proc_pid_stat_with_nothing_after_the_command_name():
+    assert timeshift_buffer_plugin._parse_proc_pid_stat("123 (ffmpeg)")[0] is None
+    assert timeshift_buffer_plugin._parse_proc_pid_stat("123 (ffmpeg) Z 1")[0] == "Z"
 
 
 def test_a_regular_file_named_like_a_channel_is_not_an_orphan_directory(tmp_path, monkeypatch):
@@ -9603,23 +9742,27 @@ def test_an_owner_file_naming_a_dead_ffmpeg_or_the_same_one_is_replaced(tmp_path
 # ---------------------------------------------------------------------
 
 
-def test_viewer_id_from_request_path_reads_the_query_param():
+def _viewer_id_of(request_path):
+    return timeshift_buffer_plugin._viewer_id_from_query(timeshift_buffer_plugin._parse_request_url(request_path)[1])
+
+
+def test_viewer_id_from_query_reads_the_query_param():
     path = f"/{_UUID}/seg_00042.ts?token=abc&viewer_id=0123456789abcdef"
-    assert timeshift_buffer_plugin._viewer_id_from_request_path(path) == "0123456789abcdef"
+    assert _viewer_id_of(path) == "0123456789abcdef"
 
 
 @pytest.mark.parametrize(
     "query",
     ["", "?token=abc", "?token=abc&viewer_id=", "?viewer_id=" + "a" * 129],
 )
-def test_viewer_id_from_request_path_is_none_without_a_usable_id(query):
-    assert timeshift_buffer_plugin._viewer_id_from_request_path(f"/{_UUID}/seg_00042.ts{query}") is None
+def test_viewer_id_from_query_is_none_without_a_usable_id(query):
+    assert _viewer_id_of(f"/{_UUID}/seg_00042.ts{query}") is None
 
 
-def test_viewer_id_from_request_path_takes_the_first_of_repeated_params_and_decodes_it():
+def test_viewer_id_from_query_takes_the_first_of_repeated_params_and_decodes_it():
     path = f"/{_UUID}/live.m3u8?viewer_id=a%20b&viewer_id=other"
-    assert timeshift_buffer_plugin._viewer_id_from_request_path(path) == "a b"
-    assert timeshift_buffer_plugin._viewer_id_from_request_path("?viewer_id=" + "a" * 128) == "a" * 128
+    assert _viewer_id_of(path) == "a b"
+    assert _viewer_id_of("?viewer_id=" + "a" * 128) == "a" * 128
 
 
 def _state_store(monkeypatch, initial):
@@ -9640,7 +9783,7 @@ def _state_store(monkeypatch, initial):
 
 
 def _touch_as_request(path):
-    handler = types.SimpleNamespace(path=path, server=types.SimpleNamespace(plugin_logger=_FakeLogger()))
+    handler = _fake_handler(path, server=types.SimpleNamespace(plugin_logger=_FakeLogger()))
     timeshift_buffer_plugin._BufferRequestHandler._touch_heartbeat(handler, _UUID)
 
 
@@ -11445,3 +11588,160 @@ def test_the_start_lock_is_released_before_the_deferred_removals_run(lock_events
     with timeshift_buffer_plugin._deferred_removals(_FakeLogger()), timeshift_buffer_plugin._start_lock("c1"):
         timeshift_buffer_plugin._pending_removals.paths.append("/tmp/x.removing-0")
     assert events == [("acquire", "c1"), ("release", "c1", "tok-c1"), ("remove", "/tmp/x.removing-0")]
+
+
+# ---------------------------------------------------------------------
+# The "not stopping and the same instance" guard (_still_running_instance()), written out in five closures and two
+# direct checks until 0.8.20: each former site, driven through its own function, against the same table of states.
+# ---------------------------------------------------------------------
+
+_GUARDED = {"channel_uuid": _UUID, "pid": 1111, "pid_start_ticks": 7, "started_at": 100.0, "storage_path": "/x"}
+
+# (what is changed in the state read, whether the guard lets it through)
+_GUARD_ROWS = [
+    ({}, True),
+    ({"stopping": True}, False),
+    ({"stopping": "yes"}, False),
+    ({"stopping": False}, True),
+    ({"stopping": 0}, True),
+    ({"stopping": None}, True),
+    ({"pid": 2222}, False),
+    ({"started_at": 200.0}, False),
+    ({"pid": None, "started_at": None}, False),
+    ({"stopping": True, "pid": 2222}, False),
+]
+
+
+class _PastTheGuard(Exception):
+    pass
+
+
+def _mutation_of(monkeypatch, call):
+    """The mutation `call()` hands _update_buffer_state() first, declined so that the caller goes no further."""
+    captured = []
+    monkeypatch.setattr(
+        timeshift_buffer_plugin,
+        "_update_buffer_state",
+        lambda uuid, fn, initial=None: captured.append(fn) or ("declined", None),
+    )
+    call()
+    assert len(captured) == 1
+    return captured[0]
+
+
+def _guarded_closures(monkeypatch):
+    plugin = timeshift_buffer_plugin
+    monkeypatch.setattr(plugin, "_shared_now", lambda: 112.0)
+    monkeypatch.setattr(plugin, "_is_stopped", lambda pid: False)
+    monkeypatch.setattr(plugin, "_stream_switch_needs_hold", lambda state: True)
+    monkeypatch.setattr(plugin, "_why_not_follow_stream_switch", lambda state, settings: None)
+    logger = _FakeLogger()
+    return {
+        "mark": _mutation_of(
+            monkeypatch,
+            lambda: plugin._restart_ffmpeg_locked(
+                _UUID,
+                "lock",
+                dict(_GUARDED),
+                {},
+                logger,
+                use_audio_map=False,
+                continue_playlist=False,
+                on_adopt=lambda fresh: None,
+                what="test",
+                announce=lambda: None,
+            ),
+        ),
+        "record": _mutation_of(monkeypatch, lambda: plugin._record_upstream_stream_id(_UUID, dict(_GUARDED), "8")),
+        "freeze": _mutation_of(
+            monkeypatch, lambda: plugin._freeze_for_stream_switch(_UUID, dict(_GUARDED), "8", {}, logger)
+        ),
+        "handled": _mutation_of(
+            monkeypatch, lambda: plugin._record_stream_switch_handled(_UUID, dict(_GUARDED), "8", logger, "why")
+        ),
+    }
+
+
+@pytest.mark.parametrize(("change", "passes"), _GUARD_ROWS)
+def test_each_guarded_closure_writes_only_into_the_running_instance(monkeypatch, change, passes):
+    for name, mutate in _guarded_closures(monkeypatch).items():
+        assert (mutate(copy.deepcopy({**_GUARDED, **change})) is not None) is passes, name
+
+
+def test_the_guarded_closures_keep_their_own_extra_conditions(monkeypatch):
+    closures = _guarded_closures(monkeypatch)
+    assert closures["record"]({**_GUARDED, "upstream_stream_id": "7"}) is None
+    assert closures["handled"]({**_GUARDED, "upstream_stream_id": "7"})["upstream_stream_id"] == "8"
+    assert closures["freeze"]({**_GUARDED, "restarting_since": 111.0}) is None
+    assert closures["mark"]({**_GUARDED, "restarting_since": 111.0})["restarting_since"] == 112.0
+
+
+@pytest.mark.parametrize(("change", "passes"), _GUARD_ROWS)
+def test_the_adoption_takes_only_the_running_instance(monkeypatch, tmp_path, start_locks, change, passes):
+    rig = _RestartRig(monkeypatch, tmp_path, start_locks)
+    rig.on_spawn = lambda: rig.store[_UUID].update(change)
+
+    restarted, _logger = rig.restart()
+
+    assert restarted is passes
+    assert (rig.store[_UUID]["pid"] == rig.NEW_PID) is passes
+
+
+@pytest.mark.parametrize(("change", "passes"), [*_GUARD_ROWS, (None, False)])
+def test_both_locked_restarts_go_on_only_for_the_running_instance(monkeypatch, change, passes):
+    plugin = timeshift_buffer_plugin
+    read = None if change is None else {**_GUARDED, "audio_map": "0:a:u?", **change}
+    monkeypatch.setattr(plugin, "_get_buffer_state", lambda uuid: copy.deepcopy(read))
+
+    def past_the_guard(*_args):
+        raise _PastTheGuard
+
+    monkeypatch.setattr(plugin, "_setting", past_the_guard)
+    monkeypatch.setattr(plugin, "_why_not_follow_stream_switch", past_the_guard)
+    for restart in (
+        lambda: plugin._restart_without_audio_map_locked(_UUID, "lock", dict(_GUARDED), {}, _FakeLogger()),
+        lambda: plugin._restart_after_stream_switch_locked(_UUID, "lock", dict(_GUARDED), "8", {}, _FakeLogger()),
+    ):
+        if passes:
+            with pytest.raises(_PastTheGuard):
+                restart()
+        else:
+            assert restart() is False
+
+
+def test_expected_text_is_the_text_read_else_the_serialisation():
+    read = timeshift_buffer_plugin._BufferState({"a": 1})
+    read.raw = b'{"a":  1}'
+    assert timeshift_buffer_plugin._expected_text(read) == b'{"a":  1}'
+    assert timeshift_buffer_plugin._expected_text({"a": 1}) == json.dumps({"a": 1})
+    assert timeshift_buffer_plugin._expected_text(timeshift_buffer_plugin._BufferState({"a": 1})) == '{"a": 1}'
+
+
+def test_eval_unless_refused_falls_back_only_where_scripts_cannot_run():
+    class ResponseError(Exception):
+        pass
+
+    class NoPermissionError(ResponseError):
+        pass
+
+    class _Client:
+        def __init__(self, outcome):
+            self.outcome, self.calls = outcome, []
+
+        def eval(self, *args):
+            self.calls.append(args)
+            if isinstance(self.outcome, Exception):
+                raise self.outcome
+            return self.outcome
+
+    refused = timeshift_buffer_plugin._SCRIPT_REFUSED
+    run = timeshift_buffer_plugin._eval_unless_refused
+
+    client = _Client(0)
+    assert run(client, "script", 1, "key", "tok") == 0
+    assert client.calls == [("script", 1, "key", "tok")]
+    assert run(object(), "script", 1, "key") is refused
+    assert run(_Client(ResponseError("NOSCRIPT")), "script") is refused
+    assert run(_Client(NoPermissionError("NOPERM")), "script") is refused
+    with pytest.raises(ConnectionError):
+        run(_Client(ConnectionError("down")), "script")
