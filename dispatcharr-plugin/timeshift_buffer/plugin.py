@@ -1106,24 +1106,35 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
     def _request_url(self):
         """(path, query) of this request (_parse_request_url()), parsed once however many of the methods below read
         it. Keyed by self.path, which parse_request() sets anew for every request a connection carries. A path
-        urlparse() rejects raises ValueError at every call, and each caller keeps its own answer to that: the
-        manifest route and the viewer id take it for "none", the path resolution lets it propagate."""
+        urlparse() rejects raises ValueError; do_GET() and do_HEAD() answer that with a 400 first
+        (_rejected_unparseable_target()), so nothing after them meets it."""
         cached = self._parsed_url
         if cached is None or cached[0] != self.path:
             cached = self._parsed_url = (self.path, _parse_request_url(self.path))
         return cached[1]
+
+    def _rejected_unparseable_target(self):
+        """True, after answering 400, when urlparse() rejects this request's target. An absolute-form request line
+        with an unbalanced bracket where the host would be ("GET http://[x/live.m3u8 HTTP/1.0") reaches the handler
+        as written; unanswered, it ended in handle_error()'s traceback at error level with nothing sent, for anyone
+        who could reach the port, with no token. Logged at debug, without the target, which may carry a token."""
+        try:
+            self._request_url()
+        except ValueError:
+            logger = getattr(self.server, "plugin_logger", None)
+            if logger:
+                logger.debug("timeshift_buffer http: answering 400 to a request target it cannot parse")
+            self.send_error(400, "Bad request")
+            return True
+        return False
 
     def _request_token(self):
         """The request's `token` query param (the first one), or None."""
         return self._request_url()[1].get("token", [None])[0]
 
     def _request_viewer_id(self):
-        """_viewer_id_from_query() of the request, None for a path urlparse() rejects."""
-        try:
-            query = self._request_url()[1]
-        except ValueError:
-            return None
-        return _viewer_id_from_query(query)
+        """_viewer_id_from_query() of the request."""
+        return _viewer_id_from_query(self._request_url()[1])
 
     def _resolve_path(self):
         """Returns (channel_uuid, filesystem_path), or (None, None) if the
@@ -1277,10 +1288,7 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
     def _manifest_route_channel(self):
         """The channel uuid when this request names a buffer's manifest route (_MANIFEST_ROUTE_NAME), else None. Only
         the canonical form of the uuid, the one the buffer's state and directory are keyed by."""
-        try:
-            parts = self._request_url()[0].strip("/").split("/")
-        except ValueError:
-            return None
+        parts = self._request_url()[0].strip("/").split("/")
         if len(parts) != 2 or parts[1] != _MANIFEST_ROUTE_NAME or not _is_canonical_uuid(parts[0]):
             return None
         return parts[0]
@@ -1347,6 +1355,8 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
         return 206, start, end - start + 1, f"bytes {start}-{end}/{file_size}"
 
     def do_GET(self):
+        if self._rejected_unparseable_target():
+            return
         manifest_channel = self._manifest_route_channel()
         if manifest_channel is not None:
             self._serve_manifest(manifest_channel)
@@ -1423,6 +1433,8 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
                 remaining -= len(chunk)
 
     def do_HEAD(self):
+        if self._rejected_unparseable_target():
+            return
         channel_uuid, target, state = self._resolve_and_authorize()
         if channel_uuid is None:
             return

@@ -3678,7 +3678,8 @@ free lease, renews its own (text or bytes) and leaves another's; `_LogThrottle.r
 which the reaper's recovery line reports (the loop's three error-throttle tests pass unchanged). `_parse_request_url()`
 decodes the path and splits the query and raises on what `urlparse()` rejects; through the real file server a segment
 GET, a HEAD and a manifest poll each parse once; a handler parses again for a new `self.path`; and for a rejected path
-the manifest route and the viewer id still answer none while the path resolution and the token read raise.
+the manifest route and the viewer id still answer none while the path resolution and the token read raise (until
+the 400 below, the same day).
 `_still_running_instance()`: one table of states (stopping true, truthy, false, 0 or None; another pid or start time),
 driven through each of the seven former sites -- the closures `mark`, `record`, `freeze` and `handled` captured from
 their own functions, `adopt` through the restart rig, and the two locked restarts' own checks -- passes on the code
@@ -3690,6 +3691,13 @@ already cut off reads the rest at full speed. Mutation-checked: without the body
 per-chunk clamp the stalled-write test fails. The suite went from 884 tests in about 35 s to 935 in about 22 s on one
 machine. Run as two processes, the two files had taken the same total time as one, so separate processes would not have
 halved it; the three tests' wall-clock waits were most of what was saved.
+
+2026-11-26, still 0.8.20: a request target `urlparse()` rejects is answered 400 (`docs/CLOSED_ITEMS.md`'s entry).
+`tests/test_http_handler.py` sends `GET` and `HEAD` with three such targets (bare, naming a real segment with its
+valid token, naming the manifest route) over a real socket: `HTTP/1.0 400 Bad request`, no traceback line, one debug
+line, no read of the buffer's state, no heartbeat; then a well-formed request on the same server is served. All 7 fail on the old handler. The unit
+test of the readers behind the entry points now expects each of them to raise, since none is reached with such a
+target.
 
 ## Tools
 

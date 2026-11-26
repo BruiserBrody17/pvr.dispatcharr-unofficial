@@ -6,6 +6,33 @@
 
 ### Fixed
 
+#### `timeshift_buffer`'s file server logs a traceback, and answers nothing, for a request target `urlparse()` rejects
+
+**Opened 2026-11-26, from the review of the `timeshift_buffer` structural refactor; LOW.** A request line such as
+`GET http://[x/live.m3u8 HTTP/1.0` (an absolute-form target with an unbalanced bracket) reaches the handler as
+written, and `urlparse()` raises "Invalid IPv6 URL". The manifest route takes that for "not this route", then the path
+resolution raises, and `handle_error()` logs the whole traceback at error level with no response sent. Anyone who can
+reach the port, with no token, can add a traceback to Dispatcharr's log per request. The behaviour predates the
+refactor (checked on Python 3.12). Fix: answer 400 for a target `_parse_request_url()` cannot parse, before the token
+check, and log it at debug; a handler test with that request line.
+
+**Fixed 2026-11-26 in `timeshift_buffer` 0.8.20 (unreleased), as proposed.** `do_GET()` and `do_HEAD()` first ask
+`_rejected_unparseable_target()`, which answers 400 when `urlparse()` rejects the target and logs one debug line without
+the target (it may carry a token); nothing is read from Redis and no heartbeat is written. The readers behind them
+(the manifest route, the viewer id, the path, the token) no longer need their own answers to the ValueError and simply
+raise. Tests: `tests/test_http_handler.py` sends `GET` and `HEAD` with three such targets (a bare one, one naming a real
+segment with its valid token, one naming the manifest route) over a real socket and expects `HTTP/1.0 400 Bad request`,
+no traceback line, no read of the buffer's state and no heartbeat, then a well-formed request on the same server served (7 cases, all failing on the
+old handler, which closed the connection with nothing sent). Confirmed live 2026-11-26 on a throwaway Dispatcharr
+0.34.1 (the all-in-one container) with a running buffer: the plugin as it stood before closed the connection with
+nothing sent and logged a "ValueError: Invalid IPv6 URL" traceback for each of four such requests (`GET` and `HEAD` of
+`http://[x/live.m3u8` and `http://[::1/`), while this one answered `HTTP/1.0 400 Bad request` to all four and logged
+nothing at error level. A Kodi 21.3 client in Server-side mode then played the channel through the same file server,
+paused 20 s, resumed and seeked back and forward.
+
+**Ported to `Omega` 2026-11-26** with `git cherry-pick -x`; the plugin is the same files on both branches, and the
+live check above already ran with a Kodi 21 client.
+
 #### Structural refactors in CI, `tools/` and the glue harness
 
 **Opened 2026-11-22; CI and tooling.**
