@@ -170,7 +170,7 @@ int PVRDispatcharr::EffectiveRecurringRuleUtcOffsetMinutes(time_t at) const
   if (zone != "manual")
   {
     int computed = 0;
-    if (DispatcharrClient::ComputeKnownZoneOffsetMinutes(zone, at, computed))
+    if (dispatcharr::ComputeKnownZoneOffsetMinutes(zone, at, computed))
     {
       dispatcharr::ServerOffsetOverride serverOverride;
       {
@@ -182,7 +182,7 @@ int PVRDispatcharr::EffectiveRecurringRuleUtcOffsetMinutes(time_t at) const
       }
       int legacy = computed;
       if (serverOverride.mode == dispatcharr::ServerOffsetOverride::Mode::kLegacyZoneData)
-        DispatcharrClient::ComputeKnownZoneOffsetMinutes(zone, at, legacy, /*applyZoneRuleChanges=*/false);
+        dispatcharr::ComputeKnownZoneOffsetMinutes(zone, at, legacy, /*applyZoneRuleChanges=*/false);
       return dispatcharr::ApplyServerOffsetOverride(serverOverride, computed, legacy);
     }
   }
@@ -206,10 +206,9 @@ void PVRDispatcharr::UpdateServerOffsetCrossCheck(const std::vector<dispatcharr:
     constexpr size_t kMaxSamples = 6;
     const auto samples = dispatcharr::SelectOffsetSamples(occurrences, ruleStartTimeOfDay, time(nullptr), kMaxSamples);
     judgement = dispatcharr::JudgeServerOffset(
-        [&zone](time_t at, int& out) { return DispatcharrClient::ComputeKnownZoneOffsetMinutes(zone, at, out); },
+        [&zone](time_t at, int& out) { return dispatcharr::ComputeKnownZoneOffsetMinutes(zone, at, out); },
         [&zone](time_t at, int& out)
-        { return DispatcharrClient::ComputeKnownZoneOffsetMinutes(zone, at, out, /*applyZoneRuleChanges=*/false); },
-        samples);
+        { return dispatcharr::ComputeKnownZoneOffsetMinutes(zone, at, out, /*applyZoneRuleChanges=*/false); }, samples);
   }
   dispatcharr::ServerOffsetChange change;
   dispatcharr::ServerOffsetOverride active;
@@ -251,7 +250,7 @@ bool PVRDispatcharr::SyncTimezoneFromDispatcharr(bool* zoneChangedOut)
   // own comment there). Dispatcharr's own configured IANA timezone name
   // is always surfaced as a read-only reference. When that zone is one
   // of the short list
-  // DispatcharrClient::ComputeKnownZoneOffsetMinutes() knows the DST rules
+  // dispatcharr::ComputeKnownZoneOffsetMinutes() knows the DST rules
   // for, recurring_rule_timezone is auto-selected to match it, the same
   // authoritative "Dispatcharr's real value wins" way the padding settings
   // already work -- not just a suggestion, since a stale manual

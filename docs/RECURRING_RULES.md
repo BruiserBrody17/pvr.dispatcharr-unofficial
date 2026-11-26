@@ -250,7 +250,7 @@ well-documented enough to hardcode directly:
   offset needed for the transition moments themselves, unlike the
   US/Canada rule.
 
-Implemented as `DispatcharrClient::ComputeKnownZoneOffsetMinutes()` --
+Implemented as `ComputeKnownZoneOffsetMinutes()` (`TimeZoneUtil.cpp`) --
 pure UTC `time_t` arithmetic (nth-weekday-of-month / last-weekday-of-month
 helpers, reusing the existing `PortableTimeGm()` cross-platform helper, no
 platform timezone API or bundled database involved at all), covering 25

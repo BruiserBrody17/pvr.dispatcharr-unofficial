@@ -221,7 +221,7 @@ private:
 
   // Returns the offset (minutes) to actually use for recurring-rule
   // timezone conversion right now. When recurring_rule_timezone is set to
-  // one of the zones DispatcharrClient::ComputeKnownZoneOffsetMinutes()
+  // one of the zones dispatcharr::ComputeKnownZoneOffsetMinutes()
   // recognizes, this is computed fresh on every call (not cached), so it
   // can never go stale across a DST transition the way a value computed
   // once at startup would -- the whole reason this exists instead of just

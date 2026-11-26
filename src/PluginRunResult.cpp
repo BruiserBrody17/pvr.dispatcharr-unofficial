@@ -40,4 +40,9 @@ bool IsPluginRunErrorEnvelope(const nlohmann::json& body)
          result->is_object();
 }
 
+nlohmann::json PluginActionBody(const std::string& action, nlohmann::json params)
+{
+  return {{"action", action}, {"params", std::move(params)}};
+}
+
 } // namespace dispatcharr

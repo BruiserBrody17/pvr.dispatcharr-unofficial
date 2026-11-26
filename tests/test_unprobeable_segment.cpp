@@ -207,3 +207,31 @@ TEST_CASE("A fan-out stopped by its deadline arms the tracker for nothing", "[Un
   CHECK(merged2 == 9);
   CHECK(IndexToArmTrackerAfterMerge(sizes, merged2, false, ProbedPrefixLength(toProbe, 16, 40)) == 9);
 }
+
+TEST_CASE("SegmentsToProbe picks the entries the cache did not size, among the first probeCount",
+          "[UnprobeableSegment]")
+{
+  // -1: not sized yet; positive: sized from the cache; 0 never comes from the cache but is skipped like a size.
+  const std::vector<int64_t> sizes = {-1, 1000, -1, 0, -1};
+  CHECK(SegmentsToProbe(sizes, sizes.size()) == std::vector<size_t>{0, 2, 4});
+  // The leading segment probed alone (ShouldProbeOnlyLeadingSegment()).
+  CHECK(SegmentsToProbe(sizes, 1) == std::vector<size_t>{0});
+  // A leading segment the cache sized leaves nothing to probe when it is the only one considered.
+  CHECK(SegmentsToProbe({1000, -1}, 1).empty());
+  CHECK(SegmentsToProbe({}, 0).empty());
+  // A probeCount past the end is clamped, never read beyond the list.
+  CHECK(SegmentsToProbe({-1, -1}, 5) == std::vector<size_t>{0, 1});
+}
+
+TEST_CASE("CountUnsizedAfterMerge counts failed and unprobed entries behind the merged ones", "[UnprobeableSegment]")
+{
+  // Merged: the first two. Behind them a failure (0), a size, and one never probed (-1).
+  const std::vector<int64_t> sizes = {1000, 2000, 0, 3000, -1};
+  CHECK(CountUnsizedAfterMerge(sizes, 2) == 2);
+  CHECK(CountUnsizedAfterMerge(sizes, sizes.size()) == 0);
+  CHECK(CountUnsizedAfterMerge(sizes, 0) == 2);
+  CHECK(CountUnsizedAfterMerge({}, 0) == 0);
+  // A leading segment given up on is merged with size 0 (CountMergeableSegments()), so it is not counted.
+  const std::vector<int64_t> givenUp = {0, 1000, -1};
+  CHECK(CountUnsizedAfterMerge(givenUp, CountMergeableSegments(givenUp, true)) == 1);
+}

@@ -74,4 +74,27 @@ size_t CountMergeableSegments(const std::vector<int64_t>& probedSizes, bool lead
   return count;
 }
 
+std::vector<size_t> SegmentsToProbe(const std::vector<int64_t>& probedSizes, size_t probeCount)
+{
+  std::vector<size_t> toProbe;
+  const size_t end = std::min(probeCount, probedSizes.size());
+  for (size_t i = 0; i < end; ++i)
+  {
+    if (probedSizes[i] < 0)
+      toProbe.push_back(i);
+  }
+  return toProbe;
+}
+
+size_t CountUnsizedAfterMerge(const std::vector<int64_t>& probedSizes, size_t mergedCount)
+{
+  size_t count = 0;
+  for (size_t i = mergedCount; i < probedSizes.size(); ++i)
+  {
+    if (probedSizes[i] <= 0)
+      ++count;
+  }
+  return count;
+}
+
 } // namespace dispatcharr

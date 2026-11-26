@@ -234,6 +234,28 @@ inline bool IsTruncatedPaginatedResponse(const nlohmann::json& response)
   return response.contains("next") && !response["next"].is_null();
 }
 
+// Every list endpoint's answer checked the same way: a truncated page fails, then UnwrapListResponse(), then the
+// result must be an array. Returns the list (a pointer into `response`), or nullptr with `error` naming `what`, the
+// label each endpoint's errors have always used ("recordings", "/api/channels/channels/"). One function, so no list
+// endpoint can skip the truncation guard.
+inline const nlohmann::json* CheckedListResponse(const nlohmann::json& response, const std::string& what,
+                                                 std::string& error,
+                                                 std::initializer_list<const char*> keys = {"results"})
+{
+  if (IsTruncatedPaginatedResponse(response))
+  {
+    error = what + " response is paginated with more pages than this addon currently follows";
+    return nullptr;
+  }
+  const nlohmann::json& list = UnwrapListResponse(response, keys);
+  if (!list.is_array())
+  {
+    error = "Unexpected " + what + " response shape";
+    return nullptr;
+  }
+  return &list;
+}
+
 // DispatcharrClient::FindCoreSettingsRow()'s own per-row match result.
 // valueWasObject is false whenever the matched row's own "value" field
 // isn't a real JSON object (missing, null, or a different type) -- see

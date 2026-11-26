@@ -101,4 +101,13 @@ size_t ProbedPrefixLength(const std::vector<size_t>& toProbe, size_t dispatched,
 // its probed size is not positive, and the entries behind it are judged as usual).
 size_t CountMergeableSegments(const std::vector<int64_t>& probedSizes, bool leadingGivenUp);
 
+// The pending entries a refresh sends a probe for, ascending: those among the first `probeCount` (1 when the leading
+// segment is probed alone, see ShouldProbeOnlyLeadingSegment(); otherwise all of them) that the cache did not already
+// size (still -1 in `probedSizes`, see SegmentSizesKnownToCache()).
+std::vector<size_t> SegmentsToProbe(const std::vector<int64_t>& probedSizes, size_t probeCount);
+
+// How many pending segments behind the `mergedCount` merged ones have no size: failed, or never probed this refresh.
+// Over the whole pending list on purpose: the recording must not be taken for finished while any segment is unmerged.
+size_t CountUnsizedAfterMerge(const std::vector<int64_t>& probedSizes, size_t mergedCount);
+
 } // namespace dispatcharr

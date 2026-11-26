@@ -680,24 +680,6 @@ public:
   // was deliberately ruled out).
   bool GetSystemTimeZone(std::string& timeZoneOut, std::string& error);
 
-  // Auto-computes the current UTC offset (minutes) for the small set of
-  // well-known IANA zones (US/Canada, UK/EU) hardcoded in
-  // TimeZoneUtil.cpp, using their real, stable DST transition rules -- see
-  // docs/RECURRING_RULES.md for why a full timezone database isn't bundled
-  // to do this for every possible zone instead. Returns false
-  // (offsetMinutesOut untouched) for any zone not in that short list, in
-  // which case recurring_rule_utc_offset_minutes still needs to be set
-  // manually. Pure computation, no network/instance state needed --
-  // static so PVRDispatcharr's constructor can call it directly. Just a
-  // thin delegate to the free function in TimeZoneUtil.h -- the actual
-  // logic lives there specifically so it's unit-testable standalone (no
-  // Kodi/curl dependency); this static method stays as the public entry
-  // point other callers already use.
-  // `nowUtc` is a parameter purely for testability; real callers should
-  // always pass the actual current time.
-  static bool ComputeKnownZoneOffsetMinutes(const std::string& ianaZoneName, time_t nowUtc, int& offsetMinutesOut,
-                                            bool applyZoneRuleChanges = true);
-
   // GET /api/core/version/ -- public, no auth required at all (confirmed
   // against the live source, core/api_views.py's `version` view:
   // @permission_classes([AllowAny])), returns {"version": ..., "timestamp":
@@ -946,6 +928,9 @@ private:
   // passes a real pointer so it can decide whether this failure should
   // count toward its own consecutive-failure backoff.
   bool Login(std::string& error, long* httpStatusOut = nullptr, long timeoutMsOverride = 0);
+  // Login()'s and RefreshAccessToken()'s store of an answer: the access token with its expiry hint, and the refresh
+  // token unless `refreshToken` is null (each caller has its own rule for when an answer carries one).
+  void StoreTokens(std::string accessToken, const std::string* refreshToken);
   // httpStatusOut (added 2026-09-27, a 47th-pass audit, fixing a real,
   // confirmed gap found via a project-wide review, not itself
   // independently reproduced -- see EnsureAuthenticated()'s own comment
@@ -1012,8 +997,8 @@ private:
   // RefreshInProgressRecordingManifest() tell a plain 404 ("no playlist yet,
   // the recording is very young") apart from a 3xx, which `wasNotFoundOut`
   // deliberately lumps together with it.
-  bool FetchRawInProgressPlaylist(int recordingId, const std::string& playlistUrl, std::string& playlistText,
-                                  std::string& error, bool* wasNotFoundOut = nullptr, long* httpStatusOut = nullptr,
+  bool FetchRawInProgressPlaylist(const std::string& playlistUrl, std::string& playlistText, std::string& error,
+                                  bool* wasNotFoundOut = nullptr, long* httpStatusOut = nullptr,
                                   long timeoutMsOverride = 0);
 
   // The CURLSH* behind m_curlShareState, or nullptr if it failed to
@@ -1045,6 +1030,17 @@ private:
   // separate). `curl`/`share` are void* (actually CURL*/CURLSH*) for the
   // same reason as GetCurlShare().
   void ApplyStandardCurlOptions(void* curl, void* share) const;
+
+  // A HEAD of `url` (redirects not followed: a 3xx is the answer), bounded to `timeoutMs` for the connect and for the
+  // whole request, with the X-API-Key header when `apiKey` is not empty. `started` is false when no easy handle could
+  // be created (nothing was sent); otherwise `curlCode` is the CURLcode and `httpCode` the status, 0 if none came.
+  struct HeadResult
+  {
+    bool started = false;
+    int curlCode = 0;
+    long httpCode = 0;
+  };
+  HeadResult Head(const std::string& url, long timeoutMs, const std::string& apiKey = std::string());
 
   // One short request to the timeshift_buffer plugin's file server (see dispatcharr::IsTimeshiftFileServerReachable()):
   // false only when nothing answered. A probe cut short by the shutdown abort says nothing, so it counts as reachable.
@@ -1132,6 +1128,12 @@ private:
   bool Request(const std::string& method, const std::string& path, const nlohmann::json& body,
                nlohmann::json& responseOut, std::string& error, bool withAuth = true, int retryOnAuthFailure = 1,
                long* httpStatusOut = nullptr, long timeoutMsOverride = 0, nlohmann::json* errorBodyOut = nullptr);
+
+  // A list endpoint's GET: EnsureAuthenticated(), Request(), then dispatcharr::CheckedListResponse() (JsonFieldUtil.h)
+  // with `what` naming the endpoint in its errors. Returns the list, a pointer into `responseOut` (which must outlive
+  // it), or nullptr with `error` set.
+  const nlohmann::json* FetchList(const char* path, const std::string& what, nlohmann::json& responseOut,
+                                  std::string& error, std::initializer_list<const char*> keys = {"results"});
 
   // POST to a plugin's run/ endpoint through Request(), which also accepts Dispatcharr 0.34's HTTP 500 that carries
   // the plugin's own error result (dispatcharr::IsPluginRunErrorEnvelope(), PluginRunResult.h): that body becomes
@@ -1517,6 +1519,12 @@ private:
   std::mutex m_liveRefreshMutex;
   std::mutex m_liveCurlMutex;
   uint64_t m_liveSession = 0;
+  // OpenLiveTimeshiftStream()'s fresh start: the live state cleared and a new session, so a thread still working on the
+  // old one finds it gone. Takes m_liveStateMutex. Never with a segment handle open (it is created on the first read).
+  void ResetLiveTimeshiftState();
+  // An open that fails after its start_buffer: deregisters the viewer (StopTimeshiftBuffer()), so the buffer and the
+  // provider slot it holds do not run on until the plugin's reaper notices, then ResetLiveTimeshiftState().
+  void AbandonLiveTimeshiftOpen(const std::string& channelUuid, const std::string& viewerId);
 
   // Fetches the plugin's get_live_manifest action and merges any segments
   // not already known into m_liveTimeshiftStream, extending its fixed-origin

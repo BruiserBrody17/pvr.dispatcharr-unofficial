@@ -886,6 +886,11 @@ entry originally, imprecisely, said.
 replaces the `cond ? item[key] : json()` bindings that deep-copied a sub-object; the tests check the returned address is
 the item's own and the null cases. Why it matters is in `RecordingParser` below.
 
+2026-11-26: `CheckedListResponse()`, the one check every list endpoint's answer goes through (`DispatcharrClient`'s
+`FetchList()` and `FindCoreSettingsRow()`; `docs/CLOSED_ITEMS.md`, "Structural refactors in DispatcharrClient"): the
+tests pin each endpoint's error wording, a truncated page reported before a bad shape, the keys passed on to the
+unwrap, and the returned pointer being into the response itself.
+
 ### `LiveEdgeMargin`
 
 `LiveEdgeMargin` holds two templates (same `byteOffset`/`byteSize`/
@@ -1065,6 +1070,9 @@ result kept or dropped on a failed envelope. In the glue harness, the fake's `pl
 error results in the 0.34 shape, and CI runs `live_late_start`, `live_fatal_ends tail` and `live_paused_replaced` with it;
 all three fail on the code before the fix. `live_start_retryable` (`start_retryable_ms`) covers the `retryable` start in
 both shapes.
+
+2026-11-26: `PluginActionBody()`, the run/ body the five callers in `DispatcharrClient` used to build by hand: one case
+for the shape, including an action with no params.
 
 ### `TimeshiftFileServerKeepAlive`
 
@@ -2475,6 +2483,12 @@ entries as failures would bring back the fifteenth sweep's one-segment-per-refre
 (`tests/test_bounded_parallel.cpp`: asked once per later batch, never before the first; a stop mid-way runs whole batches only). The glue
 harness's `ip_cold_probe_stall hang` and `slow` (CI) and `heads` (by hand) fail on the code before; `slow` also fails on the branch's first
 version, whose steady-state refreshes had no probe deadline (a 48 s length call after the open).
+
+2026-11-26: `SegmentsToProbe()` and `CountUnsizedAfterMerge()`, moved out of `RefreshInProgressRecordingManifest()` by
+the `DispatcharrClient` structural refactor: the entries among the first `probeCount` that the cache did not size
+(with the leading segment alone, a clamp past the end, nothing pending), and the unsized count behind the merged ones,
+which includes entries never probed and leaves out a leading segment given up on. The glue harness's in-progress
+scenarios pass unchanged.
 
 ### `WebSocketClient`
 

@@ -38,4 +38,7 @@ bool UnwrapPluginRunResult(nlohmann::json&& response, const char* pluginLabel, n
 // carry no result object. docs/CLOSED_ITEMS.md, "Dispatcharr 0.34 answers a plugin's own error with an HTTP 500".
 bool IsPluginRunErrorEnvelope(const nlohmann::json& body);
 
+// The body of a plugin run/ POST, {"action": <action>, "params": <params>}, as every caller sends it.
+nlohmann::json PluginActionBody(const std::string& action, nlohmann::json params);
+
 } // namespace dispatcharr
