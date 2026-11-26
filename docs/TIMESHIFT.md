@@ -4136,7 +4136,9 @@ The differences:
   of which follow server-side state the caller does not choose.
 - **Settings.** The action gets the plugin's settings with each call. Every action also records them in Redis
   (`_publish_settings()`), and the route reads them there (`_route_settings()`), falling back to the ones the last
-  action in its own process ran with (`_latest_settings_dict`, as the reaper does). A process's own copy alone moves
+  action in its own process ran with (`_latest_settings_dict`, as the reaper does). Since 0.8.20 it reads them only
+  when the poll is about to use one, to restart the buffer or follow a stream switch (`_settings_of()`); a steady poll
+  does not ("Fewer Redis round trips per file-server request (0.8.20)" below). A process's own copy alone moves
   only when an action runs there, which with the addon on the route is rarely, so a stream switch followed from a
   stale copy would have seen "storage path or port changed" after a settings change and not followed it (found by the
   branch's review). A process's file-server listener picked up a changed `storage_path` or `http_port` only when an
@@ -4379,6 +4381,43 @@ first action after a change, not of the save itself. A buffer still running unde
 not moved: once every listener has followed, none serves it (before, the listeners that had not moved still did, so
 its reads failed only in part) until a `start_buffer` for its channel restarts it under the new settings (the
 `stale_config` classification). Its viewers lose the stream at such a change either way.
+
+## Fewer Redis round trips per file-server request (0.8.20)
+
+*2026-11-26. From the 2026-11-22 refactoring and optimization sweep (`docs/CLOSED_ITEMS.md`, "`timeshift_buffer`: each
+file-server request re-reads state it already holds and asks Redis for the time").*
+
+A manifest poll on the route made seven Redis round trips: the state GET for the token check, a GET of the published
+settings, the state GET again at the top of the poll, a TIME for the heartbeat stamp, the state GET again before the
+compare-and-set, the EVAL itself and the stream-switch check's HMGET. A segment read made four: the token check's GET,
+the heartbeat's GET, TIME and EVAL. A viewer at the live edge polls two to three times a second and reads a segment
+every couple of seconds, all of it against the same Redis as Dispatcharr's own proxy.
+
+Now three and two:
+- **The token check's read is the poll's and the heartbeat's.** `_check_access_token()` returns the state it read, and
+  `_answer_live_manifest_poll()` and `_touch_heartbeat()` go on from it. `_update_buffer_state()` takes it as
+  `initial` and tries it first: the compare-and-set compares the stored text with the text that was read, so a write
+  by anyone else in between (a viewer registered, a teardown, another request's heartbeat) refuses the attempt and the
+  loop re-reads as it always did. That window is the manifest build for a poll (`_manifest_cache` makes a warm one
+  well under a millisecond) and an open and `fstat()` for a segment read. `mutate` gets a copy parsed from the text,
+  never the caller's dict, which the poll goes on using. On a Redis that refuses scripts the first attempt is not
+  used, as the unguarded fallback write would store a state built from the older read. The flag is the existing
+  one-time fallback warning's, so any refusal of the script (also a passing one, such as a read-only replica during a
+  failover) keeps that process on the re-read until it restarts: a cost of 0.8.19's round trips, not a risk.
+- **Settings only where a setting is used.** The route hands the poll `_read_once(_route_settings)` and the poll calls
+  it (`_settings_of()`) only to restart a buffer stuck on a video stream that is never sent, to restart one whose
+  switch was refused, or to freeze or restart for a stream switch. The action still has its settings with the call.
+- **The shared clock is read every 5 s, not per stamp.** `_shared_now()` keeps the last Redis TIME with the process's
+  monotonic time at the reading and carries it forward (`_shared_clock_reading()`), asking again after
+  `_SHARED_CLOCK_RESYNC_SECONDS`, for another client object, or if the monotonic clock reads earlier. A step of the
+  Redis host's clock reaches a process up to 5 s late; the stamps are compared against 30 s and 120 s windows, and the
+  reaper's idle checks do not subtract them at all (`_IdleTracker`, 0.8.14). A failed TIME is not remembered. The
+  cross-host property the function was written for (0.8.11) is kept: every process counts from Redis's answer, not
+  from its own wall clock.
+
+What is left per request: the token check's GET, the heartbeat's EVAL and, for a poll, the HMGET of the channel's
+stream metadata. The sweep's further option, skipping a heartbeat write whose stamps are under a second old, was not
+taken: it changes when the reaper sees a viewer, which has a long incident history.
 
 ## The plugin's moving parts
 

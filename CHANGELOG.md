@@ -50,6 +50,8 @@ Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
   milliseconds less per check at the default buffer length, and over ten at the longest. The addon checks two or three
   times a second while you watch near live. The plugin uses up to about 1 MB more memory per watched channel in each
   of Dispatcharr's worker processes at the defaults, and about 3 MB more at the longest buffer.
+- Each of those checks and each read of the buffer makes fewer trips to Dispatcharr's Redis: three instead of seven
+  per check, and two instead of four per read.
 
 ### Fixed
 

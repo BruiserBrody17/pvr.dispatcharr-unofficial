@@ -3637,6 +3637,22 @@ before the removals. The six blocks were rewritten mechanically with their bodie
 release without a token (four existing contention tests fail too) and a resolver that does not clamp (four existing cap
 tests too).
 
+0.8.20 also, fewer Redis round trips per file-server request (`docs/TIMESHIFT.md`, "Fewer Redis round trips per
+file-server request (0.8.20)"). Counted through the threaded file server against a counting fake Redis, with the real
+state functions (`tests/test_http_handler.py`): a segment read is the token check's GET and the heartbeat's EVAL, a
+manifest poll those two and the stream-switch HMGET with no settings read, and a viewer registered between the token
+check and the heartbeat survives (the EVAL is refused, the state read again and written once more).
+`_update_buffer_state(initial=...)`: a current initial is written with no GET and the caller's dict left as it was; an
+out-of-date one is refused and re-read; one whose state was deleted meanwhile ends "absent"; a plain dict without its
+text is read again; and once this Redis has refused the script the initial is not used. `_shared_clock_reading()` is
+pure (carried forward, too old, a monotonic clock going back, another client), and `_shared_now()` asks Redis once per
+interval, at once for a new client and again after a failed reading. The existing token-check tests now expect the
+state or None, and the test fakes of `_update_buffer_state()` take the new keyword. Mutation-checked: ignoring
+`initial` (five tests fail), handing `mutate` the caller's dict, using `initial` after a refused script, reading the
+clock on every stamp (four), reading the settings on every poll and a token check that answers True all fail at least
+one test. The plugin integration scenarios (`tests/glue/plugin_integration/`, two worker processes and a real ffmpeg)
+pass unchanged.
+
 ## Tools
 
 ### `tools/tests/`
