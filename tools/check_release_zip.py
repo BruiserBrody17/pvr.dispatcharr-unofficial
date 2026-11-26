@@ -55,6 +55,7 @@ usage: check_release_zip.py [--blocklist FILE] [--require-blocklist] [--expect-r
 
 import contextlib
 import fnmatch
+import importlib.util
 import json
 import os
 import posixpath
@@ -155,9 +156,20 @@ BAD_MEMBER_SUFFIXES = (".pdb", ".debug", ".map", ".log", ".dsym")
 # release, so their arrival means the zip was made from a folder somebody browsed.
 DESKTOP_METADATA = (".ds_store", "thumbs.db", "desktop.ini")
 
-# What a plugin zip leaves out of its source folder, as build.yml's zip step does (`-x "$plugin/tests/*"`, at the top
-# only, and `-x "*/__pycache__/*"`, at any depth).
-PLUGIN_TESTS, PYCACHE = "tests", "__pycache__"
+
+def _load_sibling(name):
+    """A module of this tools/ folder, by path: the gate runs from an exported tag's tools/, and the tests load this
+    file by path too, so neither has it on sys.path."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name + ".py")
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# What a plugin zip holds is defined once, by the tool that builds it (tools/zip_plugins.py, which CI and the
+# by-hand rebuild both run).
+ZIP_PLUGINS = _load_sibling("zip_plugins")
 
 # What reading a member can raise for a damaged or unusual zip; RuntimeError is zipfile's for an encrypted entry.
 READ_ERRORS = (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, OSError)
@@ -777,14 +789,12 @@ def _plugin_contents(base, archive, plugin_source):
 
 
 def _plugin_source_files(plugin_source, plugin):
-    """{member name: bytes} of what a zip of the plugin's source folder holds, less what build.yml leaves out."""
+    """{member name: bytes} of the files a zip of the plugin's source folder holds (tools/zip_plugins.py)."""
     files = {}
-    for root, dirs, names in os.walk(os.path.join(plugin_source, plugin)):
-        relative = os.path.relpath(root, plugin_source).replace(os.sep, "/")
-        dirs[:] = [d for d in dirs if d != PYCACHE and not (relative == plugin and d == PLUGIN_TESTS)]
-        for name in names:
-            with open(os.path.join(root, name), "rb") as handle:
-                files[relative + "/" + name] = handle.read()
+    for name, path in ZIP_PLUGINS.plugin_members(plugin_source, plugin):
+        if path is not None:
+            with open(path, "rb") as handle:
+                files[name] = handle.read()
     return files
 
 

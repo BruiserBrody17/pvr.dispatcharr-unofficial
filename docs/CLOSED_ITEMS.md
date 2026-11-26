@@ -6,6 +6,83 @@
 
 ### Fixed
 
+#### Structural refactors in CI, `tools/` and the glue harness
+
+**Opened 2026-11-22; CI and tooling.**
+- One `build` flag gates both platform builds and the glue job, and it is set by any change under `tests/` or
+  `dispatcharr-plugin/`, which neither platform build reads: 30 of the last 123 building commits on `Piers` built only
+  for that. Split it into an addon flag and a glue flag.
+- The Windows leg re-implements `tools/normalize_zip.py` in untested PowerShell and is the only leg without
+  `--check`: run the Python tool there as `build-unix` does.
+- "What is in a plugin zip" is defined four times (the workflow's `zip` line, a shell check after it, the
+  `docs/BUILDING.md` recipe and the gate's `_plugin_source_files`): one tool both CI and the recipe use.
+- The two glue drivers duplicate a 45-line preamble, and `pvr_driver.cpp` hand-mirrors 19 `extern` declarations from
+  `pvr_stub.cpp`: a shared header for each.
+- `tools/kodi_screenshot.py` has its own JSON-RPC call without the smoke test client's connection and decode handling:
+  import `JsonRpcClient`.
+- The platform builds fetch the whole Kodi tree where the glue job fetches sparsely (unmeasured; needs a CI trial).
+- `build.yml` is about 41% comments, much of it dated audit narrative that belongs in `docs/CLOSED_ITEMS.md`; do both
+  branches together or not at all.
+
+**Fixed 2026-11-26 (branch `ci-tools-glue-structural`), six of the seven; the sparse fetch measured and not done.**
+- **The path filter:** `tools/ci_build_needed.py` answers `addon` (`build-unix`, `build-windows`: `src/`, the addon's
+  metadata, the root `CMakeLists.txt`, `*.cmake` and `depends/`), `glue` (`glue-harness`: `src/`, `tests/glue/` and
+  `tests/CMakeLists.txt`, which the job configures for its dependencies) and `plugins`, each with the workflow, the tools
+  its steps call and `.gitattributes`/`.gitmodules`. A change to the Catch2 suite alone now runs no compile job (the
+  unit-test jobs run it anyway), a plugin change only the plugin zips, a glue change only the glue job. Replayed over
+  the last 150 commits on `Piers`: the old flag built 48 times, the new `addon` 32 and `glue` 33, and no commit that
+  skipped before builds now. A new test holds every tool a gated job runs to that job's own list.
+- **The Windows leg** finds Python once (the probe the gate step had, now writing `PY` to the job's environment) and
+  runs `tools/normalize_zip.py` and its `--check`, as `build-unix` does, instead of its own PowerShell rewrite through
+  .NET's `ZipArchive`; the gate uses the same Python.
+- **The plugin zips:** `tools/zip_plugins.py` builds them (the plugin's folder less its own `tests/` and any
+  `__pycache__/`, folders first, fixed modes, every entry stamped with the commit's time in UTC and no extra field), and
+  `package-dispatcharr-plugins`, `docs/BUILDING.md`'s by-hand rebuild and the gate's `_plugin_source_files`
+  (through its `plugin_members`) all use it. Checked against the old `TZ=UTC zip -X -r` command over the same export:
+  the same entries and the same bytes per entry, and both pass `normalize_zip.py --check` and the gate. The job no
+  longer needs Info-ZIP.
+- **The glue harness:** `tests/glue/driver_common.h` holds the preamble both drivers repeated (the fake's port, the
+  failure count, `FAIL`/`INFO`, `sleep_ms`, the GET to the fake and `ctl`; the PVR driver's form of `http()`, with
+  its optional port). `pvr_stub.h` and `kodi_stub.h` declare what each stub gives its driver, and each stub includes
+  its own header, so a declaration that drifts from its definition fails to compile. The build gives the same one
+  warning as before (`PVRDispatcharr`'s visibility attribute).
+- **`tools/kodi_screenshot.py`** imports `JsonRpcClient` and `JsonRpcError` from the smoke test, and a failed call
+  ends in an error line rather than a traceback (`tools/tests/test_kodi_screenshot.py`, which fails on the old script).
+- **CI's package installs** go through `tools/ci_apt_install.sh`, which retries `apt-get update` and the install up to
+  four times a minute apart: a mirror sync failed one job in each of two runs earlier the same day ("Mirror sync in
+  progress?", "Hash Sum mismatch"), before any test ran, and apt's own `Acquire::Retries` retries within seconds.
+- **`build.yml`'s comments:** 345 of 835 lines before, 116 of 571 after. Each keeps the reason; the history goes here
+  (below) or was already in the entry each comment cited. `build.yml` differs between the branches only in its
+  header, so the change ports with it.
+- **The sparse fetch, measured and not done:** in the runs of 2026-11-26 the Kodi checkout took 5.4 s of the Linux
+  build's 82 s and 20 s of the Windows build's 6.4 min. A sparse checkout would save a few seconds of each against the
+  risk of leaving out a file Kodi's build harness reads.
+
+What the workflow's comments recorded that no other entry did, kept here:
+- **`persist-credentials: false`** (2026-09-27, a project-wide audit): the default writes the job's token into the
+  checkout's `.git/config`, where any code the job runs (a compromised build-tool dependency) could read it; no job
+  pushes or commits.
+- **The Google Chrome apt source** (2026-09-09): the runner image's preconfigured source failed `apt-get update` on
+  two consecutive runs with its own hash mismatch, and retrying the job did not help. Removing
+  `/etc/apt/sources.list.d/google-chrome.list` by name did not stop it either (the same run), so `build-unix` removes
+  every source file that mentions Chrome and prints what it removed.
+- **The empty `dist/`** (an audit's 25th pass): `find -exec cp` succeeds when nothing matched and `upload-artifact`
+  only warns on zero files, so a harness change that stopped producing the zip would have passed with no zip at all;
+  `build-unix` fails on an empty `dist/`, as the Windows leg's `throw` does.
+- **The unit-test jobs' installs:** libcurl's headers since 2026-09-13 ("Could NOT find CURL" once `UrlEncode`'s test
+  needed them), cmake and a compiler since 2026-09-23 ("cmake: command not found" on a minimal runner image), and
+  `pip --break-system-packages` since 2026-09-23, because that image enforces PEP 668.
+- **`unit-tests-sanitized`** (2026-09-27, the 61st to 63rd passes of an audit): several undefined-behaviour fixes had
+  only ever been checked with a sanitizer by hand. GCC's `-fsanitize=undefined` leaves out `float-cast-overflow` and
+  `float-divide-by-zero` (a `static_cast<int64_t>(1e300)` ran clean under it, through `nlohmann::json::get` too), so
+  both are named, and `-fno-sanitize-recover=undefined` let those two print and still exit 0, so the job uses `=all`.
+  The `#EXTINF` clamp it was once said to cover is not covered: the cast is in `DispatcharrClient.cpp`, which this
+  suite does not link.
+- **`-DCMAKE_TLS_VERIFY=ON`** (2026-09-27): CMake verifies by default since 3.31, and the Visual Studio 18 2026
+  generator needs CMake 4.2, so the flag closes no gap on any CMake that can run the step; it is a pin against a
+  `CMAKE_TLS_VERIFY=0` in the environment, which an explicit `-D` overrides. An earlier comment claimed otherwise from a
+  test on CMake 3.28 alone.
+
 #### Structural refactors in `timeshift_buffer`
 
 **Opened 2026-11-22; mostly tested side.** The plugin is identical on both branches. Done on 2026-11-24, in the

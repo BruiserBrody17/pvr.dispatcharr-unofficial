@@ -337,14 +337,11 @@ Windows build machine, not just a CI-specific patch.
    timezone to anyone who downloads the zip (confirmed 2026-10-03 by reading both fields; a build machine on UTC hides
    it). `build.yml`'s "Normalize zip timestamps" step rewrites the zip with
    every entry stamped with the commit time in UTC and no extended fields,
-   same bytes otherwise. A hand-built zip for a release needs the same
-   treatment before upload; the step's PowerShell runs as-is on any machine
-   with `pwsh` and `git`. The Linux leg and every hand-built zip (macOS,
-   CoreELEC, Android) take `tools/normalize_zip.py` instead, which needs only
-   Python 3: `python3 tools/normalize_zip.py "$(git log -1 --format=%ct)" <zip>`,
-   then `python3 tools/normalize_zip.py --check <zip>` (CI's Linux leg and the
-   plugin zips run both; the Linux leg's zip shipped unnormalized until the
-   pre-release sweep of 0.12.0 found it). The gate also requires every entry of a
+   same bytes otherwise, through `tools/normalize_zip.py` (a PowerShell rewrite of its own until 2026-11-26, the
+   only leg without `--check`). Every hand-built zip (macOS, CoreELEC, Android) takes the same tool, which needs
+   only Python 3: `python3 tools/normalize_zip.py "$(git log -1 --format=%ct)" <zip>`,
+   then `python3 tools/normalize_zip.py --check <zip>` (both CI legs run both; the Linux leg's zip shipped
+   unnormalized until the pre-release sweep of 0.12.0 found it). The gate also requires every entry of a
    zip to carry one timestamp, so a zip that skipped this step fails there
    (since 2026-10-19; before, a zip with local-clock times and no extra field passed).
 
@@ -1033,19 +1030,19 @@ shipped build cannot reach; those wait for the next addon release, since replaci
 own and one refresh of a bundle of small fixes beats one per fix. The replacement still needs the user's go-ahead, because
 it publishes to the public release. When it applies, do not wait for the next release: rebuild just that plugin's zip from the branch of the release being refreshed (the plugins are the same files on
 `Omega` and `Piers`, [BRANCHES.md](BRANCHES.md)) the way
-`package-dispatcharr-plugins` does, from a `git archive` export of that branch's commit rather than the working tree,
-so an uncommitted edit or a stray file beside the plugin cannot ride along:
+`package-dispatcharr-plugins` does, with the same tool (`tools/zip_plugins.py`, the one definition of what a plugin
+zip holds), from a `git archive` export of that branch's commit rather than the working tree, so an uncommitted edit or
+a stray file beside the plugin cannot ride along:
 
 ```bash
 stamp="$(git log -1 --format=%ct <commit>)"  # here, in the repository: the export is not one
 mkdir <export> && git archive <commit> tools dispatcharr-plugin | tar -x -C <export>
-cd <export>/dispatcharr-plugin && mkdir ../dist
-TZ=UTC zip -X -r "../dist/${plugin}.zip" "$plugin" -x "$plugin/tests/*" -x "*/__pycache__/*"
-cd .. && python3 tools/normalize_zip.py "$stamp" "dist/${plugin}.zip"
+cd <export> && python3 tools/zip_plugins.py "$stamp" dispatcharr-plugin dist "$plugin"
 ```
 
-(`TZ=UTC` and `-X` matter: a bare `zip` stores the local and the UTC time of every entry, which publishes the build
-machine's timezone; the normalisation gives every entry the commit's time, which the gate requires.) Run the export's
+(The tool gives every entry the commit's time in UTC and no extra field, which the gate requires; a bare `zip` stores
+the local and the UTC time of every entry, which publishes the build machine's timezone. An export of a commit from
+before 2026-11-26 has no `tools/zip_plugins.py`: run this checkout's copy over it.) Run the export's
 gate on the new zip (`python3 tools/check_release_zip.py --require-blocklist dist/${plugin}.zip`). Not with
 `--expect-release` over the whole set: that would also hold the release's other plugin zip against this commit, where
 that plugin may have moved on since the tag, so here the export is what keeps the zip to committed files. Then `gh

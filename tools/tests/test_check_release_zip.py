@@ -693,7 +693,7 @@ def test_a_plugin_zip_lacking_a_committed_file_fails(tmp_path):
 
 
 def test_a_plugin_zip_leaves_out_only_the_top_tests_folder(tmp_path):
-    # build.yml's -x "$plugin/tests/*" leaves out the plugin's own tests/ only; a deeper one ships, so the zip needs it
+    # tools/zip_plugins.py leaves out the plugin's own tests/ only; a deeper one ships, so the zip needs it
     paths = _release(tmp_path, "9.9.9")
     nested = tmp_path / "dispatcharr-plugin" / "recording_edl" / "lib" / "tests" / "x.py"
     nested.parent.mkdir(parents=True)

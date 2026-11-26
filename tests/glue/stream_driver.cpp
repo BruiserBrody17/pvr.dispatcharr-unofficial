@@ -2,6 +2,8 @@
 // in-progress-recording paths against fake_dispatcharr.py, from several threads, verifying every byte.
 #include "DispatcharrClient.h"
 #include "RequestTimeout.h"
+#include "driver_common.h"
+#include "kodi_stub.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -16,58 +18,6 @@
 #include <thread>
 #include <vector>
 using namespace dispatcharr;
-void InitKodiStub();
-static int g_port;
-static std::atomic<int> g_fail{0};
-static auto T0 = std::chrono::steady_clock::now();
-static long ms()
-{
-  return (long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - T0).count();
-}
-#define FAIL(...)                                                                                                      \
-  do                                                                                                                   \
-  {                                                                                                                    \
-    g_fail++;                                                                                                          \
-    printf("FAIL t=%ld: ", ms());                                                                                      \
-    printf(__VA_ARGS__);                                                                                               \
-    printf("\n");                                                                                                      \
-    fflush(stdout);                                                                                                    \
-  } while (0)
-#define INFO(...)                                                                                                      \
-  do                                                                                                                   \
-  {                                                                                                                    \
-    printf("t=%ld: ", ms());                                                                                           \
-    printf(__VA_ARGS__);                                                                                               \
-    printf("\n");                                                                                                      \
-    fflush(stdout);                                                                                                    \
-  } while (0)
-
-static size_t sinkcb(char* p, size_t s, size_t n, void* u)
-{
-  ((std::string*)u)->append(p, s * n);
-  return s * n;
-}
-static std::string http(const std::string& path)
-{
-  CURL* c = curl_easy_init();
-  std::string out;
-  std::string url = "http://127.0.0.1:" + std::to_string(g_port) + path;
-  curl_easy_setopt(c, CURLOPT_URL, url.c_str());
-  curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, sinkcb);
-  curl_easy_setopt(c, CURLOPT_WRITEDATA, &out);
-  curl_easy_setopt(c, CURLOPT_TIMEOUT, 5L);
-  curl_easy_perform(c);
-  curl_easy_cleanup(c);
-  return out;
-}
-static void ctl(const std::string& kv)
-{
-  http("/__ctl?" + kv);
-}
-static void sleep_ms(int m)
-{
-  std::this_thread::sleep_for(std::chrono::milliseconds(m));
-}
 // Every scenario that closes its recorded streams ends with none registered: a leak here is a handle and a cached
 // segment kept for the life of the client.
 static void expect_all_closed(DispatcharrClient& cl)
@@ -630,10 +580,6 @@ static void live_seek_probe(DispatcharrClient& cl)
     FAIL("the stream did not resume once new segments arrived");
 }
 
-extern std::atomic<long> g_notifyCount;
-extern std::mutex g_notifyMutex;
-extern std::string g_lastNotify;
-
 // Close sends the buffer's own access token with stop_buffer, so the plugin can leave alone a buffer that replaced this
 // viewer's (docs/CLOSED_ITEMS.md, "a teardown that outlasts its grace period"). `token`: the fake's start_buffer token.
 static void live_stop_token(DispatcharrClient& cl)
@@ -1100,10 +1046,6 @@ static void live_segment_recycled(DispatcharrClient& cl)
     FAIL("the viewer was told %ld times, expected once", (long)(g_notifyCount - notifiesBefore));
   cl.CloseLiveTimeshiftStream();
 }
-
-extern std::mutex g_logWatchMutex;
-extern std::string g_logWatch;
-extern std::atomic<long> g_logWatchCount;
 
 // A read whose position falls in a gap no segment covers used to answer 0, which sets Kodi's end of file while the
 // buffer is alive (docs/CLOSED_ITEMS.md, "A live read that lands in a gap answers 0 while the buffer is alive"). The

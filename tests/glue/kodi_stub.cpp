@@ -1,5 +1,6 @@
 #include <kodi/AddonBase.h>
 #include <kodi/General.h>
+#include "kodi_stub.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>

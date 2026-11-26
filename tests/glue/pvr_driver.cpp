@@ -2,6 +2,8 @@
 // dev-kit's CInstancePVRClient fills in), against fake_dispatcharr.py, from several threads.
 #include "PVRDispatcharr.h"
 #include "collected.h"
+#include "driver_common.h"
+#include "pvr_stub.h"
 #include "kodi_abi.h"
 #include "TimerIdentity.h"
 #include <kodi/addon-instance/PVR.h>
@@ -27,80 +29,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-void InitKodiStub();
-KODI_ADDON_INSTANCE_STRUCT* MakePvrInstanceStruct();
-extern std::mutex g_setMu;
-extern std::map<std::string, std::string> g_settings;
-extern std::vector<std::string> g_apiKeyAtHostStamp;
-extern std::vector<std::pair<std::string, std::thread::id>> g_setLog;
-extern std::function<void()> g_afterSet;
-extern std::atomic<bool> g_dropSetSetting;
-extern std::atomic<long> g_setCount, g_notifyCount, g_triggerCount;
-extern std::string g_userPath;
-extern std::mutex g_connMu;
-extern std::mutex g_notifyMu;
-extern std::vector<std::string> g_notifyMessages;
-extern std::vector<int> g_connCalls;
-extern std::vector<std::string> g_connMessages;
-extern std::atomic<bool> g_connDrop;
-extern std::atomic<int> g_connDropped;
-extern AddonInstance_PVR g_pvr;
-extern std::atomic<const char*> g_logGate, g_logWatch;
-extern std::atomic<bool> g_logGateHit, g_logGateOpen;
-extern std::atomic<int> g_logWatchCount;
-extern std::atomic<const char*> g_throwOnSetting;
-extern std::atomic<bool> g_throwInRecordingTransfer;
-
-static int g_port;
-static std::atomic<int> g_fail{0};
-static auto T0 = std::chrono::steady_clock::now();
-static long ms()
-{
-  return (long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - T0).count();
-}
-#define FAIL(...)                                                                                                      \
-  do                                                                                                                   \
-  {                                                                                                                    \
-    g_fail++;                                                                                                          \
-    printf("FAIL t=%ld: ", ms());                                                                                      \
-    printf(__VA_ARGS__);                                                                                               \
-    printf("\n");                                                                                                      \
-    fflush(stdout);                                                                                                    \
-  } while (0)
-#define INFO(...)                                                                                                      \
-  do                                                                                                                   \
-  {                                                                                                                    \
-    printf("t=%ld: ", ms());                                                                                           \
-    printf(__VA_ARGS__);                                                                                               \
-    printf("\n");                                                                                                      \
-    fflush(stdout);                                                                                                    \
-  } while (0)
-static void sleep_ms(int m)
-{
-  std::this_thread::sleep_for(std::chrono::milliseconds(m));
-}
-static size_t sinkcb(char* p, size_t s, size_t n, void* u)
-{
-  ((std::string*)u)->append(p, s * n);
-  return s * n;
-}
-static std::string http(const std::string& path, int port = 0)
-{
-  CURL* c = curl_easy_init();
-  std::string out;
-  std::string url = "http://127.0.0.1:" + std::to_string(port ? port : g_port) + path;
-  curl_easy_setopt(c, CURLOPT_URL, url.c_str());
-  curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, sinkcb);
-  curl_easy_setopt(c, CURLOPT_WRITEDATA, &out);
-  curl_easy_setopt(c, CURLOPT_TIMEOUT, 5L);
-  curl_easy_perform(c);
-  curl_easy_cleanup(c);
-  return out;
-}
-static void ctl(const std::string& kv)
-{
-  http("/__ctl?" + kv);
-}
 static void set(const std::string& k, const std::string& v)
 {
   std::lock_guard<std::mutex> g(g_setMu);

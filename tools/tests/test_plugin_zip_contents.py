@@ -1,101 +1,144 @@
-"""The plugin zips CI builds and attaches to a release leave out each plugin's tests/ folder.
+"""tools/zip_plugins.py: what a plugin zip holds, and that CI, the by-hand rebuild and the gate all use it.
 
-Dispatcharr only loads plugin.py and plugin.json; the tests need this repo's layout and pytest and are
-over half of timeshift_buffer's zip by size. This test pulls the `zip -r` line out of
-.github/workflows/build.yml and runs it, unchanged, over a stand-in plugin tree that has a tests/
-folder and a __pycache__, so the workflow's real exclusions are what is checked, not a copy of them.
-Skipped where the `zip` tool is not installed.
+Dispatcharr only loads plugin.py and plugin.json; the tests need this repo's layout and pytest and are over half of
+timeshift_buffer's zip by size, so a zip leaves out the plugin's tests/ (and any __pycache__/). The four places that
+used to say this each their own way (the workflow's `zip` line, a shell check after it, docs/BUILDING.md's recipe and
+the gate's own walk) now share the tool, checked here.
 """
 
+import importlib.util
 import os
-import re
-import shutil
 import subprocess
+import sys
+import time
 import zipfile
 from pathlib import Path
 
 import pytest
 
-WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "build.yml"
-
-pytestmark = pytest.mark.skipif(shutil.which("zip") is None, reason="the zip tool is not installed")
-
-
-def _zip_command():
-    text = WORKFLOW.read_text(encoding="utf-8")
-    match = re.search(
-        r"^\s*((?:TZ=UTC )?zip (?:-X )?-r \"\.\./dist/\$\{plugin\}\.zip\" \"\$plugin\"[^\n]*)$", text, re.MULTILINE
-    )
-    assert match, "the plugin zip command was not found in build.yml (did the step change shape?)"
-    return match.group(1).strip()
+REPO_ROOT = Path(__file__).resolve().parents[2]
+TOOL = REPO_ROOT / "tools" / "zip_plugins.py"
+_spec = importlib.util.spec_from_file_location("zip_plugins", TOOL)
+zip_plugins = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(zip_plugins)
 
 
-def _build(tmp_path, plugin, env=None, mtime=None):
+def _tree(tmp_path, plugin):
     root = tmp_path / "dispatcharr-plugin"
     folder = root / plugin
-    (folder / "tests").mkdir(parents=True)
-    (folder / "tests" / "__pycache__").mkdir()
+    (folder / "tests" / "__pycache__").mkdir(parents=True)
     (folder / "__pycache__").mkdir()
+    (folder / "assets" / "tests").mkdir(parents=True)  # a tests/ below the top is the plugin's own, and kept
     for name in ("plugin.py", "plugin.json", "README.md"):
-        (folder / name).write_text("x")
+        (folder / name).write_text(name)
+    (folder / "assets" / "tests" / "data.txt").write_text("kept")
     (folder / "tests" / "test_plugin.py").write_text("x")
     (folder / "tests" / "__pycache__" / "t.pyc").write_bytes(b"x")
     (folder / "__pycache__" / "plugin.pyc").write_bytes(b"x")
-    if mtime is not None:
-        for path in [folder, *folder.rglob("*")]:
-            os.utime(path, (mtime, mtime))
-    (tmp_path / "dist").mkdir()
-    subprocess.run(
-        ["bash", "-c", f"plugin={plugin}; {_zip_command()}"],
-        cwd=root,
-        check=True,
+    return root
+
+
+def _run(*args, env=None):
+    return subprocess.run(
+        [sys.executable, str(TOOL), *map(str, args)],
         capture_output=True,
+        text=True,
         env={**os.environ, **(env or {})},
     )
-    return zipfile.ZipFile(tmp_path / "dist" / f"{plugin}.zip").namelist()
 
 
 @pytest.mark.parametrize("plugin", ["timeshift_buffer", "recording_edl"])
-def test_the_plugin_zip_has_no_tests_folder_and_keeps_the_runtime_files(tmp_path, plugin):
-    names = _build(tmp_path, plugin)
-    assert not [n for n in names if "/tests" in n or "tests/" in n]
-    assert not [n for n in names if "__pycache__" in n]
-    for kept in ("plugin.py", "plugin.json", "README.md"):
-        assert f"{plugin}/{kept}" in names
+def test_the_zip_holds_the_plugin_folder_without_its_tests_or_caches(tmp_path, plugin):
+    root = _tree(tmp_path, plugin)
+    assert _run(1_790_000_000, root, tmp_path / "dist", plugin).returncode == 0
+    with zipfile.ZipFile(tmp_path / "dist" / f"{plugin}.zip") as z:
+        names = z.namelist()
+        assert z.read(f"{plugin}/plugin.py") == b"plugin.py"
     # Dispatcharr identifies a plugin by the folder name inside the zip.
-    assert all(n.startswith(f"{plugin}/") for n in names)
+    assert names == [
+        f"{plugin}/",
+        f"{plugin}/README.md",
+        f"{plugin}/plugin.json",
+        f"{plugin}/plugin.py",
+        f"{plugin}/assets/",
+        f"{plugin}/assets/tests/",
+        f"{plugin}/assets/tests/data.txt",
+    ]
 
 
-def test_the_workflow_also_checks_the_zips_after_building_them():
-    text = WORKFLOW.read_text(encoding="utf-8")
-    assert "Check the plugin zips' contents" in text
-    assert "contains a tests/ entry" in text
-
-
-def test_building_md_quotes_the_workflows_exclusions_for_a_hand_built_zip():
-    # The documented manual rebuild of a plugin zip for an already-published release is the one path
-    # the workflow's own contents check does not guard, so the exact command is quoted in docs/BUILDING.md
-    # (it was in CLAUDE.md until 2026-10-08, which now only points there).
-    command = _zip_command()
-    exclusions = re.findall(r'-x "[^"]+"', command)
-    assert exclusions, "the workflow's zip command no longer has -x exclusions"
-    building_md = (WORKFLOW.parents[2] / "docs" / "BUILDING.md").read_text(encoding="utf-8")
-    for exclusion in exclusions:
-        assert exclusion in building_md
-
-
-def test_the_zip_publishes_no_local_time_and_no_timestamp_extra_field_whatever_the_build_machines_zone(tmp_path):
-    """Info-ZIP stores a DOS time in LOCAL time next to a UT extra field in UTC, so a zip built on a
-    machine that is not on UTC publishes its timezone offset to anyone who downloads the asset (the
-    same leak CLAUDE.md's release gate describes for the Windows zip; found by the eleventh hardening
-    sweep). The build runs here under a non-UTC POSIX zone, with a file time that makes the
-    local and UTC clock times differ."""
-    utc_time = 1_790_000_000  # 2026-09-21 13:33:20 UTC, well inside a day so the date is the same too
-    _build(tmp_path, "timeshift_buffer", env={"TZ": "XXX-3"}, mtime=utc_time)
+def test_every_entry_carries_the_commit_time_in_utc_and_no_extra_field_whatever_the_build_machines_zone(tmp_path):
+    """Info-ZIP's `zip` stored a DOS time in LOCAL time next to a UT extra field in UTC, so a zip built on a machine
+    that is not on UTC published its timezone offset (found by the eleventh hardening sweep). Built here under a
+    non-UTC zone, with files whose own times differ from the commit's."""
+    root = _tree(tmp_path, "timeshift_buffer")
+    for path in root.rglob("*"):
+        os.utime(path, (1_600_000_000, 1_600_000_000))
+    commit_time = 1_790_000_001  # odd: the DOS field has two-second resolution
+    assert _run(commit_time, root, tmp_path / "dist", "timeshift_buffer", env={"TZ": "XXX-3"}).returncode == 0
     with zipfile.ZipFile(tmp_path / "dist" / "timeshift_buffer.zip") as z:
-        expected = tuple(__import__("time").gmtime(utc_time)[:6])
-        for info in z.infolist():
-            assert info.extra == b"", f"{info.filename} carries extra fields {info.extra!r}"
-            # DOS time has two-second resolution.
-            got = info.date_time
-            assert got[:5] == expected[:5] and abs(got[5] - expected[5]) <= 1, (info.filename, got, expected)
+        stamps = {info.date_time for info in z.infolist()}
+        assert all(info.extra == b"" for info in z.infolist())
+    expected = time.gmtime(commit_time)[:6]
+    assert stamps == {expected[:5] + (expected[5] - expected[5] % 2,)}
+
+
+def test_modes_do_not_depend_on_the_checkout(tmp_path):
+    root = _tree(tmp_path, "recording_edl")
+    os.chmod(root / "recording_edl" / "plugin.json", 0o600)
+    os.chmod(root / "recording_edl" / "README.md", 0o750)
+    assert _run(1_790_000_000, root, tmp_path / "dist", "recording_edl").returncode == 0
+    with zipfile.ZipFile(tmp_path / "dist" / "recording_edl.zip") as z:
+        modes = {info.filename: info.external_attr >> 16 for info in z.infolist()}
+    assert modes["recording_edl/"] == 0o40755
+    assert modes["recording_edl/plugin.json"] == 0o100644
+    assert modes["recording_edl/README.md"] == 0o100755
+    assert modes["recording_edl/plugin.py"] == 0o100644
+
+
+def test_the_real_plugins_zip_clean_through_both_checks(tmp_path):
+    dist = tmp_path / "dist"
+    assert _run(1_790_000_000, REPO_ROOT / "dispatcharr-plugin", dist, *zip_plugins.PLUGINS).returncode == 0
+    zips = sorted(str(p) for p in dist.glob("*.zip"))
+    assert len(zips) == 2
+    for tool in ("normalize_zip.py", "check_release_zip.py"):
+        args = ["--check", *zips] if tool == "normalize_zip.py" else zips
+        result = subprocess.run([sys.executable, str(REPO_ROOT / "tools" / tool), *args], capture_output=True)
+        assert result.returncode == 0, (tool, result.stdout, result.stderr)
+
+
+def test_the_gate_holds_a_zip_against_the_same_definition(tmp_path):
+    _gate_spec = importlib.util.spec_from_file_location(
+        "check_release_zip", REPO_ROOT / "tools" / "check_release_zip.py"
+    )
+    gate = importlib.util.module_from_spec(_gate_spec)
+    _gate_spec.loader.exec_module(gate)
+    root = _tree(tmp_path, "timeshift_buffer")
+    assert _run(1_790_000_000, root, tmp_path / "dist", "timeshift_buffer").returncode == 0
+    with zipfile.ZipFile(tmp_path / "dist" / "timeshift_buffer.zip") as z:
+        files = {info.filename: z.read(info) for info in z.infolist() if not info.is_dir()}
+    assert gate._plugin_source_files(str(root), "timeshift_buffer") == files
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["not-a-time", "dispatcharr-plugin", "dist", "timeshift_buffer"],
+        ["1790000000", "dispatcharr-plugin", "dist", "timeshift_bufer"],  # a typo builds nothing
+        ["1790000000", "dispatcharr-plugin", "dist"],
+    ],
+)
+def test_a_bad_command_line_builds_nothing(tmp_path, args):
+    (tmp_path / "dispatcharr-plugin").symlink_to(REPO_ROOT / "dispatcharr-plugin")
+    result = subprocess.run([sys.executable, str(TOOL), *args], cwd=tmp_path, capture_output=True)
+    assert result.returncode == 2
+    assert not (tmp_path / "dist").exists()
+
+
+def test_ci_and_the_by_hand_rebuild_both_run_the_tool():
+    workflow = (REPO_ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
+    building_md = (REPO_ROOT / "docs" / "BUILDING.md").read_text(encoding="utf-8")
+    assert "python3 tools/zip_plugins.py" in workflow
+    assert "python3 tools/zip_plugins.py" in building_md
+    # no second definition left beside it
+    assert "zip -X -r" not in workflow
+    assert '-x "$plugin/tests/*"' not in building_md

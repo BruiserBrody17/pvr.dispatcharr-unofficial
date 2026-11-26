@@ -3,6 +3,7 @@
 #include <kodi/AddonBase.h>
 #include <kodi/General.h>
 #include "collected.h"
+#include "pvr_stub.h"
 #include <kodi/addon-instance/PVR.h>
 #include <kodi/Filesystem.h>
 #include <atomic>

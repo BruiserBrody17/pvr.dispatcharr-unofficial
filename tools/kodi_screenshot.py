@@ -31,15 +31,15 @@ tools/kodi_provision_linux_flatpak.sh.
 from __future__ import annotations
 
 import argparse
-import base64
-import json
 import os
 import shlex
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
+
+# The smoke test's client (run from tools/, which a script's own folder puts on sys.path): its connection, timeout
+# and decode handling, rather than a second, thinner copy of it here.
+from kodi_smoke_test import JsonRpcClient, JsonRpcError
 
 DEFAULT_TIMEOUT_SECONDS = 10
 # Input.ExecuteAction's own RPC call returns as soon as Kodi's main thread
@@ -59,23 +59,6 @@ DEFAULT_TIMEOUT_SECONDS = 10
 # is what actually confirms the PNG is both new and fully written.
 POLL_INTERVAL_SECONDS = 1
 POLL_TIMEOUT_SECONDS = 15
-
-
-class JsonRpcError(RuntimeError):
-    pass
-
-
-def jsonrpc_call(url: str, headers: dict, method: str, params: dict | None = None):
-    body = json.dumps({"jsonrpc": "2.0", "method": method, "params": params or {}, "id": 1}).encode()
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=DEFAULT_TIMEOUT_SECONDS) as resp:
-            payload = json.loads(resp.read())
-    except (urllib.error.URLError, TimeoutError) as exc:
-        raise JsonRpcError(f"{method}: {exc}") from exc
-    if "error" in payload:
-        raise JsonRpcError(f"{method}: {payload['error']}")
-    return payload.get("result")
 
 
 def ssh_prefix(ssh_user: str, ssh_host: str, ssh_port: int) -> list:
@@ -138,13 +121,16 @@ def main() -> int:
     args = parser.parse_args()
 
     ssh_host = args.ssh_host or args.host
-    url = f"http://{args.host}:{args.port}/jsonrpc"
-    headers = {"Content-Type": "application/json"}
-    if args.username:
-        token = base64.b64encode(f"{args.username}:{args.password or ''}".encode()).decode()
-        headers["Authorization"] = f"Basic {token}"
+    kodi = JsonRpcClient(args.host, args.port, args.username, args.password)
+    try:
+        return _capture(args, kodi, ssh_host)
+    except JsonRpcError as exc:
+        print(f"error: Kodi's JSON-RPC call failed: {exc}", file=sys.stderr)
+        return 1
 
-    result = jsonrpc_call(url, headers, "Settings.GetSettingValue", {"setting": "debug.screenshotpath"})
+
+def _capture(args, kodi: JsonRpcClient, ssh_host: str) -> int:
+    result = kodi.call("Settings.GetSettingValue", {"setting": "debug.screenshotpath"})
     screenshots_dir = result.get("value") if result else ""
     if not screenshots_dir:
         print(
@@ -160,7 +146,7 @@ def main() -> int:
         print(f"error: couldn't list {screenshots_dir} over SSH", file=sys.stderr)
         return 1
 
-    jsonrpc_call(url, headers, "Input.ExecuteAction", {"action": "screenshot"})
+    kodi.call("Input.ExecuteAction", {"action": "screenshot"})
 
     # Poll for a *new* filename (not present in `before`) whose size has
     # stopped changing across two consecutive polls -- see
