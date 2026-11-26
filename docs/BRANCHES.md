@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`08bcfe2`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`b21ed19`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -278,6 +278,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `842b8aa` | `fd1c813` (`git cherry-pick -x`, without [skip ci]; by hand: `OPEN_ITEMS.md`'s counts and a "Ported to `Omega`" note) | The pure-logic modules share `TimeUtil.h`'s day, month, weekday and UTC-offset helpers, `JsonResponse.h`'s parse and dump, and one fold per recording in series-rule matching; an XMLTV offset written `+05:30` is now applied |
 | `2a44bfb` | `a3bff9e` (`git cherry-pick -x`; by hand: `OPEN_ITEMS.md`'s and `CLOSED_ITEMS.md`'s counts and a "Ported to `Omega`" note) | `timeshift_buffer`'s structural refactors: one `/proc/<pid>/stat` parser, the reaper's leadership claim and log throttle, the request URL parsed once per request (behaviour-preserving; checked live) |
 | `08bcfe2` | `c7afba4` (`git cherry-pick -x`, without [skip ci]; by hand: the workflow's header, a `BUILDING.md` sentence, `OPEN_ITEMS.md`'s counts and note, and the glue headers: `Omega`'s two copies of `Collected` move to an `Omega` `collected.h`, and its `pvr_stub.h` leaves out the two settings hooks its stub lacks) | CI, `tools/` and the glue harness: the path filter's three answers, `tools/zip_plugins.py`, the Windows zip through `normalize_zip.py`, the apt retry, the glue drivers' shared headers, `kodi_screenshot.py` on the smoke test's client, and `build.yml`'s comments trimmed |
+| `b21ed19` | `478219b` (`git cherry-pick -x`, without [skip ci]; by hand: `OPEN_ITEMS.md`'s counts and a "Ported to `Omega`" note) | `timeshift_buffer` 0.8.20: the file server answers 400 to a request target `urlparse()` rejects, instead of a traceback and no answer |
 
 ## Dependencies that differ by Kodi release
 
