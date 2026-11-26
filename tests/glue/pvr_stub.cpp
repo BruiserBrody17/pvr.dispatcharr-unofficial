@@ -2,6 +2,8 @@
 // filesystem, notifications, logging, and the PVR "to Kodi" callbacks (collecting transferred entries).
 #include <kodi/AddonBase.h>
 #include <kodi/General.h>
+#include "collected.h"
+#include "pvr_stub.h"
 #include <kodi/addon-instance/PVR.h>
 #include <kodi/Filesystem.h>
 #include <atomic>
@@ -269,17 +271,6 @@ void InitKodiStub()
 }
 
 // ---------------- PVR callbacks
-struct Collected
-{
-  std::mutex mu;
-  std::vector<PVR_CHANNEL> channels;
-  std::vector<PVR_CHANNEL_GROUP> groups;
-  std::vector<PVR_CHANNEL_GROUP_MEMBER> members;
-  std::vector<EPG_TAG> epg;
-  std::vector<std::string> epgTitles;
-  std::vector<PVR_RECORDING> recordings;
-  std::vector<PVR_TIMER> timers;
-};
 static void t_chan(void*, const PVR_HANDLE h, const PVR_CHANNEL* c)
 {
   auto* r = (Collected*)h;

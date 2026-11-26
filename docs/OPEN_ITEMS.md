@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**14 open, 466 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**13 open, 467 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -19,13 +19,13 @@ confirmed. The open ones came from:
   request target it cannot parse.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Four from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s code
+- Three from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s code
   (five read-only reviews by area), in a section of their own at the end of the list; nine more (the three CI
   test-speed items, the `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day,
   three more on `Piers` on 2026-11-24, ported here on 2026-11-25, the in-progress recording's refresh interval
   far behind its tail on `Piers` on 2026-11-25, ported here the same day, and the buffer plugin's repeated Redis reads
-  and structural refactors and the pure-logic modules' structural refactors on `Piers` on 2026-11-26, ported here the
-  same day.
+  and structural refactors, the pure-logic modules' structural refactors and those in CI, `tools/` and the glue harness
+  on `Piers` on 2026-11-26, ported here the same day.
 
 Nothing is left from the 2026-11-14 bug-hunting sweep, made on `Piers` and checked against `Omega`'s code (sixteen of its
 seventeen findings held here, the seventeenth, a `BRANCHES.md` note, being `Piers` only; all fixed: the documentation and
@@ -51,8 +51,8 @@ findings, the three `timeshift_buffer` findings, the EDL fetch's timeout, the se
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 4 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 411 |
+| Open: Refactoring and optimization | 3 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 412 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 45 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -271,9 +271,9 @@ Proposals, not bugs, from the 2026-11-22 refactoring and optimization sweep: fiv
 (DispatcharrClient; PVRDispatcharr and WebSocketClient; the other `src/` modules and the Catch2 suite;
 `timeshift_buffer`; `recording_edl`, `tools/`, the glue harness's scaffolding, CI and the addon metadata), each
 proposal checked against the code before it was filed. The low-risk entries that needed no live check are all fixed;
-what is left is one lead on the file server's connections that needs a capture first, then three grouping the
-structural, behaviour-preserving refactors by area. Measurements are from out-of-tree builds on one Linux machine.
-Considered and rejected there: a pool of reused curl handles for short requests (a free list of easy handles each
+what is left is one lead on the file server's connections that needs a capture first, then two grouping the
+structural, behaviour-preserving refactors of the addon by area. Measurements are from out-of-tree builds on one
+Linux machine. Considered and rejected there: a pool of reused curl handles for short requests (a free list of easy handles each
 keeping its own connection cache, outside the shared cache that crashed: 0.15 ms saved per request on loopback, medium
 risk for a gain that matters only over HTTPS or a WAN), coalescing the plugin's heartbeat writes (idle handling's
 incident history), splitting `timeshift_buffer/plugin.py` into several files (the loader allows it, but about 800 test
@@ -333,21 +333,3 @@ on both branches close together.
 - `WebSocketClient::ReceiveTextMessage()` repeats the mid-frame read-and-map-timeout block four times.
 - One floor-mod-by-86400 is still written out by hand in `PVRDispatcharr::ComputeRecurringRuleFields()` (the UTC
   time of day of the start): `SecondsIntoUtcDay()` (`TimeUtil.h`, 2026-11-26).
-
-#### Structural refactors in CI, `tools/` and the glue harness
-
-**Opened 2026-11-22; CI and tooling.**
-- One `build` flag gates both platform builds and the glue job, and it is set by any change under `tests/` or
-  `dispatcharr-plugin/`, which neither platform build reads: 30 of the last 123 building commits on `Piers` built only
-  for that. Split it into an addon flag and a glue flag.
-- The Windows leg re-implements `tools/normalize_zip.py` in untested PowerShell and is the only leg without
-  `--check`: run the Python tool there as `build-unix` does.
-- "What is in a plugin zip" is defined four times (the workflow's `zip` line, a shell check after it, the
-  `docs/BUILDING.md` recipe and the gate's `_plugin_source_files`): one tool both CI and the recipe use.
-- The two glue drivers duplicate a 45-line preamble, and `pvr_driver.cpp` hand-mirrors 19 `extern` declarations from
-  `pvr_stub.cpp`: a shared header for each.
-- `tools/kodi_screenshot.py` has its own JSON-RPC call without the smoke test client's connection and decode handling:
-  import `JsonRpcClient`.
-- The platform builds fetch the whole Kodi tree where the glue job fetches sparsely (unmeasured; needs a CI trial).
-- `build.yml` is about 41% comments, much of it dated audit narrative that belongs in `docs/CLOSED_ITEMS.md`; do both
-  branches together or not at all.

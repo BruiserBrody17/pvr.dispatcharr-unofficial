@@ -34,6 +34,10 @@ message naming the headers' PVR API when they are not Kodi 21's (8.x).
 client's request timeout, seconds) and `CTL="knob=value&knob=value"` (faults set on the fake before the run).
 A run prints `RESULT fails=N` and `rc=0` when it passed.
 
+Both drivers start from `driver_common.h` (the fake's port, `FAIL`/`INFO`, the GET to the fake's `/__ctl` and
+`/__last*`). What a stub gives its driver is declared in the stub's header (`kodi_stub.h`, `pvr_stub.h`), which the
+stub includes too, so a declaration that drifts from its definition fails to compile.
+
 ## Scenarios
 
 `stream_harness` (`stream_driver.cpp`'s `main()`):

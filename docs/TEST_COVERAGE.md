@@ -3854,6 +3854,19 @@ is in `tests/CMakeLists.txt` and the reverse, with comments not counting as list
 synthetic tree. The gate's library check passes the shipped 0.14.5 and 0.13.5 addon zips (all twelve name a regular
 file).
 
+2026-11-26: the structural refactors in CI, `tools/` and the glue harness (`docs/CLOSED_ITEMS.md`'s entry).
+`test_ci_build_needed.py`: three groups instead of one `build` flag, each path class held to each group (a Catch2 test,
+`tests/CMakeLists.txt`, a glue file and a plugin file no longer build the addon; the metadata, the root CMake files and
+`depends/` no longer run the glue job), the groups decided apart on one diff, and every `tools/*.py` or `*.sh` a gated
+job's steps call on that job's own list (read from `build.yml`'s jobs, so a new tool in a step fails until it is
+listed). `test_plugin_zip_contents.py` is rewritten for `tools/zip_plugins.py`, which replaced the workflow line it
+used to extract and run: the zip's exact entries (a deeper `tests/` kept, the top one and every `__pycache__/` left
+out), one UTC stamp equal to the commit's time with no extra field under a non-UTC zone, modes independent of the
+checkout, the real plugins through `normalize_zip.py --check` and the gate, the gate's `_plugin_source_files` equal
+to the zip's files, a bad command line building nothing, and CI and `docs/BUILDING.md` both running the tool.
+`test_kodi_screenshot.py` (new): the script's client is the smoke test's, and an unreachable Kodi gives an error
+line and exit 1 (a traceback on the old script).
+
 ### `kodi_smoke_test.py`
 
 `tools/kodi_smoke_test.py` (added 2026-09-29, fixing several real,

@@ -1,12 +1,12 @@
-"""Decides whether CI's compile-and-package jobs have anything to do: `build` for build-unix, build-windows and
-glue-harness, `plugins` for package-dispatcharr-plugins.
+"""Decides whether CI's compile-and-package jobs have anything to do: `addon` for build-unix and build-windows,
+`glue` for glue-harness, `plugins` for package-dispatcharr-plugins.
 
 A push that touches only docs, packaging, the changelog or tools that no build step runs cannot change what those jobs
 produce, and the Windows leg is the slowest. Lint and every unit-test job still run on every push: the
 cross-file checks under tools/tests (version sync, doc citations, pins) catch a "docs only" commit that was not.
 
-Prints `build=<bool>` and `plugins=<bool>` (the form $GITHUB_OUTPUT wants). When in doubt it says true: a tag, a manual
-run, a base commit it cannot see (a force-push, a new branch) or a failing `git diff` all build.
+Prints `addon=<bool>`, `glue=<bool>` and `plugins=<bool>` (the form $GITHUB_OUTPUT wants). When in doubt it says true:
+a tag, a manual run, a base commit it cannot see (a force-push, a new branch) or a failing `git diff` all build.
 
 usage: ci_build_needed.py <event> <ref> <base-sha> <head-sha>
 """
@@ -15,32 +15,34 @@ import re
 import subprocess
 import sys
 
-# What the build jobs read: the addon and its metadata, the tests and the glue harness (which drives the plugin too),
-# the top-level CMakeLists.txt and any CMake module beside it (CMakeLists.txt puts the root on CMAKE_MODULE_PATH, so a
-# root FindCURL.cmake would replace CMake's own), the root depends/ folder (Kodi's addon build harness reads
-# <addon source>/depends for an addon's own dependencies; none exists yet), the workflow itself, the two tools the
-# zip steps call, and what decides the checkout's own bytes (.gitattributes: line endings on the Windows build;
+# What every compile-and-package job reads: the workflow itself, the tools its steps call (this one, the zip tools and
+# the apt install), and what decides the checkout's own bytes (.gitattributes: line endings on the Windows build;
 # .gitmodules).
-BUILD_RELEVANT = re.compile(
-    r"^(src/|tests/|depends/|pvr\.dispatcharr-unofficial/|dispatcharr-plugin/|\.github/workflows/"
-    r"|CMakeLists\.txt$|[^/]+\.cmake$|\.gitattributes$|\.gitmodules$"
-    r"|tools/(normalize_zip|check_release_zip|ci_build_needed)\.py$)"
+_ALWAYS = (
+    r"\.github/workflows/|\.gitattributes$|\.gitmodules$"
+    r"|tools/(normalize_zip|check_release_zip|ci_build_needed|zip_plugins)\.py$|tools/ci_apt_install\.sh$"
 )
 
-# What package-dispatcharr-plugins reads: the plugin directories it zips, the workflow, the same two zip tools, and
-# .gitattributes, which decides the bytes of the files it zips.
-PLUGINS_RELEVANT = re.compile(
-    r"^(dispatcharr-plugin/|\.github/workflows/|\.gitattributes$"
-    r"|tools/(normalize_zip|check_release_zip|ci_build_needed)\.py$)"
+# What the two platform builds read: the addon's source and metadata, the top-level CMakeLists.txt and any CMake module
+# beside it (CMakeLists.txt puts the root on CMAKE_MODULE_PATH, so a root FindCURL.cmake would replace CMake's own) and
+# the root depends/ folder (Kodi's addon build harness reads <addon source>/depends for an addon's own dependencies;
+# none exists yet). Not tests/ or dispatcharr-plugin/: neither is part of the addon's build.
+ADDON_RELEVANT = re.compile(
+    r"^(src/|depends/|pvr\.dispatcharr-unofficial/|CMakeLists\.txt$|[^/]+\.cmake$|" + _ALWAYS + ")"
 )
 
+# What glue-harness reads: the addon's source, the harness, and the Catch2 suite's CMakeLists.txt, which the job
+# configures to fetch the header-only dependencies (and which names every test file, so it fails on a missing one).
+GLUE_RELEVANT = re.compile(r"^(src/|tests/glue/|tests/CMakeLists\.txt$|" + _ALWAYS + ")")
 
-def needs_build(changed_files):
-    return any(BUILD_RELEVANT.match(path) for path in changed_files)
+# What package-dispatcharr-plugins reads: the plugin directories it zips, and the same workflow, tools and attributes.
+PLUGINS_RELEVANT = re.compile(r"^(dispatcharr-plugin/|" + _ALWAYS + ")")
+
+JOB_GROUPS = (("addon", ADDON_RELEVANT), ("glue", GLUE_RELEVANT), ("plugins", PLUGINS_RELEVANT))
 
 
-def needs_plugins(changed_files):
-    return any(PLUGINS_RELEVANT.match(path) for path in changed_files)
+def needs(relevant, changed_files):
+    return any(relevant.match(path) for path in changed_files)
 
 
 def changed_files(event, ref, base, head, run_git=None):
@@ -61,10 +63,10 @@ def changed_files(event, ref, base, head, run_git=None):
     return [name for name in output.split("\0") if name]
 
 
-def decide(event, ref, base, head, run_git=None, relevant=needs_build):
-    """True when the jobs `relevant` stands for should run."""
+def decide(event, ref, base, head, relevant, run_git=None):
+    """True when the jobs the pattern `relevant` stands for should run."""
     files = changed_files(event, ref, base, head, run_git)
-    return True if files is None else relevant(files)
+    return True if files is None else needs(relevant, files)
 
 
 def _git(args):
@@ -80,8 +82,8 @@ def main(argv):
         return 2
     event, ref, base, head = argv[1:]
     files = changed_files(event, ref, base, head)
-    for name, relevant in (("build", needs_build), ("plugins", needs_plugins)):
-        print("%s=%s" % (name, "true" if files is None or relevant(files) else "false"))
+    for name, relevant in JOB_GROUPS:
+        print("%s=%s" % (name, "true" if files is None or needs(relevant, files) else "false"))
     return 0
 
 
