@@ -1,5 +1,7 @@
 #include "SeriesRuleTextMatch.h"
 
+#include "UnicodeText.h"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
@@ -175,6 +177,17 @@ TEST_CASE("MatchSeriesText agrees with Dispatcharr's own query parser and databa
   {
     INFO("mode=" << static_cast<int>(c.mode) << " query=[" << c.query << "] text=[" << c.text << "]");
     CHECK(MatchSeriesText(c.mode, c.query, c.text) == c.expected);
+  }
+}
+
+TEST_CASE("MatchFoldedSeriesText on a folded text answers as MatchSeriesText on the text itself",
+          "[SeriesRuleTextMatch]")
+{
+  // MatchRecordingsToSeriesRules() folds a recording's text once for all its rules.
+  for (const TextMatchCase& c : kCases)
+  {
+    INFO("mode=" << static_cast<int>(c.mode) << " query=[" << c.query << "] text=[" << c.text << "]");
+    CHECK(MatchFoldedSeriesText(c.mode, c.query, FoldCaseForDatabaseMatch(c.text)) == c.expected);
   }
 }
 

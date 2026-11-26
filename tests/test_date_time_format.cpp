@@ -184,6 +184,13 @@ TEST_CASE("TimeFromIso leaves a malformed or truncated trailing offset as UTC", 
   CHECK(TimeFromIso("2026-01-01T12:00:00+05:60") == utc);
 }
 
+TEST_CASE("TimeFromIso applies an offset to a time at the epoch itself", "[DateTimeFormat]")
+{
+  // 0 is also the "unparseable" answer, but a valid 1970-01-01T00:00:00 still takes its offset.
+  CHECK(TimeFromIso("1970-01-01T00:00:00+05:00") == -5 * 3600);
+  CHECK(TimeFromIso("1970-01-01T00:00:00-01:30") == 90 * 60);
+}
+
 TEST_CASE("TimeFromIso applies a one-digit fractional second before an offset", "[DateTimeFormat]")
 {
   CHECK(TimeFromIso("2026-01-01T12:00:00.5-04:00") == TimeFromIso("2026-01-01T16:00:00Z"));

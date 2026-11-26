@@ -3,7 +3,7 @@
 // The plain data DispatcharrClient hands its callers: a channel, a channel group, a recording (with its comskip
 // status), a timer rule, a recurring rule and an EDL entry. Kept apart from DispatcharrClient.h, which the pure-logic
 // headers used to include only for these, so a change to the client's own declarations no longer rebuilds every test
-// that reads one (docs/OPEN_ITEMS.md, "Structural refactors in the pure-logic modules"). No logic lives here.
+// that reads one (docs/CLOSED_ITEMS.md, "Structural refactors in the pure-logic modules"). No logic lives here.
 
 #include <cstdint>
 #include <ctime>

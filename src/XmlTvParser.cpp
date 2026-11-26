@@ -188,41 +188,18 @@ time_t ParseXmlTvTime(const std::string& timeStr)
     return 0;
   }
 
-  // Same bounds TimeFromIso() applies, for the same reason (found by the 2026-10-04 second hardening
-  // sweep, proven: "20261345256161 +0000" came back as a time in February of the next year, because
-  // PortableTimeGm() normalizes a field out of range the way timegm() does). A leap second is tolerated.
-  if (tmVal.tm_mon < 0 || tmVal.tm_mon > 11 || tmVal.tm_mday < 1 || tmVal.tm_mday > 31 || tmVal.tm_hour < 0 ||
-      tmVal.tm_hour > 23 || tmVal.tm_min < 0 || tmVal.tm_min > 59 || tmVal.tm_sec < 0 || tmVal.tm_sec > 60 ||
-      !IsValidCivilDate(tmVal.tm_year + 1900, tmVal.tm_mon + 1, tmVal.tm_mday))
+  time_t utcTime = 0;
+  if (!ValidatedUtcFromCivilFields(tmVal, utcTime))
     return 0;
-
-  time_t utcTime = PortableTimeGmSaturating(&tmVal);
 
   // The offset follows the 14 digits, after any spaces: XMLTV allows it directly attached too
   // ("20370828230612+0530"), which reading only after a space treated as UTC.
   size_t offsetPos = 14;
   while (offsetPos < timeStr.size() && timeStr[offsetPos] == ' ')
     ++offsetPos;
-  if (offsetPos < timeStr.size())
-  {
-    std::string offsetStr = timeStr.substr(offsetPos);
-    if (offsetStr.size() >= 5 && (offsetStr[0] == '+' || offsetStr[0] == '-'))
-    {
-      try
-      {
-        int sign = (offsetStr[0] == '-') ? -1 : 1;
-        int offsetHours = std::stoi(offsetStr.substr(1, 2));
-        int offsetMinutes = std::stoi(offsetStr.substr(3, 2));
-        // A real offset is within +-23:59; "+9999" used to shift the result by over four days.
-        if (offsetHours >= 0 && offsetHours <= 23 && offsetMinutes >= 0 && offsetMinutes <= 59)
-          utcTime -= sign * (offsetHours * 3600 + offsetMinutes * 60);
-      }
-      catch (const std::exception&)
-      {
-        // Ignore a malformed offset; fall back to the unadjusted UTC time.
-      }
-    }
-  }
+  int offsetSeconds = 0;
+  if (ParseUtcOffsetSeconds(timeStr, offsetPos, offsetSeconds))
+    utcTime -= offsetSeconds;
   return utcTime;
 }
 

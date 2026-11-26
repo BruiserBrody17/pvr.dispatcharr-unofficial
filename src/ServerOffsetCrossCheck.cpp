@@ -1,5 +1,7 @@
 #include "ServerOffsetCrossCheck.h"
 
+#include "TimeUtil.h"
+
 #include <algorithm>
 #include <cstdlib>
 #include <utility>
@@ -7,28 +9,16 @@
 namespace dispatcharr
 {
 
-namespace
-{
-long FloorDiv(long a, long b)
-{
-  long q = a / b;
-  if ((a % b != 0) && ((a < 0) != (b < 0)))
-    --q;
-  return q;
-}
-} // namespace
-
 int ImpliedOffsetMinutes(int ruleStartTimeOfDaySeconds, time_t occurrenceStartUtc, int nearOffsetMinutes)
 {
-  constexpr long kDay = 86400;
-  const long utcTimeOfDay = static_cast<long>(((occurrenceStartUtc % kDay) + kDay) % kDay);
-  const long near = static_cast<long>(nearOffsetMinutes) * 60;
+  const std::int64_t utcTimeOfDay = SecondsIntoUtcDay(occurrenceStartUtc);
+  const std::int64_t near = std::int64_t{nearOffsetMinutes} * 60;
   // The difference between the offset the two times imply and the one expected, folded into (-12 h, +12 h].
-  long delta = (static_cast<long>(ruleStartTimeOfDaySeconds) - utcTimeOfDay - near) % kDay;
-  if (delta > kDay / 2)
-    delta -= kDay;
-  else if (delta <= -kDay / 2)
-    delta += kDay;
+  std::int64_t delta = (std::int64_t{ruleStartTimeOfDaySeconds} - utcTimeOfDay - near) % kSecondsPerDay;
+  if (delta > kSecondsPerDay / 2)
+    delta -= kSecondsPerDay;
+  else if (delta <= -kSecondsPerDay / 2)
+    delta += kSecondsPerDay;
   return static_cast<int>(FloorDiv(near + delta + 30, 60));
 }
 

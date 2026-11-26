@@ -1,6 +1,6 @@
 #pragma once
 
-#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
 #include <cstddef>
 #include <string>
@@ -17,6 +17,13 @@ namespace dispatcharr
 // each start while that row existed. std::bad_alloc on a body too big for a constrained address space
 // takes the same path, so any std::exception is a failed parse here, not just the JSON library's own.
 bool ParseJsonResponseBody(const std::string& body, nlohmann::json& out, std::string& error);
+
+// json::parse(text, nullptr, false) and json::dump(), compiled once here rather than in each module that reads or
+// writes one small document: each call instantiates nlohmann's whole parser or serializer in its own translation unit
+// (about 7 CPU-seconds of a clean unit-test build across the five that did). The parse is the non-throwing one: a
+// malformed text, or a number too large for a double, comes back discarded (`is_discarded()`).
+nlohmann::json ParseJsonOrDiscarded(const std::string& text);
+std::string DumpJson(const nlohmann::json& value);
 
 // A server's error response body made fit to go into an error string: control characters (which
 // include the ESC of a terminal escape sequence and the NULs and newlines of a multi-line page)

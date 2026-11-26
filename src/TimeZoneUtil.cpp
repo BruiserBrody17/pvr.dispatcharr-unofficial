@@ -12,14 +12,7 @@ namespace
 // (0=Sunday) in the given UTC calendar month.
 int NthWeekdayOfMonth(int year, int month0, int weekday, int n)
 {
-  tm first{};
-  first.tm_year = year - 1900;
-  first.tm_mon = month0;
-  first.tm_mday = 1;
-  time_t firstT = PortableTimeGm(&first);
-  tm resolved{};
-  GmTimeUtc(firstT, &resolved);
-  int offset = (weekday - resolved.tm_wday + 7) % 7;
+  int offset = (weekday - WeekdayOfCivilDate(year, month0 + 1, 1) + 7) % 7;
   return 1 + offset + (n - 1) * 7;
 }
 
@@ -28,22 +21,8 @@ int NthWeekdayOfMonth(int year, int month0, int weekday, int n)
 // fixed nth-occurrence count.
 int LastWeekdayOfMonth(int year, int month0, int weekday)
 {
-  static constexpr int kDaysInMonth[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-  int days = kDaysInMonth[month0];
-  if (month0 == 1) // February leap-year check
-  {
-    bool leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
-    if (leap)
-      days = 29;
-  }
-  tm last{};
-  last.tm_year = year - 1900;
-  last.tm_mon = month0;
-  last.tm_mday = days;
-  time_t lastT = PortableTimeGm(&last);
-  tm resolved{};
-  GmTimeUtc(lastT, &resolved);
-  int diff = (resolved.tm_wday - weekday + 7) % 7;
+  const int days = DaysInMonth(year, month0 + 1);
+  int diff = (WeekdayOfCivilDate(year, month0 + 1, days) - weekday + 7) % 7;
   return days - diff;
 }
 

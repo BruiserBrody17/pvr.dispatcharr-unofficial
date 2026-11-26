@@ -1,5 +1,7 @@
 #include "RefreshEvents.h"
 
+#include "JsonResponse.h"
+
 #include <climits>
 
 #include <nlohmann/json.hpp>
@@ -33,7 +35,7 @@ RefreshEventKind ClassifyRefreshEvent(const std::string& message)
 {
   try
   {
-    const nlohmann::json parsed = nlohmann::json::parse(message);
+    const nlohmann::json parsed = ParseJsonOrDiscarded(message);
     if (!parsed.is_object() || !parsed.contains("data") || !parsed["data"].is_object())
       return RefreshEventKind::kNone;
     const nlohmann::json& data = parsed["data"];

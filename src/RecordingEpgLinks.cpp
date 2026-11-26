@@ -1,6 +1,7 @@
 #include "RecordingEpgLinks.h"
 
 #include "JsonFieldUtil.h"
+#include "JsonResponse.h"
 
 #include <nlohmann/json.hpp>
 
@@ -22,13 +23,13 @@ std::string SerializeRecordingEpgLinks(const RecordingEpgLinkMap& links)
                        {"recording_start", static_cast<long long>(link.recordingStartTime)},
                        {"program_start", static_cast<long long>(link.programStartTime)}});
   }
-  return nlohmann::json({{"version", kFormatVersion}, {"links", entries}}).dump();
+  return DumpJson(nlohmann::json({{"version", kFormatVersion}, {"links", entries}}));
 }
 
 bool ParseRecordingEpgLinks(const std::string& text, RecordingEpgLinkMap& out)
 {
   out.clear();
-  nlohmann::json doc = nlohmann::json::parse(text, nullptr, /*allow_exceptions=*/false);
+  nlohmann::json doc = ParseJsonOrDiscarded(text);
   if (!doc.is_object() || FieldOr(doc, "version", 0) != kFormatVersion || !doc.contains("links") ||
       !doc["links"].is_array())
     return false;

@@ -517,6 +517,8 @@ TEST_CASE("ParseXmlTvTime applies a positive or negative offset, including a hal
   CHECK(ParseXmlTvTime("20260101120000 +0530") == 1767268800 - 5 * 3600 - 30 * 60);
   CHECK(ParseXmlTvTime("20260101120000 -0400") == 1767268800 + 4 * 3600);
   CHECK(ParseXmlTvTime("20260101120000 -0000") == 1767268800);
+  // The colon form TimeFromIso() reads, through the same parser since 2026-11-26 (it was read as UTC here).
+  CHECK(ParseXmlTvTime("20260101120000 +05:30") == 1767268800 - 5 * 3600 - 30 * 60);
 }
 
 TEST_CASE("ParseXmlTvTime ignores a malformed offset and keeps the UTC reading", "[XmlTvParser]")
@@ -524,6 +526,8 @@ TEST_CASE("ParseXmlTvTime ignores a malformed offset and keeps the UTC reading",
   CHECK(ParseXmlTvTime("20260101120000 +05") == 1767268800);    // too short to be an offset
   CHECK(ParseXmlTvTime("20260101120000 0530") == 1767268800);   // no sign
   CHECK(ParseXmlTvTime("20260101120000 +ab:cd") == 1767268800); // not digits
+  CHECK(ParseXmlTvTime("20260101120000 +05 30") == 1767268800); // a space inside it: read as +05:03 before 2026-11-26
+  CHECK(ParseXmlTvTime("20260101120000 +5x30") == 1767268800);  // one digit of hours: read as +05:30 before
 }
 
 TEST_CASE("ParseXmlTvTime rejects a field outside its real range instead of normalizing it", "[XmlTvParser]")

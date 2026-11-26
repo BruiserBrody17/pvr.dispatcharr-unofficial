@@ -7,7 +7,7 @@ tests that exercise it run on a 64-bit host, where a plain `timegm()` gives the 
 if a parser quietly goes back to the plain call. This reads the real sources instead:
 
 - the two parsers that turn a server-supplied date into a `time_t` (`DateTimeFormat.cpp`, `XmlTvParser.cpp`) must call
-  `PortableTimeGmSaturating()` and nothing narrower;
+  `PortableTimeGmSaturating()`, or `ValidatedUtcFromCivilFields()`, which must call it, and nothing narrower;
 - nothing outside `TimeUtil.h` may call `timegm`, `_mkgmtime` or `mktime` directly;
 - the plain `PortableTimeGm()` is used only where it is today, with the counts pinned, so a new use is a decision made
   on purpose (add it to the table with a reason) rather than a copy of the nearest example.
@@ -23,8 +23,12 @@ PARSERS = ["DateTimeFormat.cpp", "XmlTvParser.cpp"]
 
 # Where the plain PortableTimeGm() is called today, and how many times. TimeUtil.h: its definition and the local-time
 # helper (the saturating conversion stopped calling it on 2026-11-01: it computes the time itself, UtcCivilSeconds());
-# TimeZoneUtil.cpp: the daylight-saving transitions of the year of an instant the caller already holds as a time_t.
-PLAIN_USES = {"TimeUtil.h": 2, "TimeZoneUtil.cpp": 6}
+# TimeZoneUtil.cpp: the daylight-saving transitions of the year of an instant the caller already holds as a time_t
+# (the weekday of a date stopped calling it on 2026-11-26: WeekdayOfCivilDate()).
+PLAIN_USES = {"TimeUtil.h": 2, "TimeZoneUtil.cpp": 4}
+
+# The shared validated conversion the parsers call since 2026-11-26.
+VALIDATED = "ValidatedUtcFromCivilFields"
 
 
 def _code(path: Path) -> str:
@@ -38,10 +42,21 @@ def _calls(path: Path, name: str) -> int:
     return len(re.findall(r"(?<![A-Za-z0-9_])" + re.escape(name) + r"\s*\(", _code(path)))
 
 
+def _function_body(path: Path, name: str) -> str:
+    """The code of an inline function defined in `path`, from its name to the first line that is only a `}`."""
+    match = re.search(r"inline[^\n]*\b" + re.escape(name) + r"\s*\(.*?\n}\n", _code(path), flags=re.S)
+    assert match, f"{name}() is no longer defined in {path.name}"
+    return match.group(0)
+
+
 def test_the_parsers_use_the_saturating_conversion_and_nothing_narrower():
+    validated = _function_body(SRC / "TimeUtil.h", VALIDATED)
+    assert re.search(r"\bPortableTimeGmSaturating\s*\(", validated), f"{VALIDATED}() no longer saturates"
     for name in PARSERS:
         path = SRC / name
-        assert _calls(path, "PortableTimeGmSaturating") >= 1, f"{name} no longer calls PortableTimeGmSaturating()"
+        assert (
+            _calls(path, "PortableTimeGmSaturating") + _calls(path, VALIDATED) >= 1
+        ), f"{name} calls neither PortableTimeGmSaturating() nor {VALIDATED}()"
         for plain in ("PortableTimeGm", "timegm", "_mkgmtime", "mktime"):
             assert _calls(path, plain) == 0, (
                 f"{name} calls {plain}(): a server date past 2038 would wrap or fail on a 32-bit time_t. "

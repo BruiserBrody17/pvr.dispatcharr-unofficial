@@ -1,5 +1,7 @@
 #include "JsonResponse.h"
 
+#include <nlohmann/json.hpp>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <vector>
@@ -119,4 +121,22 @@ TEST_CASE("SanitizeServerErrorBody turns every control character, including 0x1E
                                             "c\x01"
                                             "d\x7f"
                                             "e")) == "a b c d e");
+}
+
+TEST_CASE("ParseJsonOrDiscarded parses a document and discards a malformed one without throwing", "[JsonResponse]")
+{
+  const nlohmann::json doc = ParseJsonOrDiscarded(R"({"a": [1, 2]})");
+  REQUIRE(doc.is_object());
+  CHECK(doc["a"].size() == 2);
+  CHECK(ParseJsonOrDiscarded("{not json").is_discarded());
+  CHECK(ParseJsonOrDiscarded("").is_discarded());
+  // json::parse() with exceptions on throws out_of_range for this; the non-throwing parse discards it instead.
+  CHECK(ParseJsonOrDiscarded("[1" + std::string(400, '0') + "]").is_discarded());
+}
+
+TEST_CASE("DumpJson writes what json::dump() writes", "[JsonResponse]")
+{
+  const nlohmann::json doc = {{"version", 1}, {"done", true}, {"pending", {3, 4}}};
+  CHECK(DumpJson(doc) == doc.dump());
+  CHECK(ParseJsonOrDiscarded(DumpJson(doc)) == doc);
 }

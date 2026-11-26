@@ -1,5 +1,7 @@
 #pragma once
 
+#include "JsonResponse.h"
+
 #include <nlohmann/json.hpp>
 
 #include <string>
@@ -38,13 +40,13 @@ inline std::string SerializePaddingHandoff(const PaddingHandoff& handoff)
 {
   nlohmann::json j = {{"host", handoff.host},         {"port", handoff.port}, {"use_https", handoff.useHttps},
                       {"username", handoff.username}, {"pre", handoff.pre},   {"post", handoff.post}};
-  return j.dump();
+  return DumpJson(j);
 }
 
 // False for anything that is not a whole, well-typed record: a half-written or foreign file is dropped, not guessed at.
 inline bool ParsePaddingHandoff(const std::string& text, PaddingHandoff& out)
 {
-  const nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
+  const nlohmann::json j = ParseJsonOrDiscarded(text);
   if (!j.is_object())
     return false;
   const auto host = j.find("host");

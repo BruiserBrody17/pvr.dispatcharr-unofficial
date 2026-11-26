@@ -1,6 +1,7 @@
 #include "ManagedRecurringRule.h"
 
 #include "JsonFieldUtil.h"
+#include "JsonResponse.h"
 
 #include <nlohmann/json.hpp>
 
@@ -81,13 +82,13 @@ bool HasActiveOrImminentOccurrence(const RecurringRule& rule, const std::vector<
 
 std::string SerializeAdoptionState(const RecurringRuleAdoptionState& state)
 {
-  return nlohmann::json({{"version", 1}, {"done", state.done}, {"pending", state.pending}}).dump();
+  return DumpJson(nlohmann::json({{"version", 1}, {"done", state.done}, {"pending", state.pending}}));
 }
 
 bool ParseAdoptionState(const std::string& text, RecurringRuleAdoptionState& out)
 {
   out = RecurringRuleAdoptionState();
-  nlohmann::json doc = nlohmann::json::parse(text, nullptr, /*allow_exceptions=*/false);
+  nlohmann::json doc = ParseJsonOrDiscarded(text);
   if (!doc.is_object() || FieldOr(doc, "version", 0) != 1 || !doc.contains("done") || !doc["done"].is_boolean())
     return false;
   out.known = true;
