@@ -85,6 +85,7 @@ run "recording with no file"     TMO=30 T=120 -- rec_open_missing
 run "in-progress recording"      TMO=30 T=120 -- ip 6000
 run "in-progress (tail wait in one read)" TMO=30 T=120 -- ip_tail_bound
 run "in-progress, probe cascade" TMO=30 T=120 -- ip_cascade
+run "in-progress, reader far behind the tail" TMO=30 T=120 -- ip_far_poll
 run "in-progress, cold open, server silent after the playlist" TMO=5 T=120 -- ip_cold_probe_stall hang
 run "in-progress, cold open while segment HEADs are slow" TMO=5 T=120 -- ip_cold_probe_stall slow
 run "in-progress, hung API"      TMO=30 T=300 -- ip_blackhole_close

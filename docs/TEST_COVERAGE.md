@@ -1874,6 +1874,18 @@ real source that its EPG update merges entries and keeps a channel's
 existing tags when this addon returns none for it, rather than blanking
 the display).
 
+`ChooseInProgressRefreshInterval()` (added 2026-11-25, from the 2026-11-22 refactoring sweep's "In-progress recording
+playback re-fetches the lookup and the whole playlist up to twice a second") picks the interval
+`ShouldThrottleRefresh()` gets for an in-progress recording's unforced refreshes: 5 s for a reader more than 30 s of
+content behind the known tail, 500 ms otherwise, and 500 ms for 3 s after a seek or a segment 404 and while the last
+refresh left segments unmerged. The tests pin both sides of the threshold, the prompt window's edge, the unmerged and
+nothing-known cases, a day-long recording whose bytes-times-milliseconds overflows 64 bits, and the margins between the
+constants (the prompt window outlasting the short interval, the near-tail band several far intervals wide). The two
+exceptions that matter on the untested side are pinned by the glue harness, each confirmed by reverting it:
+`ip_far_poll` (a deleted recording far behind ended with "can't be read" after 3 s without the 404 window) and
+`ip_cascade` (half a 400-segment backlog still unmerged at its 3 s deadline without the unmerged case; it merges in
+about 1 s). `docs/RECORDINGS.md`'s "Fetch efficiency" section has the reasoning.
+
 `Staleness` also gained `HasNeverLoadedSuccessfully()` (added 2026-09-27,
 a 40th-pass audit, fixing a real, confirmed bug found via a project-wide
 review, confirmed against Kodi's own real current SDK source, not itself

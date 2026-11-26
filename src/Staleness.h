@@ -68,6 +68,53 @@ inline bool ShouldThrottleRefresh(bool force, std::chrono::steady_clock::time_po
   return now - lastRefresh < interval;
 }
 
+// The interval ShouldThrottleRefresh() is given for an in-progress recording's refreshes that were not forced, mostly
+// GetStreamTimes()'s polls (Kodi makes them about twice a second, paused or not). Each refresh fetches the recording
+// lookup and the whole append-only playlist, about 95 KB three hours in, yet a reader well behind the tail gains
+// nothing from either: no read it will make soon depends on what was appended since. Such a reader gets the longer
+// interval; the cost is that the reported duration and "finished" lag the server by up to that much more.
+// `nearTailInterval` is the refresh's ordinary minimum, the one the live timeshift path uses too.
+//
+// Near the tail is judged from the reader's own byte position, which already includes whatever Kodi has read ahead,
+// converted to playing time at the recording's average rate so far. The threshold is several far intervals, so a
+// reader at normal speed reaches the near-tail band long before it can catch up with a tail that is up to one far
+// interval out of date. A reader that gets there anyway (a burst read, fast-forward) loses nothing: the read that
+// reaches the known tail forces a refresh at once (ReadInProgressRecordingStreamImpl()'s tail wait).
+//
+// `lastPromptEvent` is the later of the last seek and the last segment read that came back 404. After a seek the
+// viewer is looking at the timeline. After a 404 the refresh is what tells a recording that is gone (a clean end of
+// stream) from a read failure that will not clear, and it has to come before RecordPermanentReadFailure() ends the
+// stream with an error, kPermanentReadFailureMinSpan (3 s) in: shorter than the far interval. Each 404 renews the
+// window, so Kodi's retries keep the short interval for as long as they last. A zero time_point is "never".
+//
+// `segmentsPendingMerge` is true when the last refresh left listed segments unmerged (a probe that failed, or a long
+// backlog sized over several refreshes): the timeline Kodi shows ends early until they are merged, which the next
+// refresh usually does, so it comes on the short interval.
+constexpr std::chrono::milliseconds kInProgressFarFromTailRefreshInterval{5000};
+constexpr std::chrono::milliseconds kInProgressNearTailContent{30000};
+constexpr std::chrono::milliseconds kInProgressPromptRefreshWindow{3000};
+
+inline std::chrono::steady_clock::duration
+ChooseInProgressRefreshInterval(int64_t position, int64_t totalBytes, int64_t totalDurationMs,
+                                std::chrono::steady_clock::time_point lastPromptEvent, bool segmentsPendingMerge,
+                                std::chrono::steady_clock::time_point now,
+                                std::chrono::steady_clock::duration nearTailInterval)
+{
+  if (segmentsPendingMerge)
+    return nearTailInterval;
+  if (lastPromptEvent.time_since_epoch().count() != 0 && now - lastPromptEvent < kInProgressPromptRefreshWindow)
+    return nearTailInterval;
+  // Nothing to measure the distance with yet: keep the ordinary interval.
+  if (totalBytes <= 0 || totalDurationMs <= 0 || position >= totalBytes)
+    return nearTailInterval;
+  // In floating point: bytes times milliseconds overflows 64 bits for a day-long recording.
+  const double contentAheadMs = static_cast<double>(totalBytes - position) * static_cast<double>(totalDurationMs) /
+                                static_cast<double>(totalBytes);
+  if (contentAheadMs < static_cast<double>(kInProgressNearTailContent.count()))
+    return nearTailInterval;
+  return kInProgressFarFromTailRefreshInterval;
+}
+
 // The full gating decision for PVRDispatcharr::EnsureChannelsLoaded(),
 // which has two independent reasons to (re)fetch -- channels/EPG gone
 // stale, or a channel-groups-only failure whose own retry interval has

@@ -1718,7 +1718,9 @@ static void ip_cascade(DispatcharrClient& cl)
     expect += seg_size(s2);
   long t1 = ms();
   int64_t len = 0;
-  while (ms() - t1 < 10000)
+  // 3 s, not more: the merge takes about a second, and a 5 s refresh interval for a reader at the start (the
+  // unmerged-segments case of dispatcharr::ChooseInProgressRefreshInterval() gone) lands it at about 10 s.
+  while (ms() - t1 < 3000)
   {
     len = cl.GetInProgressRecordingStreamLength();
     if (len >= expect)
@@ -1728,6 +1730,89 @@ static void ip_cascade(DispatcharrClient& cl)
   INFO("cascade: %lld of %lld bytes after %ld ms", (long long)len, (long long)expect, ms() - t1);
   if (len < expect)
     FAIL("only %lld of %lld bytes merged after %ld ms", (long long)len, (long long)expect, ms() - t1);
+  cl.CloseInProgressRecordingStream();
+}
+
+static long ip_manifest_requests()
+{
+  return stat_count("GET /api/channels/recordings/7/") + stat_count("GET /api/channels/recordings/7/hls/index.m3u8");
+}
+
+// What Kodi does with an open in-progress recording that nothing reads right now: polls its times and length. Returns
+// the manifest requests the recording cost meanwhile.
+static long ip_poll_for(DispatcharrClient& cl, long durMs)
+{
+  const long before = ip_manifest_requests();
+  const long end = ms() + durMs;
+  while (ms() < end)
+  {
+    cl.GetInProgressRecordingStreamDurationMs();
+    cl.GetInProgressRecordingStreamLength();
+    sleep_ms(30);
+  }
+  return ip_manifest_requests() - before;
+}
+
+// A reader well behind the tail of an in-progress recording, polled the way Kodi polls GetStreamTimes(): the refresh
+// waits the longer interval there (dispatcharr::ChooseInProgressRefreshInterval()), yet the length still grows; after
+// a seek to near the tail it is back to the short one, and a 404 far behind still gets its refresh in time.
+static void ip_far_poll(DispatcharrClient& cl)
+{
+  // 300 segments of 2 s: ten minutes of backlog, far more than the near-tail band.
+  ctl("ip_seg_ms=2000&ip_reset=600");
+  std::string err;
+  if (!cl.OpenInProgressRecordingStream(7, time(nullptr) - 600, err))
+  {
+    FAIL("open: %s", err.c_str());
+    return;
+  }
+  const int64_t lengthBefore = cl.GetInProgressRecordingStreamLength();
+  const long farMs = 12000;
+  const long far = ip_poll_for(cl, farMs);
+  const int64_t lengthAfter = cl.GetInProgressRecordingStreamLength();
+  // Close to the tail: the seek is clamped one segment short of it.
+  cl.SeekInProgressRecordingStream(lengthAfter, SEEK_SET);
+  const long nearMs = 6000;
+  const long near = ip_poll_for(cl, nearMs);
+  INFO("far-behind poll: %ld manifest requests in %ld ms (length %lld -> %lld), then %ld in %ld ms near the tail", far,
+       farMs, (long long)lengthBefore, (long long)lengthAfter, near, nearMs);
+  // Every 5 s: at most three refreshes of two requests in 12 s, with one of margin.
+  if (far > 8)
+    FAIL("a reader far behind the tail cost %ld manifest requests in %ld ms", far, farMs);
+  if (lengthAfter <= lengthBefore)
+    FAIL("the length did not grow while the reader was far behind (%lld -> %lld)", (long long)lengthBefore,
+         (long long)lengthAfter);
+  // Every 500 ms near the tail: about 24 requests in 6 s.
+  if (near < 16)
+    FAIL("near the tail the stream made only %ld manifest requests in %ld ms", near, nearMs);
+
+  // Far behind again, past the seek's short window, and the recording is deleted: the read's 404 must still get its
+  // refresh promptly, so the stream ends as gone (0, no message) before RecordPermanentReadFailure()'s 3 s run ends it
+  // with "can't be read". The segment cache holds the one segment being read, so the read starts past it.
+  cl.SeekInProgressRecordingStream(0, SEEK_SET);
+  ip_poll_for(cl, 4000);
+  cl.SeekInProgressRecordingStream(lengthAfter / 2, SEEK_SET);
+  ip_poll_for(cl, 3500);
+  ctl("ip_state=deleted");
+  const long notifiesBefore = g_notifyCount;
+  std::vector<uint8_t> buf(16384);
+  const long readStart = ms();
+  int last = -1;
+  while (ms() - readStart < 15000)
+  {
+    last = cl.ReadInProgressRecordingStream(buf.data(), (unsigned)buf.size());
+    if (last == 0)
+      break;
+    sleep_ms(last < 0 ? 100 : 0);
+  }
+  const long notified = g_notifyCount - notifiesBefore;
+  INFO("deleted while far behind: read answered %d after %ld ms, %ld notification(s)", last, ms() - readStart,
+       notified);
+  if (last != 0)
+    FAIL("a deleted recording's stream did not end (last read %d)", last);
+  if (notified != 0)
+    FAIL("a deleted recording ended with a notification (%s), not as gone", g_lastNotify.c_str());
+  ctl("ip_state=");
   cl.CloseInProgressRecordingStream();
 }
 
@@ -2480,6 +2565,8 @@ int main(int argc, char** argv)
       live_start_retryable(*cl);
     else if (what == "ip_cascade")
       ip_cascade(*cl);
+    else if (what == "ip_far_poll")
+      ip_far_poll(*cl);
     else if (what == "ip_cold_probe_stall")
       ip_cold_probe_stall(*cl, arg ? arg : "hang");
     else if (what == "live_reopen")

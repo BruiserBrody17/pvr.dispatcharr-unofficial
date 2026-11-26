@@ -6,6 +6,48 @@
 
 ### Fixed
 
+#### In-progress recording playback re-fetches the lookup and the whole playlist up to twice a second
+
+**Opened 2026-11-22; round trips, medium risk, needs a live check.** `RefreshInProgressRecordingManifest()` is
+throttled to 500 ms regardless of where the viewer is, so `GetStreamTimes()` polls refetch the recording lookup and
+the append-only playlist (about 95 KB three hours in) even an hour behind the tail, where nothing learned affects the
+next read. Proposal: a pure interval function beside `ShouldThrottleRefresh()`, 500 ms near the tail or just after a
+seek and several seconds otherwise, forced refreshes unchanged. Cost: the reported duration and "finished" lag by up
+to the longer interval when far behind; the OSD timeline and Stop need a live check.
+
+**Fixed 2026-11-25.** `dispatcharr::ChooseInProgressRefreshInterval()` (`Staleness.h`) gives an unforced refresh 5 s
+when the reader's byte position is more than 30 s of content behind the known tail, and keeps 500 ms near the tail, for
+3 s after a seek or a segment 404, and while the last refresh left listed segments unmerged; forced refreshes (the tail
+wait, `SEEK_END`, the cold open) are unchanged. Two of those exceptions were found necessary while building it, both
+by the glue harness: without the 404 window a recording deleted under a viewer far behind ended with "This recording
+can't be read" (`RecordPermanentReadFailure()`'s 3 s run beat the refresh), and without the unmerged case a cold open
+with one failed probe showed half the recording for 5 s. Unit tests in `tests/test_staleness.cpp`; the glue scenario
+`ip_far_poll` (4 manifest requests in 12 s far behind, 46 before) and a 3 s deadline on `ip_cascade`, each
+mutation-checked (`docs/TEST_COVERAGE.md`, `Staleness`; the reasoning in `docs/RECORDINGS.md`, "Fetch efficiency").
+
+**Confirmed live 2026-11-25 on Kodi 22 RC2 (Linux)** with the branch's CI build against the lab server, counting
+requests through a logging forwarder on the Kodi machine, on a 30-minute instant recording and a 10-minute one, both
+deleted afterwards. Watched from the start of a backlog of several minutes, the released 0.14.5 made 96 lookups and 96
+playlist fetches in 62 s of playing and 73 of each in 47 s paused; the branch build made 12 and 9, about one of each
+every 5.2 s in Kodi's log. A seek to 99% brought the 500 ms interval straight back (45 of each in the next 29 s); a seek
+back to 5% kept refreshing about every 0.6 s for the 3 s after the seek, then every 5.2 s. Stop far behind answered in
+0.35 s and the player was gone 1.2 s later. The 10-minute recording, deleted through the API while watched 2.5 minutes
+behind its tail: the next segment fetch got its 404 and the addon logged the recording gone (deleted) 18 ms later; the
+player ended with no "can't be read" line or notification. The 30-minute recording finished while watched about 17
+minutes behind: the timeline kept growing with the recording (14 min 33 s of content over 14 min 41 s of wall clock,
+the remaining time steady within a few seconds) and stopped at the recording's end. While anything still read its
+segments the server kept it in "recording", as Dispatcharr does, so the addon did not mark it finished from far behind;
+after a seek to near the end the last segment was read in full, the tail wait polled the server (its forced refreshes,
+unchanged), and once the server finished it and removed its HLS directory the addon ended the stream as gone, with no
+error. Not compared with 0.14.5 for that last step, since the tail wait is code this change does not touch.
+
+**Kodi 21.3 (2026-11-25), with the `Omega` port's CI build**, the same rig: far behind the tail, 12 lookups and 12
+playlist fetches in 62 s of playing and 9 in 47 s paused, against 96 and 73 with the released 0.13.5. A seek to 99%
+brought the short interval back, a seek back to 5% returned to it after the 3 s window, Stop answered in 0.35 s. A
+recording deleted while watched far behind ended as gone 19 ms after its segment 404, with no error. A recording that
+finished while watched about 12 minutes behind kept refreshing every 5.1 s through the finish, and after a seek to its
+end it ended as gone (finished, HLS directory removed), with no error.
+
 #### `timeshift_buffer`: an unchanged manifest is rebuilt and re-serialized on every poll
 
 **Opened 2026-11-22; optimization, measured.** On the warm path (playlist mtime and size unchanged)

@@ -2579,6 +2579,25 @@ Worth remembering next time this cache log's count doesn't match what
 `PVR.GetRecordings` shows: that's normal whenever the account has any
 upcoming scheduled recordings at all, not a sign of a broken transfer.
 
+**An in-progress recording watched well behind its tail refreshes every 5 s, not every 500 ms (2026-11-25, from the
+2026-11-22 refactoring sweep).** Kodi polls `GetStreamTimes()` about twice a second whether playing or paused, and
+each poll that got past the 500 ms throttle cost a recording lookup and the whole append-only playlist (about 95 KB
+three hours in), even for a viewer an hour behind, where nothing the refresh learns changes the next read.
+`dispatcharr::ChooseInProgressRefreshInterval()` (`Staleness.h`) now gives such a reader 5 s. It keeps 500 ms when the
+reader's own byte position (read-ahead included) is within 30 s of content of the known tail, for 3 s after a seek or a
+segment 404, and while the last refresh left listed segments unmerged; forced refreshes (the tail wait, `SEEK_END`,
+the cold open) are untouched, and a reader that does reach a stale tail loses nothing, since the tail wait forces a
+refresh on its first poll. Two of the exceptions are load-bearing. The 404 one is what keeps a recording deleted
+under a viewer far behind ending as gone: the gone check rides on the refresh the 404 asks for, and without the short
+interval `RecordPermanentReadFailure()`'s 3 s run ends the stream first with "This recording can't be read". The
+unmerged one keeps a cold open whose probe of one segment failed from showing half the recording on the timeline for
+5 s (both were caught by the glue harness, `ip_far_poll` and `ip_cascade`). The cost: the reported duration and the
+"finished" flag lag the server by up to 5 s for a far-behind viewer. Measured on the glue harness's fake: a reader at
+the start of a ten-minute backlog, polled the way Kodi polls, cost 4 requests in 12 s instead of 46. Confirmed live the
+same day on Kodi 22 RC2: watched from the start of a recording several minutes in, 12 lookups and 12 playlist fetches
+in 62 s of playing (96 of each with the released 0.14.5) and 9 in 47 s paused (73); `CLOSED_ITEMS.md` has the seeks,
+the Stop, a deletion and a finish watched from far behind.
+
 ## A timer on a broadcast already airing
 
 **`PVR.AddTimer` against a broadcast that has already started airing
