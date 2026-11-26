@@ -102,4 +102,8 @@ enum class SeriesTextMatch
 // place there. A rule like that matches nothing useful on the server either.
 SeriesTextMatch MatchSeriesText(SeriesTextMode mode, const std::string& query, const std::string& text);
 
+// MatchSeriesText() for a text already passed through FoldCaseForDatabaseMatch(), so a caller checking one
+// programme's text against many rules folds it once (MatchRecordingsToSeriesRules()) instead of once per rule.
+SeriesTextMatch MatchFoldedSeriesText(SeriesTextMode mode, const std::string& query, const std::string& foldedText);
+
 } // namespace dispatcharr

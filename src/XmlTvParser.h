@@ -94,13 +94,12 @@ void ParseEpisodeNum(const std::string& value, int& season, int& episode);
 void ParseOnscreenEpisodeNum(const std::string& value, int& season, int& episode);
 
 // Parses an XMLTV programme start/stop attribute, "YYYYMMDDHHMMSS" optionally
-// followed by a space and a "+HHMM"/"-HHMM" UTC offset, into a UTC time_t. The
-// offset is applied (a "-0700" time is seven hours later in UTC); a malformed
-// or absent offset leaves the time read as UTC. Returns 0 for anything shorter
-// than the 14 digits or with a non-numeric field -- the parser skips such a
-// programme. Dispatcharr's own export always writes " +0000", but an EPG
-// source relayed through it may not. Exposed (2026-10-03) so the offset
-// handling is tested directly, not only through whole documents.
+// followed, after any spaces, by a "+HHMM"/"-HHMM" (or "+HH:MM") UTC offset,
+// into a UTC time_t (ParseUtcOffsetSeconds(), TimeUtil.h). The offset is applied (a "-0700" time is seven hours later
+// in UTC); a malformed or absent offset leaves the time read as UTC. Returns 0 for anything shorter than the 14 digits
+// or with a non-numeric field -- the parser skips such a programme. Dispatcharr's own export always writes " +0000",
+// but an EPG source relayed through it may not. Exposed (2026-10-03) so the offset handling is tested directly, not
+// only through whole documents.
 time_t ParseXmlTvTime(const std::string& timeStr);
 
 // Parses a Dispatcharr XMLTV guide document (as returned by

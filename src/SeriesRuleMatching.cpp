@@ -3,6 +3,7 @@
 #include "SeriesRuleTextMatch.h"
 #include "UnicodeText.h"
 
+#include <optional>
 #include <string>
 
 namespace dispatcharr
@@ -37,17 +38,47 @@ PreparedRule PrepareRule(const TimerRule& rule)
   return prepared;
 }
 
+// A recording's title and description case-folded on first use, then kept for the rest of the rules: folding is a
+// pass over the whole text, and a recording with no rule in scope never needs it.
+class FoldedRecordingText
+{
+public:
+  explicit FoldedRecordingText(const Recording& rec) : m_rec(rec)
+  {
+  }
+
+  const std::string& Title()
+  {
+    if (!m_title)
+      m_title = FoldCaseForDatabaseMatch(m_rec.title);
+    return *m_title;
+  }
+
+  const std::string& Description()
+  {
+    if (!m_description)
+      m_description = FoldCaseForDatabaseMatch(m_rec.description);
+    return *m_description;
+  }
+
+private:
+  const Recording& m_rec;
+  std::optional<std::string> m_title;
+  std::optional<std::string> m_description;
+};
+
 // Both of a rule's filters must hold, and either one being something this
 // addon can't evaluate (a regex) leaves the rule unlinked -- the same state
 // every non-exact rule used to be in, rather than a guess.
-bool RuleMatchesRecording(const PreparedRule& rule, const Recording& rec)
+bool RuleMatchesRecording(const PreparedRule& rule, FoldedRecordingText& text)
 {
   if (!rule.evaluable)
     return false;
-  if (!rule.title.empty() && MatchSeriesText(rule.titleMode, rule.title, rec.title) != SeriesTextMatch::kMatches)
+  if (!rule.title.empty() &&
+      MatchFoldedSeriesText(rule.titleMode, rule.title, text.Title()) != SeriesTextMatch::kMatches)
     return false;
   if (!rule.description.empty() &&
-      MatchSeriesText(rule.descriptionMode, rule.description, rec.description) != SeriesTextMatch::kMatches)
+      MatchFoldedSeriesText(rule.descriptionMode, rule.description, text.Description()) != SeriesTextMatch::kMatches)
     return false;
   return true;
 }
@@ -73,6 +104,7 @@ SeriesRuleMatchResult MatchRecordingsToSeriesRules(const std::vector<Recording>&
       continue;
     if (rec.recurringRuleId != 0)
       continue; // linked to a recurring rule instead -- not a series-rule match candidate
+    FoldedRecordingText text(rec);
 
     // Two passes, so a rule pinned to this recording's own channel is preferred
     // over a channel-less one that would also match it: the pinned rule is the
@@ -93,7 +125,7 @@ SeriesRuleMatchResult MatchRecordingsToSeriesRules(const std::vector<Recording>&
         // The rule's own filters -- see this function's header comment for
         // which of Dispatcharr's own matching modes that covers and why each
         // comparison is case-insensitive the way it is.
-        if (sameScope && RuleMatchesRecording(preparedRules[ruleIdx], rec))
+        if (sameScope && RuleMatchesRecording(preparedRules[ruleIdx], text))
         {
           result.recordingRuleIndex[recIdx] = static_cast<int>(ruleIdx);
           int& earliest = result.ruleEarliestRecordingIndex[ruleIdx];

@@ -2,6 +2,8 @@
 
 #include "UnicodeText.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <exception>
 
@@ -20,6 +22,16 @@ bool ParseJsonResponseBody(const std::string& body, nlohmann::json& out, std::st
     error = std::string("Failed to parse JSON response: ") + e.what();
     return false;
   }
+}
+
+nlohmann::json ParseJsonOrDiscarded(const std::string& text)
+{
+  return nlohmann::json::parse(text, nullptr, /*allow_exceptions=*/false);
+}
+
+std::string DumpJson(const nlohmann::json& value)
+{
+  return value.dump();
 }
 
 std::string SanitizeServerErrorBody(const std::string& body, std::size_t maxBytes)

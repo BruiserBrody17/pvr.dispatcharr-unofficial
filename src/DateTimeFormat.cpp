@@ -71,15 +71,9 @@ time_t TimeFromIso(const std::string& isoStr)
   {
     return 0;
   }
-  // A field outside its real range is not a timestamp. PortableTimeGm() normalizes it
-  // the way timegm() does ("2026-13-45T25:61:61Z" came back as a time about a year
-  // later), and that wrong-but-plausible value would flow straight into the
-  // scheduling arithmetic. A leap second (60) is tolerated.
-  if (tmVal.tm_mon < 0 || tmVal.tm_mon > 11 || tmVal.tm_mday < 1 || tmVal.tm_mday > 31 || tmVal.tm_hour < 0 ||
-      tmVal.tm_hour > 23 || tmVal.tm_min < 0 || tmVal.tm_min > 59 || tmVal.tm_sec < 0 || tmVal.tm_sec > 60 ||
-      !IsValidCivilDate(tmVal.tm_year + 1900, tmVal.tm_mon + 1, tmVal.tm_mday))
+  time_t utc = 0;
+  if (!ValidatedUtcFromCivilFields(tmVal, utc))
     return 0;
-  time_t utc = PortableTimeGmSaturating(&tmVal);
 
   // A genuine, non-zero trailing UTC offset -- fix for a real, confirmed
   // bug found via a project-wide review (a 35th-pass audit, confirmed
@@ -114,43 +108,15 @@ time_t TimeFromIso(const std::string& isoStr)
     while (pos < isoStr.size() && std::isdigit(static_cast<unsigned char>(isoStr[pos])))
       ++pos;
   }
-  if (pos < isoStr.size() && (isoStr[pos] == '+' || isoStr[pos] == '-'))
-  {
-    bool negative = isoStr[pos] == '-';
-    // Reads exactly two digits at `p`, or -1 if either character there
-    // isn't a digit (including running off the end of the string).
-    auto readTwoDigits = [&](std::size_t p) -> int
-    {
-      if (p + 1 >= isoStr.size() || !std::isdigit(static_cast<unsigned char>(isoStr[p])) ||
-          !std::isdigit(static_cast<unsigned char>(isoStr[p + 1])))
-        return -1;
-      return (isoStr[p] - '0') * 10 + (isoStr[p + 1] - '0');
-    };
-    std::size_t hhPos = pos + 1;
-    int offsetHours = readTwoDigits(hhPos);
-    if (offsetHours >= 0)
-    {
-      std::size_t mmPos = hhPos + 2;
-      if (mmPos < isoStr.size() && isoStr[mmPos] == ':')
-        ++mmPos; // "+HH:MM" -- skip the colon "+HHMM" doesn't have
-      int offsetMinutes = readTwoDigits(mmPos);
-      // A real offset is at most a day (+HH:MM is within +-23:59); "+99:99" is a
-      // malformed value and used to shift the result by over four days.
-      if (offsetMinutes >= 0 && offsetHours <= 23 && offsetMinutes <= 59)
-      {
-        time_t offsetSeconds = static_cast<time_t>(offsetHours) * 3600 + offsetMinutes * 60;
-        utc -= negative ? -offsetSeconds : offsetSeconds;
-      }
-    }
-  }
+  int offsetSeconds = 0;
+  if (ParseUtcOffsetSeconds(isoStr, pos, offsetSeconds))
+    utc -= offsetSeconds;
   return utc;
 }
 
 std::string TimeOfDayString(int secondsSinceMidnight)
 {
-  int s = secondsSinceMidnight % 86400;
-  if (s < 0)
-    s += 86400;
+  const int s = SecondsIntoUtcDay(secondsSinceMidnight);
   char buf[16];
   std::snprintf(buf, sizeof(buf), "%02d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60);
   return std::string(buf);
@@ -240,9 +206,8 @@ time_t TimeFromDateString(const std::string& dateStr)
   {
     return 0;
   }
-  if (!IsValidCivilDate(tmVal.tm_year + 1900, tmVal.tm_mon + 1, tmVal.tm_mday))
-    return 0;
-  return PortableTimeGmSaturating(&tmVal);
+  time_t utc = 0;
+  return ValidatedUtcFromCivilFields(tmVal, utc) ? utc : 0;
 }
 
 } // namespace dispatcharr

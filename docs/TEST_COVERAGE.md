@@ -2935,6 +2935,19 @@ Against the old `src/` all five floor-valued tests fail under ASan/UBSan, and th
 scenario `auth_reauth_failed` (in CI) covers the request side: no retry on the old `/api/channels/channel-groups/` guess,
 and -1 rather than 401 from a lookup whose re-authentication fails; both phases fail on the old code.
 
+2026-11-26, the pure-logic structural refactors (`docs/CLOSED_ITEMS.md`, "Structural refactors in the pure-logic
+modules"). `tests/test_time_util.cpp` pins the new `TimeUtil.h` pieces: `FloorDiv()`/`FloorMod()` on negative operands
+(-7230 keeps its 30 seconds), `SecondsIntoUtcDay()` before the epoch and for a shifted 22:00, `DaysInMonth()` with the
+century leap years and months outside 1-12, `WeekdayOfCivilDate()` past 2038 and before 1970,
+`ValidatedUtcFromCivilFields()` (each field one past its range refused with the output left alone, a leap second and the
+epoch accepted) and `ParseUtcOffsetSeconds()` (both forms and signs, and every malformed shape refused).
+`tests/test_date_time_format.cpp` pins that a valid timestamp at the epoch still takes its offset (0 is also the parse
+failure answer; the first version of the change returned early on it, caught before commit), and
+`tests/test_xmltv_parser.cpp` the three offsets whose reading changed. `tests/test_json_response.cpp` covers
+`ParseJsonOrDiscarded()` (a malformed document and a number past a double's range come back discarded, not thrown) and
+`DumpJson()`. `tests/test_series_rule_text_match.cpp` runs every curated case through `MatchFoldedSeriesText()` on the
+folded text and expects the same answers.
+
 ### What the C++ suite does not test
 
 `PVRDispatcharr`/`DispatcharrClient`/`WebSocketClient`'s actual PVR API

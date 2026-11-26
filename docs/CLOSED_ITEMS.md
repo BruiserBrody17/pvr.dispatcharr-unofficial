@@ -6,6 +6,53 @@
 
 ### Fixed
 
+#### Structural refactors in the pure-logic modules
+
+**Opened 2026-11-22; tested side.** Done on 2026-11-25: the seven plain structs (`Channel`, `ChannelGroup`,
+`ComskipInfo`, `Recording`, `TimerRule`, `RecurringRule`, `RecordingEdlEntry`) moved verbatim out of
+`DispatcharrClient.h` into `DispatcharrTypes.h`, which the eleven pure headers now include instead, so no unit-test
+translation unit depends on the client's declarations any more (checked in the build's own dependency files; the 1,607
+unit tests and the glue scenarios unchanged), on `Piers` and `Omega` together. Still open:
+- The validated civil-fields-to-UTC step is written out in `ParseXmlTvTime()` and `TimeFromIso()` (and reduced in
+  `TimeFromDateString()`), and the "+HHMM" offset is parsed twice with different strictness: one of each.
+- Day arithmetic: two `FloorDiv` definitions (one `long`, 32 bits on Windows), the floor-mod-by-86400 idiom at about
+  ten sites and two days-in-month tables: named primitives in `TimeUtil.h`. Optionally take the weekday in
+  `TimeZoneUtil.cpp` from `UtcCivilSeconds()` instead of libc `timegm`, which a 32-bit `time_t` cannot take past 2038.
+- `JsonResponse.h` includes the full `json.hpp` for declarations that need `json_fwd.hpp`, and four modules instantiate
+  the parser for one call: out-of-line parse/dump wrappers save about 7 CPU-seconds of a clean test build.
+- `MatchSeriesText()` re-folds each recording's text per rule; folding once per recording helps only with large
+  rule sets.
+
+**Fixed 2026-11-26, the four remaining bullets, on the tested side.** `TimeUtil.h` gained the shared pieces:
+`ValidatedUtcFromCivilFields()` (the range and calendar check plus the saturating conversion, now the one step
+`TimeFromIso()`, `ParseXmlTvTime()` and `TimeFromDateString()` take), `ParseUtcOffsetSeconds()` (the one offset reader of
+the first two: sign, exactly two digits, optional colon, two digits), `kSecondsPerDay`, `FloorDiv()`/`FloorMod()`,
+`SecondsIntoUtcDay()`, `DaysInMonth()` and `WeekdayOfCivilDate()`. The two private `FloorDiv` copies, both days-in-month
+tables and the floor-mod sites in `RecurringRuleUtil.cpp`, `RecurringRuleEdit.cpp`, `ServerOffsetCrossCheck.cpp`,
+`DateTimeFormat.cpp` and `UtcCivilFromSeconds()` use them (the one in `PVRDispatcharr.cpp` was left for the
+`PVRDispatcharr` entry, which now lists it). `TimeZoneUtil.cpp` takes a month's weekdays from `WeekdayOfCivilDate()` instead of `timegm()`;
+the daylight-saving transition times themselves still use it, for a year a 32-bit `time_t` already holds.
+`JsonResponse.h` declares with `json_fwd.hpp`, and `ParseJsonOrDiscarded()`/`DumpJson()` in `JsonResponse.cpp` are
+the parse and dump of `PaddingHandoff.h`, `ManagedRecurringRule.cpp`, `RecordingEpgLinks.cpp`,
+`RealtimeUpdateParser.cpp` and `RefreshEvents.cpp`; the last two used the throwing parse inside a `catch` of the
+library's exceptions, and a discarded value answers the same way there. `MatchFoldedSeriesText()` takes a text already
+folded, and `MatchRecordingsToSeriesRules()` folds each candidate recording's title and description once, on first
+use, for all its rules.
+
+One change of behaviour, on malformed input only: `ParseXmlTvTime()` read the offset with `std::stoi()` on fixed
+slices, so `+05:30` was read as UTC, `+05 30` as +05:03 and `+5x30` as +05:30. Through the shared reader the first is
+applied as written and the other two are UTC. Dispatcharr's own `/output/epg` writes `+0000`. The build-time saving
+measured smaller than the sweep's estimate: recompiling the seven files the JSON change touches took about 2.4
+CPU-seconds less (15.7 to 13.3, two runs each, a Debug build at `-j1`), and a whole clean unit-test build did not
+change measurably (202.8 and 204.2 CPU-seconds with the new tests). Confirmed by the unit tests (1,626 cases, the new
+ones in `tests/test_time_util.cpp`, `tests/test_json_response.cpp`, `tests/test_series_rule_text_match.cpp`,
+`tests/test_xmltv_parser.cpp` and `tests/test_date_time_format.cpp`), the glue scenarios and
+`tools/tests/test_time_conversion_guard.py`, which now follows the parsers through `ValidatedUtcFromCivilFields()` to
+the saturating conversion; `docs/TEST_COVERAGE.md` has the detail.
+
+**Ported to `Omega` 2026-11-26** with `git cherry-pick -x`; every touched source and test file was the same on both
+branches (checked by the branch's review), so the code applied unchanged.
+
 #### `timeshift_buffer`: each file-server request re-reads state it already holds and asks Redis for the time
 
 **Opened 2026-11-22; Redis round trips, prototyped, needs a live check.** A manifest-route poll GETs the buffer state

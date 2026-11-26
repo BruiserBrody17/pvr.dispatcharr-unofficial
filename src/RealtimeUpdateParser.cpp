@@ -1,5 +1,7 @@
 #include "RealtimeUpdateParser.h"
 
+#include "JsonResponse.h"
+
 #include <nlohmann/json.hpp>
 
 #include <unordered_set>
@@ -14,7 +16,7 @@ std::string ParseRelevantRealtimeUpdateEventType(const std::string& message)
       "recording_updated", "recording_cancelled", "recordings_refreshed"};
   try
   {
-    nlohmann::json parsed = nlohmann::json::parse(message);
+    nlohmann::json parsed = ParseJsonOrDiscarded(message);
     if (!parsed.contains("data") || !parsed["data"].is_object())
       return "";
     const nlohmann::json& data = parsed["data"];

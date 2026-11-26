@@ -1,28 +1,15 @@
 #include "RecurringRuleUtil.h"
 
+#include "TimeUtil.h"
+
 #include <cstdint>
 
 namespace dispatcharr
 {
 
-namespace
-{
-
-constexpr std::int64_t kSecondsPerDay = 86400;
-
-std::int64_t FloorDiv(std::int64_t a, std::int64_t b)
-{
-  std::int64_t q = a / b;
-  if ((a % b != 0) && ((a < 0) != (b < 0)))
-    --q;
-  return q;
-}
-
-} // namespace
-
 int ComputeRecurringRuleDayShift(int utcSecondsOfDay, int kodiOffsetMinutes, int dispatcharrOffsetMinutes)
 {
-  const std::int64_t utc = ((utcSecondsOfDay % kSecondsPerDay) + kSecondsPerDay) % kSecondsPerDay;
+  const std::int64_t utc = SecondsIntoUtcDay(utcSecondsOfDay);
   const std::int64_t kodiDay = FloorDiv(utc + std::int64_t{kodiOffsetMinutes} * 60, kSecondsPerDay);
   const std::int64_t dispatcharrDay = FloorDiv(utc + std::int64_t{dispatcharrOffsetMinutes} * 60, kSecondsPerDay);
   return static_cast<int>(dispatcharrDay - kodiDay);
@@ -42,13 +29,10 @@ bool ComputeRecurringRuleFields(time_t startTime, time_t endTime, time_t firstDa
                                 std::vector<int>& daysOfWeekOut, int& startSecondsOut, int& endSecondsOut,
                                 time_t& startDateOut, std::string& error)
 {
-  auto floorMod = [](time_t a, time_t m) { return ((a % m) + m) % m; };
-  auto utcMidnight = [&](time_t t) { return t - floorMod(t, static_cast<time_t>(kSecondsPerDay)); };
-  auto secondsSinceUtcMidnight = [&](time_t t)
-  { return static_cast<int>(floorMod(t, static_cast<time_t>(kSecondsPerDay))); };
+  auto utcMidnight = [](time_t t) { return t - SecondsIntoUtcDay(t); };
 
   int offsetSeconds = offsetMinutes * 60;
-  const int startUtcSeconds = secondsSinceUtcMidnight(startTime);
+  const int startUtcSeconds = SecondsIntoUtcDay(startTime);
   // Wrapped into one day: shifting a UTC time of day into Dispatcharr's zone
   // lands outside [0, 86400) whenever the two calendars disagree about the
   // day (an evening rule in a zone behind UTC, an early-morning one ahead of
@@ -58,15 +42,14 @@ bool ComputeRecurringRuleFields(time_t startTime, time_t endTime, time_t firstDa
   // (TruncateRuleTimesToWholeMinutes()) must see the same representation --
   // left unwrapped, an unchanged 22:00 rule read as -7200 against the
   // server's 79200 and was re-sent on every edit.
-  auto wrapSecondsOfDay = [](int seconds) { return ((seconds % 86400) + 86400) % 86400; };
-  startSecondsOut = wrapSecondsOfDay(startUtcSeconds + offsetSeconds);
+  startSecondsOut = SecondsIntoUtcDay(startUtcSeconds + offsetSeconds);
   // The start's offset for the end too, on purpose. Kodi turns each time typed in its dialog into UTC with
   // CPVRTimerInfoTag::ConvertLocalTimeToUTC(), which takes the daylight-saving flag from localtime() of the local
   // fields READ AS A UTC INSTANT (an early-morning time lands on the previous evening, before a spring-forward) and
   // then calls mktime(): for a rule typed across a clock change both times arrive with the same flag, so the same
   // offset undoes both. Converting the end with the offset at its own instant (tried 2026-10-06) stored 01:30-03:30 as
   // 01:30-04:30 and then grew by an hour on every no-op edit; see docs/RECURRING_RULES.md.
-  endSecondsOut = wrapSecondsOfDay(secondsSinceUtcMidnight(endTime) + offsetSeconds);
+  endSecondsOut = SecondsIntoUtcDay(SecondsIntoUtcDay(endTime) + offsetSeconds);
 
   const int dayShift = ComputeRecurringRuleDayShift(startUtcSeconds, kodiOffsetMinutesAt(startTime), offsetMinutes);
 
@@ -135,7 +118,7 @@ void ComputeRecurringRuleDisplayTimes(time_t startDate, int startTimeOfDaySecond
   // time landed *before* the displayed start time in Kodi's Timers
   // list.
   if (endTimeOfDaySeconds <= startTimeOfDaySeconds)
-    endLocal += 86400;
+    endLocal += kSecondsPerDay;
   int endOffsetMinutes = offsetMinutes;
   endTimeOut = endLocal - static_cast<time_t>(endOffsetMinutes) * 60;
   for (int i = 0; i < 2; ++i)
@@ -153,11 +136,9 @@ void ComputeRecurringRuleDisplayTimes(time_t startDate, int startTimeOfDaySecond
   // of that date in Kodi's zone is what the inverse
   // (ComputeRecurringRuleFields()'s own firstDay handling) maps straight
   // back to startDate -- see this function's header comment.
-  const time_t startUtcSeconds =
-      ((startTimeOut % static_cast<time_t>(kSecondsPerDay)) + static_cast<time_t>(kSecondsPerDay)) %
-      static_cast<time_t>(kSecondsPerDay);
+  const int startUtcSeconds = SecondsIntoUtcDay(startTimeOut);
   const int kodiStartOffsetMinutes = kodiOffsetMinutesAt(startTimeOut);
-  dayShiftOut = ComputeRecurringRuleDayShift(static_cast<int>(startUtcSeconds), kodiStartOffsetMinutes, offsetMinutes);
+  dayShiftOut = ComputeRecurringRuleDayShift(startUtcSeconds, kodiStartOffsetMinutes, offsetMinutes);
   const time_t kodiLocalNoon = startDate - static_cast<time_t>(dayShiftOut) * static_cast<time_t>(kSecondsPerDay) +
                                static_cast<time_t>(kSecondsPerDay / 2);
   // Kodi's offset at the instant being named, which can differ from the one
@@ -172,9 +153,8 @@ void TruncateRuleTimesToWholeMinutes(int& startSeconds, int& endSeconds)
   // Floor, not C++'s truncation toward zero: for a negative value (a time of
   // day expressed from the previous UTC day, before it is wrapped) `%` would
   // round UP to the next minute -- 21:59:30 as -7230 became 22:00:00.
-  auto floorMod = [](int a, int m) { return ((a % m) + m) % m; };
-  const int start = startSeconds - floorMod(startSeconds, 60);
-  const int end = endSeconds - floorMod(endSeconds, 60);
+  const int start = startSeconds - static_cast<int>(FloorMod(startSeconds, 60));
+  const int end = endSeconds - static_cast<int>(FloorMod(endSeconds, 60));
   if (start == end && startSeconds != endSeconds)
     return;
   startSeconds = start;

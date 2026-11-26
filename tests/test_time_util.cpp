@@ -377,3 +377,116 @@ TEST_CASE("IsValidCivilDate accepts the last day of December and refuses the day
   CHECK_FALSE(IsValidCivilDate(2026, 4, 31));
   CHECK_FALSE(IsValidCivilDate(2026, 11, 31));
 }
+
+TEST_CASE("FloorDiv and FloorMod round toward negative infinity", "[TimeUtil]")
+{
+  CHECK(FloorDiv(7, 2) == 3);
+  CHECK(FloorDiv(-7, 2) == -4);
+  CHECK(FloorDiv(-8, 2) == -4);
+  CHECK(FloorDiv(7, -2) == -4);
+  CHECK(FloorDiv(0, 5) == 0);
+  CHECK(FloorMod(7, 3) == 1);
+  CHECK(FloorMod(-1, 60) == 59);
+  CHECK(FloorMod(-60, 60) == 0);
+  CHECK(FloorMod(-7230, 60) == 30); // 21:59:30 written from the previous day keeps its 30 seconds
+}
+
+TEST_CASE("SecondsIntoUtcDay wraps any time, before the epoch too, into one day", "[TimeUtil]")
+{
+  CHECK(SecondsIntoUtcDay(0) == 0);
+  CHECK(SecondsIntoUtcDay(86399) == 86399);
+  CHECK(SecondsIntoUtcDay(86400) == 0);
+  CHECK(SecondsIntoUtcDay(-1) == 86399);
+  CHECK(SecondsIntoUtcDay(-7200) == 79200);          // a 22:00 rule shifted from a zone behind UTC
+  CHECK(SecondsIntoUtcDay(1767268800) == 12 * 3600); // 2026-01-01T12:00:00Z
+  CHECK(SecondsIntoUtcDay(-86400LL * 365 * 100 - 1) == 86399);
+}
+
+TEST_CASE("DaysInMonth knows month lengths and leap years, and refuses a month outside 1-12", "[TimeUtil]")
+{
+  CHECK(DaysInMonth(2026, 1) == 31);
+  CHECK(DaysInMonth(2026, 2) == 28);
+  CHECK(DaysInMonth(2024, 2) == 29);
+  CHECK(DaysInMonth(1900, 2) == 28);
+  CHECK(DaysInMonth(2000, 2) == 29);
+  CHECK(DaysInMonth(2026, 4) == 30);
+  CHECK(DaysInMonth(2026, 12) == 31);
+  CHECK(DaysInMonth(2026, 0) == 0);
+  CHECK(DaysInMonth(2026, 13) == 0);
+}
+
+TEST_CASE("WeekdayOfCivilDate names the weekday, past 2038 and before 1970 too", "[TimeUtil]")
+{
+  CHECK(WeekdayOfCivilDate(1970, 1, 1) == 4);   // Thursday
+  CHECK(WeekdayOfCivilDate(2026, 1, 1) == 4);   // Thursday
+  CHECK(WeekdayOfCivilDate(2026, 3, 8) == 0);   // the second Sunday of March 2026
+  CHECK(WeekdayOfCivilDate(2026, 10, 25) == 0); // the last Sunday of October 2026
+  CHECK(WeekdayOfCivilDate(2038, 3, 14) == 0);  // past a 32-bit time_t's end
+  CHECK(WeekdayOfCivilDate(2100, 1, 1) == 5);   // Friday
+  CHECK(WeekdayOfCivilDate(1969, 12, 31) == 3); // Wednesday
+  CHECK(WeekdayOfCivilDate(1900, 1, 1) == 1);   // Monday
+}
+
+TEST_CASE("ValidatedUtcFromCivilFields converts real fields and refuses any outside their range", "[TimeUtil]")
+{
+  auto fields = [](int year, int month, int day, int hour, int minute, int second)
+  {
+    tm t{};
+    t.tm_year = year - 1900;
+    t.tm_mon = month - 1;
+    t.tm_mday = day;
+    t.tm_hour = hour;
+    t.tm_min = minute;
+    t.tm_sec = second;
+    return t;
+  };
+  time_t utc = 123;
+  CHECK(ValidatedUtcFromCivilFields(fields(2026, 1, 1, 12, 0, 0), utc));
+  CHECK(utc == 1767268800);
+  CHECK(ValidatedUtcFromCivilFields(fields(1970, 1, 1, 0, 0, 0), utc));
+  CHECK(utc == 0); // the epoch converts; a caller adding an offset to it still can
+  CHECK(ValidatedUtcFromCivilFields(fields(2026, 12, 31, 23, 59, 60), utc)); // a leap second
+
+  utc = 123;
+  CHECK_FALSE(ValidatedUtcFromCivilFields(fields(2026, 13, 1, 0, 0, 0), utc));
+  CHECK_FALSE(ValidatedUtcFromCivilFields(fields(2026, 2, 29, 0, 0, 0), utc));
+  CHECK_FALSE(ValidatedUtcFromCivilFields(fields(2026, 1, 0, 0, 0, 0), utc));
+  CHECK_FALSE(ValidatedUtcFromCivilFields(fields(2026, 1, 1, 24, 0, 0), utc));
+  CHECK_FALSE(ValidatedUtcFromCivilFields(fields(2026, 1, 1, -1, 0, 0), utc));
+  CHECK_FALSE(ValidatedUtcFromCivilFields(fields(2026, 1, 1, 0, 60, 0), utc));
+  CHECK_FALSE(ValidatedUtcFromCivilFields(fields(2026, 1, 1, 0, 0, 61), utc));
+  CHECK(utc == 123); // left alone on a refusal
+}
+
+TEST_CASE("ParseUtcOffsetSeconds reads +HHMM and +HH:MM, either sign", "[TimeUtil]")
+{
+  int east = 0;
+  CHECK(ParseUtcOffsetSeconds("+0530", 0, east));
+  CHECK(east == 5 * 3600 + 30 * 60);
+  CHECK(ParseUtcOffsetSeconds("-04:00", 0, east));
+  CHECK(east == -4 * 3600);
+  CHECK(ParseUtcOffsetSeconds("-0000", 0, east));
+  CHECK(east == 0);
+  CHECK(ParseUtcOffsetSeconds("x+2359", 1, east));
+  CHECK(east == 23 * 3600 + 59 * 60);
+  CHECK(ParseUtcOffsetSeconds("+0100 trailing", 0, east)); // what follows is not read
+  CHECK(east == 3600);
+}
+
+TEST_CASE("ParseUtcOffsetSeconds refuses anything else and leaves the result alone", "[TimeUtil]")
+{
+  int east = 77;
+  CHECK_FALSE(ParseUtcOffsetSeconds("", 0, east));
+  CHECK_FALSE(ParseUtcOffsetSeconds("Z", 0, east));
+  CHECK_FALSE(ParseUtcOffsetSeconds("0530", 0, east));   // no sign
+  CHECK_FALSE(ParseUtcOffsetSeconds("+05", 0, east));    // no minutes
+  CHECK_FALSE(ParseUtcOffsetSeconds("+5:30", 0, east));  // one digit of hours
+  CHECK_FALSE(ParseUtcOffsetSeconds("+05 30", 0, east)); // a space is not a separator
+  CHECK_FALSE(ParseUtcOffsetSeconds("+05:3", 0, east));
+  CHECK_FALSE(ParseUtcOffsetSeconds("+ab:cd", 0, east));
+  CHECK_FALSE(ParseUtcOffsetSeconds("+2400", 0, east));
+  CHECK_FALSE(ParseUtcOffsetSeconds("+0060", 0, east));
+  CHECK_FALSE(ParseUtcOffsetSeconds("+99:99", 0, east));
+  CHECK_FALSE(ParseUtcOffsetSeconds("+0530", 5, east)); // past the end
+  CHECK(east == 77);
+}

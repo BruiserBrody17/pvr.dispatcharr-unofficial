@@ -1,5 +1,7 @@
 #include "RecurringRuleEdit.h"
 
+#include "TimeUtil.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -23,8 +25,7 @@ bool SameCalendarDay(time_t a, time_t b)
 // re-sent on every edit for a rule near UTC midnight").
 bool SameTimeOfDay(int a, int b)
 {
-  auto wrap = [](int s) { return ((s % 86400) + 86400) % 86400; };
-  return wrap(a) == wrap(b);
+  return SecondsIntoUtcDay(a) == SecondsIntoUtcDay(b);
 }
 } // namespace
 

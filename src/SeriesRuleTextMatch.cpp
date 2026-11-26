@@ -416,6 +416,11 @@ SeriesTextMode ParseSeriesTextMode(const std::string& rawMode, bool isTitle)
 
 SeriesTextMatch MatchSeriesText(SeriesTextMode mode, const std::string& query, const std::string& text)
 {
+  return MatchFoldedSeriesText(mode, query, FoldCaseForDatabaseMatch(text));
+}
+
+SeriesTextMatch MatchFoldedSeriesText(SeriesTextMode mode, const std::string& query, const std::string& foldedText)
+{
   const std::string stripped = StripUnicodeWhitespace(query);
   if (stripped.empty())
     return SeriesTextMatch::kMatches;
@@ -425,8 +430,7 @@ SeriesTextMatch MatchSeriesText(SeriesTextMode mode, const std::string& query, c
   case SeriesTextMode::kRegex:
     return SeriesTextMatch::kUnsupported;
   case SeriesTextMode::kExact:
-    return FoldCaseForDatabaseMatch(text) == FoldCaseForDatabaseMatch(stripped) ? SeriesTextMatch::kMatches
-                                                                                : SeriesTextMatch::kNoMatch;
+    return foldedText == FoldCaseForDatabaseMatch(stripped) ? SeriesTextMatch::kMatches : SeriesTextMatch::kNoMatch;
   case SeriesTextMode::kContains:
   case SeriesTextMode::kSearch:
     break;
@@ -451,7 +455,6 @@ SeriesTextMatch MatchSeriesText(SeriesTextMode mode, const std::string& query, c
     return SeriesTextMatch::kUnsupported;
   if (ServerLeavesNulInATerm(processed, phrases.size()))
     return SeriesTextMatch::kUnsupported;
-  const std::string foldedText = FoldCaseForDatabaseMatch(text);
   TextQuery textQuery(phrases, foldedText, mode == SeriesTextMode::kSearch);
   const Condition condition = textQuery.ParseExpression(processed);
   if (textQuery.OverBudget())
