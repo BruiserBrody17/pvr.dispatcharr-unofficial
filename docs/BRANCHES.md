@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`6d1c6fd`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`1b14519`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -271,6 +271,8 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `90dbcec` | `67dbd44` (`git cherry-pick -x`, clean) | `timeshift_buffer` 0.8.20: one defaults table and resolver, and the start lock as a context manager (behaviour-preserving) |
 | `376240e` | `c57849a` (`git cherry-pick -x`, without [skip ci], clean: `Omega`'s seven structs were identical) | The seven plain structs move from `DispatcharrClient.h` to `DispatcharrTypes.h` |
 | `6d1c6fd` | `0076486` (by hand: the same two sentences) | The two request savings' Kodi 21.3 live check |
+| `7eba217` | `2ebcbe8` (by hand: `OPEN_ITEMS.md`'s wording, against `Omega`'s own entries) | References to closed items dropped from the open refactor entries |
+| `1b14519` | `6c52615` (`git cherry-pick -x`, without [skip ci]; by hand: the three `DispatcharrClient.cpp` call sites use `Omega`'s one in-progress stream, `ip_far_poll` drives the single-stream API, `OPEN_ITEMS.md`'s counts) | An in-progress recording is refreshed every 5 s when the reader is far behind its tail (`ChooseInProgressRefreshInterval()`); checked on Kodi 21.3 |
 
 ## Dependencies that differ by Kodi release
 

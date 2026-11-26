@@ -41,6 +41,13 @@ after a seek to near the end the last segment was read in full, the tail wait po
 unchanged), and once the server finished it and removed its HLS directory the addon ended the stream as gone, with no
 error. Not compared with 0.14.5 for that last step, since the tail wait is code this change does not touch.
 
+**Kodi 21.3 (2026-11-25), with the `Omega` port's CI build**, the same rig: far behind the tail, 12 lookups and 12
+playlist fetches in 62 s of playing and 9 in 47 s paused, against 96 and 73 with the released 0.13.5. A seek to 99%
+brought the short interval back, a seek back to 5% returned to it after the 3 s window, Stop answered in 0.35 s. A
+recording deleted while watched far behind ended as gone 19 ms after its segment 404, with no error. A recording that
+finished while watched about 12 minutes behind kept refreshing every 5.1 s through the finish, and after a seek to its
+end it ended as gone (finished, HLS directory removed), with no error.
+
 #### `timeshift_buffer`: an unchanged manifest is rebuilt and re-serialized on every poll
 
 **Opened 2026-11-22; optimization, measured.** On the warm path (playlist mtime and size unchanged)
