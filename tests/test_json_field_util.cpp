@@ -284,6 +284,69 @@ TEST_CASE("IsTruncatedPaginatedResponse is true when \"next\" carries a real URL
 }
 
 // ---------------------------------------------------------------------
+// CheckedListResponse
+// ---------------------------------------------------------------------
+
+TEST_CASE("CheckedListResponse returns the list of a bare array or a results envelope", "[JsonFieldUtil]")
+{
+  std::string error = "untouched";
+  json bare = json::array({1, 2});
+  const json* list = CheckedListResponse(bare, "recordings", error);
+  REQUIRE(list != nullptr);
+  CHECK(list == &bare);
+  CHECK(error == "untouched");
+
+  json wrapped = {{"results", json::array({3})}, {"next", nullptr}};
+  list = CheckedListResponse(wrapped, "recordings", error);
+  REQUIRE(list != nullptr);
+  CHECK(list == &wrapped["results"]);
+  CHECK(error == "untouched");
+}
+
+TEST_CASE("CheckedListResponse passes its keys on to UnwrapListResponse", "[JsonFieldUtil]")
+{
+  std::string error;
+  json rules = {{"rules", json::array({1})}, {"results", json::array({2})}};
+  const json* list = CheckedListResponse(rules, "series-rules", error, {"rules", "results"});
+  REQUIRE(list != nullptr);
+  CHECK(*list == json::array({1}));
+  // With the default key, "rules" is not looked at and "results" is.
+  list = CheckedListResponse(rules, "series-rules", error);
+  REQUIRE(list != nullptr);
+  CHECK(*list == json::array({2}));
+}
+
+TEST_CASE("CheckedListResponse fails a truncated page before looking at the shape, with each endpoint's own wording",
+          "[JsonFieldUtil]")
+{
+  std::string error;
+  json truncated = {{"results", json::array({1})}, {"next", "http://example.invalid/?page=2"}};
+  CHECK(CheckedListResponse(truncated, "/api/channels/channels/", error) == nullptr);
+  CHECK(error == "/api/channels/channels/ response is paginated with more pages than this addon currently follows");
+
+  // Truncated AND not an array after unwrapping: the truncation is what is reported.
+  json truncatedObject = {{"results", json::object()}, {"next", "http://example.invalid/?page=2"}};
+  CHECK(CheckedListResponse(truncatedObject, "recordings", error) == nullptr);
+  CHECK(error == "recordings response is paginated with more pages than this addon currently follows");
+}
+
+TEST_CASE("CheckedListResponse fails a response that is not a list", "[JsonFieldUtil]")
+{
+  std::string error;
+  json object = {{"detail", "Not found."}};
+  CHECK(CheckedListResponse(object, "channel-groups", error) == nullptr);
+  CHECK(error == "Unexpected channel-groups response shape");
+
+  json resultsNotArray = {{"results", "x"}};
+  CHECK(CheckedListResponse(resultsNotArray, "/api/core/settings/", error) == nullptr);
+  CHECK(error == "Unexpected /api/core/settings/ response shape");
+
+  json nullBody;
+  CHECK(CheckedListResponse(nullBody, "recurring-rules", error) == nullptr);
+  CHECK(error == "Unexpected recurring-rules response shape");
+}
+
+// ---------------------------------------------------------------------
 // FindSettingsRowByKey
 // ---------------------------------------------------------------------
 

@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**12 open, 468 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**11 open, 469 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -17,13 +17,13 @@ confirmed. The open ones came from:
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Three from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s code
+- Two from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s code
   (five read-only reviews by area), in a section of their own at the end of the list; nine more (the three CI
   test-speed items, the `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day,
   three more on `Piers` on 2026-11-24, ported here on 2026-11-25, the in-progress recording's refresh interval
   far behind its tail on `Piers` on 2026-11-25, ported here the same day, and the buffer plugin's repeated Redis reads
-  and structural refactors, the pure-logic modules' structural refactors and those in CI, `tools/` and the glue harness
-  on `Piers` on 2026-11-26, ported here the same day.
+  and structural refactors, the pure-logic modules' structural refactors and those in CI, `tools/`, the glue harness
+  and `DispatcharrClient` on `Piers` on 2026-11-26, ported here the same day.
 
 Nothing is left from the 2026-11-14 bug-hunting sweep, made on `Piers` and checked against `Omega`'s code (sixteen of its
 seventeen findings held here, the seventeenth, a `BRANCHES.md` note, being `Piers` only; all fixed: the documentation and
@@ -49,8 +49,8 @@ findings, the three `timeshift_buffer` findings, the EDL fetch's timeout, the se
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 3 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 413 |
+| Open: Refactoring and optimization | 2 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 414 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 45 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -259,9 +259,9 @@ Proposals, not bugs, from the 2026-11-22 refactoring and optimization sweep: fiv
 (DispatcharrClient; PVRDispatcharr and WebSocketClient; the other `src/` modules and the Catch2 suite;
 `timeshift_buffer`; `recording_edl`, `tools/`, the glue harness's scaffolding, CI and the addon metadata), each
 proposal checked against the code before it was filed. The low-risk entries that needed no live check are all fixed;
-what is left is one lead on the file server's connections that needs a capture first, then two grouping the
-structural, behaviour-preserving refactors of the addon by area. Measurements are from out-of-tree builds on one
-Linux machine. Considered and rejected there: a pool of reused curl handles for short requests (a free list of easy handles each
+what is left is one lead on the file server's connections that needs a capture first, then the structural,
+behaviour-preserving refactors of `PVRDispatcharr` and `WebSocketClient`. Measurements are from out-of-tree builds
+on one Linux machine. Considered and rejected there: a pool of reused curl handles for short requests (a free list of easy handles each
 keeping its own connection cache, outside the shared cache that crashed: 0.15 ms saved per request on loopback, medium
 risk for a gain that matters only over HTTPS or a WAN), coalescing the plugin's heartbeat writes (idle handling's
 incident history), splitting `timeshift_buffer/plugin.py` into several files (the loader allows it, but about 800 test
@@ -277,27 +277,6 @@ reconnects every read; nothing in `docs/` records this as a choice. Switching to
 with keep-alive measured 41 ms per request on a reused handle (headers and body written separately, no
 `TCP_NODELAY`: the Nagle/delayed-ACK stall) against 0.24 ms on a fresh connection. Needs a capture first, then a
 single write or `TCP_NODELAY` and a live check.
-
-#### Structural refactors in DispatcharrClient
-
-**Opened 2026-11-22; behaviour-preserving, untested side.** Each is a targeted change; Omega's copy of the file
-differs enough that each is a hand port.
-- The list fetch (`EnsureAuthenticated()`, GET, `IsTruncatedPaginatedResponse()`, `UnwrapListResponse()`, array check,
-  two error strings) is written out in `GetChannels()`, `GetChannelGroups()`, `GetRecordings()`, `GetTimerRules()`,
-  `GetRecurringRules()` and `FindCoreSettingsRow()`: one pure unwrap-and-check in `JsonFieldUtil.h` plus one private
-  fetch, so no new list endpoint can skip the truncation guard (about 60 lines).
-- `SendTimeshiftHeartbeat()` hand-builds a POST that `Request()` now covers with `retryOnAuthFailure = 0` and a
-  timeout override; differences to settle: `Request()` feeds `NotifyLinkAttempt()` and buffers the body.
-- The three HEAD requests (`ProbeTimeshiftFileServer()`, `MaybeSendInProgressHlsKeepAlive()`,
-  `SendLiveTimeshiftKeepAlive()`) differ by accident (one has no connect timeout): one HEAD helper plus RAII
-  holders for the easy handle and header list.
-- The probe planning inside `RefreshInProgressRecordingManifest()` (which pending segments need a HEAD, the failed
-  probe count) can move beside `CountMergeableSegments()` as pure functions; keep the
-  cold-open fix of 2026-11-23 (no batch after a failed probe, none past the open's deadline) as it is.
-- Small duplications: the live-timeshift "stop the buffer, reset the state, bump the session" block (three copies in
-  `OpenLiveTimeshiftStream()`), the token store in `Login()`/`RefreshAccessToken()`, the hand-built plugin action
-  body (five places), the unused `recordingId` of `FetchRawInProgressPlaylist()`, the forwarding member
-  `ComputeKnownZoneOffsetMinutes()`.
 
 #### Structural refactors in PVRDispatcharr and WebSocketClient
 

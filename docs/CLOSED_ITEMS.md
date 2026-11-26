@@ -6,6 +6,66 @@
 
 ### Fixed
 
+#### Structural refactors in DispatcharrClient
+
+**Opened 2026-11-22; behaviour-preserving, untested side.** Each is a targeted change; Omega's copy of the file
+differs enough that each is a hand port.
+- The list fetch (`EnsureAuthenticated()`, GET, `IsTruncatedPaginatedResponse()`, `UnwrapListResponse()`, array check,
+  two error strings) is written out in `GetChannels()`, `GetChannelGroups()`, `GetRecordings()`, `GetTimerRules()`,
+  `GetRecurringRules()` and `FindCoreSettingsRow()`: one pure unwrap-and-check in `JsonFieldUtil.h` plus one private
+  fetch, so no new list endpoint can skip the truncation guard (about 60 lines).
+- `SendTimeshiftHeartbeat()` hand-builds a POST that `Request()` now covers with `retryOnAuthFailure = 0` and a
+  timeout override; differences to settle: `Request()` feeds `NotifyLinkAttempt()` and buffers the body.
+- The three HEAD requests (`ProbeTimeshiftFileServer()`, `MaybeSendInProgressHlsKeepAlive()`,
+  `SendLiveTimeshiftKeepAlive()`) differ by accident (one has no connect timeout): one HEAD helper plus RAII
+  holders for the easy handle and header list.
+- The probe planning inside `RefreshInProgressRecordingManifest()` (which pending segments need a HEAD, the failed
+  probe count) can move beside `CountMergeableSegments()` as pure functions; keep the
+  cold-open fix of 2026-11-23 (no batch after a failed probe, none past the open's deadline) as it is.
+- Small duplications: the live-timeshift "stop the buffer, reset the state, bump the session" block (three copies in
+  `OpenLiveTimeshiftStream()`), the token store in `Login()`/`RefreshAccessToken()`, the hand-built plugin action
+  body (five places), the unused `recordingId` of `FetchRawInProgressPlaylist()`, the forwarding member
+  `ComputeKnownZoneOffsetMinutes()`.
+
+**Fixed 2026-11-26, all five, behaviour-preserving.** The list fetch: `CheckedListResponse()` (`JsonFieldUtil.h`) is
+the truncation guard, the unwrap and the array check with each endpoint's own error wording, and the private
+`FetchList()` adds the authentication and the GET; `GetChannels()`, `GetChannelGroups()`, `GetRecordings()`,
+`GetTimerRules()` and `GetRecurringRules()` go through `FetchList()`, and `FindCoreSettingsRow()`, whose answer can be a
+reused one (`GetReusableAnswer()`), through `CheckedListResponse()` itself. The heartbeat keeps its own POST, settled
+against `Request()`: every `Request()` outcome goes to the link-health tracker (`LinkHealth`), so a heartbeat running
+out its 2 s bound would count toward a "connection lost" notice, and keeping it out would take an eleventh parameter;
+the answer's buffering and parsing buy nothing for a call whose answer is never read. It now uses the RAII holders below.
+The HEAD requests: `Head()` (connect and total bound, the API key header when given, no redirects followed) with
+`CurlEasyHandle` and `CurlHeaderList` holders, used by `ProbeTimeshiftFileServer()`, `MaybeSendInProgressHlsKeepAlive()`
+and `SendLiveTimeshiftKeepAlive()`; the keep-alive's missing connect bound changed nothing in practice, since its
+total bound (the short one) already covered the connect. The probe planning: `SegmentsToProbe()` and
+`CountUnsizedAfterMerge()` (`UnprobeableSegment.h`), the cold-open fix of 2026-11-23 untouched. The small duplications:
+`ResetLiveTimeshiftState()` and `AbandonLiveTimeshiftOpen()` for the four state resets in `OpenLiveTimeshiftStream()`
+(one of which deregisters only when the last start attempt was not retryable, as before); `StoreTokens()` for the two
+token stores, each caller keeping its own rule for the refresh token (a login answer replaces it with any string, even
+an empty one; a refresh answer only with a non-empty one, the rotation case); `PluginActionBody()`
+(`PluginRunResult.h`) for the five action bodies; `FetchRawInProgressPlaylist()` without its unused `recordingId`;
+`PVRDispatcharr` calls `ComputeKnownZoneOffsetMinutes()` (`TimeZoneUtil.h`) directly, the forwarding member removed.
+Checked by the C++ unit tests (new cases for the three pure functions and `PluginActionBody()`) and the glue harness's
+120 scenarios against Kodi 22's headers: its action-path live scenarios cover the heartbeat and the `live.m3u8`
+keep-alive HEAD, `auth_refresh_rotated` both refresh-token rules. Confirmed live 2026-11-26 with the branch's CI build on
+Kodi 22.0 RC2 against a real Dispatcharr 0.34.1 (`timeshift_buffer` 0.8.19): every list loaded at startup (the
+channels, the groups, the recordings, both rule kinds) with no truncation or shape error; a Server-side
+live play went through the file-server probe (`Head()`, reachable) and played, paused 70 s, resumed and seeked; an
+in-progress recording played with its segments probed and merged two a refresh, none failed, and sent its HLS
+keep-alive HEAD with the API key (200), and once the recording was stopped it was marked finished and ended as designed
+when Dispatcharr removed its directory; a finished recording's EDL (`get_edl`) was applied; authenticated calls kept
+working for 17 minutes, past several renewals. With the plugin's manifest route answering, the heartbeat and the live
+keep-alive HEAD are never due (each manifest poll counts as one), so those two rest on the glue scenarios.
+
+**Ported to `Omega` 2026-11-26** with `git cherry-pick -x` and two hunks by hand in
+`RefreshInProgressRecordingManifest()`, whose `Piers` context (the shared lookup of several open streams, the
+cross-open segment size cache) does not exist here: `Omega` keeps its own code there, and its playlist fetch drops the
+unused `recordingId`. This branch probes every pending entry in order, so `SegmentsToProbe()` has no caller here (it
+stays in `UnprobeableSegment`, with its tests, for the shared module); `CountUnsizedAfterMerge()` replaces the same loop
+as on `Piers`. Checked by the unit tests and this branch's glue harness against its own Kodi headers; the live check
+above ran on Kodi 22.
+
 #### `timeshift_buffer`'s file server logs a traceback, and answers nothing, for a request target `urlparse()` rejects
 
 **Opened 2026-11-26, from the review of the `timeshift_buffer` structural refactor; LOW.** A request line such as

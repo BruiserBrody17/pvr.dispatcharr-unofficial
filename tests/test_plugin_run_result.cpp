@@ -169,3 +169,14 @@ TEST_CASE("IsPluginRunErrorEnvelope recognises only Dispatcharr 0.34's error-wit
   CHECK_FALSE(IsPluginRunErrorEnvelope({{"success", 0}, {"result", {{"status", "error"}}}}));
   CHECK_FALSE(IsPluginRunErrorEnvelope({{"success", true}, {"result", {{"status", "ok"}}}}));
 }
+
+TEST_CASE("PluginActionBody wraps the action and its params as run/ takes them", "[PluginRunResult]")
+{
+  CHECK(PluginActionBody("get_edl", {{"recording_id", 7}}) ==
+        json({{"action", "get_edl"}, {"params", {{"recording_id", 7}}}}));
+  json params = {{"channel_uuid", "u"}, {"viewer_id", "v"}};
+  CHECK(PluginActionBody("heartbeat", params) == json({{"action", "heartbeat"}, {"params", params}}));
+  // An action with nothing to pass still sends an (empty) params object.
+  CHECK(PluginActionBody("list_buffers", json::object()) ==
+        json({{"action", "list_buffers"}, {"params", json::object()}}));
+}

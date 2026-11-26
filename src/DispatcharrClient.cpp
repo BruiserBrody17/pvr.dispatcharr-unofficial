@@ -208,6 +208,61 @@ void FreeCurlShareState(CurlShareState* state)
   }
 }
 
+// An easy handle and a header list freed on every way out of a function, so an early return cannot leak either.
+class CurlEasyHandle
+{
+public:
+  CurlEasyHandle() : m_handle(curl_easy_init())
+  {
+  }
+  ~CurlEasyHandle()
+  {
+    if (m_handle)
+      curl_easy_cleanup(m_handle);
+  }
+  CurlEasyHandle(const CurlEasyHandle&) = delete;
+  CurlEasyHandle& operator=(const CurlEasyHandle&) = delete;
+  CURL* get() const
+  {
+    return m_handle;
+  }
+  explicit operator bool() const
+  {
+    return m_handle != nullptr;
+  }
+
+private:
+  CURL* m_handle;
+};
+
+class CurlHeaderList
+{
+public:
+  CurlHeaderList() = default;
+  explicit CurlHeaderList(void* list) : m_list(static_cast<curl_slist*>(list))
+  {
+  }
+  ~CurlHeaderList()
+  {
+    curl_slist_free_all(m_list);
+  }
+  CurlHeaderList(const CurlHeaderList&) = delete;
+  CurlHeaderList& operator=(const CurlHeaderList&) = delete;
+  // A failed append leaves the list as it was (curl_slist_append() returns nullptr then, without freeing it).
+  void Append(const char* header)
+  {
+    if (curl_slist* grown = curl_slist_append(m_list, header))
+      m_list = grown;
+  }
+  curl_slist* get() const
+  {
+    return m_list;
+  }
+
+private:
+  curl_slist* m_list = nullptr;
+};
+
 } // namespace
 
 DispatcharrClient::DispatcharrClient(Config config) : m_config(std::move(config))
@@ -541,15 +596,26 @@ bool DispatcharrClient::Login(std::string& error, long* httpStatusOut, long time
     return false;
   }
 
+  // Any string replaces the refresh token held, even an empty one (the next renewal then goes straight to a password
+  // login, rather than trying a refresh token from an earlier login); anything else keeps it.
+  const auto refreshIt = response.find("refresh");
+  const bool hasRefresh = refreshIt != response.end() && refreshIt->is_string();
+  const std::string refreshToken = hasRefresh ? refreshIt->get<std::string>() : std::string();
+  StoreTokens(std::move(accessToken), hasRefresh ? &refreshToken : nullptr);
+  return true;
+}
+
+void DispatcharrClient::StoreTokens(std::string accessToken, const std::string* refreshToken)
+{
   std::lock_guard<std::mutex> stateLock(m_authStateMutex);
   m_accessToken = std::move(accessToken);
-  m_refreshToken = FieldOr<std::string>(response, "refresh", m_refreshToken);
+  if (refreshToken)
+    m_refreshToken = *refreshToken;
   // SimpleJWT's default access-token lifetime is short (often 5 minutes);
   // we don't decode the JWT to read its real `exp`, we just re-authenticate
   // reactively on the next 401 (see Request()). This timestamp is kept only
   // as an optimisation hint, not a hard guarantee.
   m_accessTokenExpiry = std::chrono::steady_clock::now() + std::chrono::minutes(4);
-  return true;
 }
 
 bool DispatcharrClient::RefreshAccessToken(std::string& error, long* httpStatusOut, long timeoutMsOverride)
@@ -581,11 +647,7 @@ bool DispatcharrClient::RefreshAccessToken(std::string& error, long* httpStatusO
   // BLACKLIST_AFTER_ROTATION on): keeping the old one then makes every second refresh a 401 and a password login.
   std::string rotatedRefreshToken;
   const bool rotated = ReadNonEmptyStringField(response, "refresh", rotatedRefreshToken);
-  std::lock_guard<std::mutex> stateLock(m_authStateMutex);
-  m_accessToken = std::move(accessToken);
-  if (rotated)
-    m_refreshToken = std::move(rotatedRefreshToken);
-  m_accessTokenExpiry = std::chrono::steady_clock::now() + std::chrono::minutes(4);
+  StoreTokens(std::move(accessToken), rotated ? &rotatedRefreshToken : nullptr);
   return true;
 }
 
@@ -832,76 +894,49 @@ bool DispatcharrClient::GetAccessToken(std::string& tokenOut, std::string& error
   return true;
 }
 
-bool DispatcharrClient::GetChannels(std::vector<Channel>& out, std::string& error)
+const json* DispatcharrClient::FetchList(const char* path, const std::string& what, json& responseOut,
+                                         std::string& error, std::initializer_list<const char*> keys)
 {
   if (!EnsureAuthenticated(error))
-    return false;
+    return nullptr;
+  if (!Request("GET", path, json(), responseOut, error))
+    return nullptr;
+  // Django REST Framework's default pagination wraps results in {count, next, previous, results:[...]}; a bare array
+  // is accepted too, for an endpoint with pagination disabled. A page with a non-null "next" fails loudly rather than
+  // being cached as the whole list (the channel list is documented as "paginated" in this file's top-of-file API
+  // summary; not reproduced live). See dispatcharr::UnwrapListResponse() and IsTruncatedPaginatedResponse().
+  return CheckedListResponse(responseOut, what, error, keys);
+}
 
+bool DispatcharrClient::GetChannels(std::vector<Channel>& out, std::string& error)
+{
   json response;
-  if (!Request("GET", kChannelsPath, json(), response, error))
+  const json* list = FetchList(kChannelsPath, "/api/channels/channels/", response, error);
+  if (!list)
     return false;
-
-  // Django REST Framework's default pagination wraps results in
-  // {count, next, previous, results:[...]}; handle both that and a bare
-  // array in case pagination is disabled on this endpoint. The tolerance
-  // itself lives in dispatcharr::UnwrapListResponse() (JsonFieldUtil.h,
-  // shared by every list endpoint below) so it's unit-testable
-  // standalone -- see that function's own comment.
-  // A real, confirmed risk (this endpoint is documented as "paginated"
-  // in this file's own top-of-file API summary), not reproduced live:
-  // dispatcharr::IsTruncatedPaginatedResponse() (JsonFieldUtil.h) fails
-  // this call loudly rather than silently caching only the first page
-  // as if it were the complete channel list -- see its own comment.
-  if (IsTruncatedPaginatedResponse(response))
-  {
-    error = "/api/channels/channels/ response is paginated with more pages than this addon currently follows";
-    return false;
-  }
-  const json& list = UnwrapListResponse(response);
-  if (!list.is_array())
-  {
-    error = "Unexpected /api/channels/channels/ response shape";
-    return false;
-  }
 
   // The field-mapping logic itself lives in dispatcharr::ParseChannelJson()
   // (ChannelParser.{h,cpp}) so it's unit-testable standalone -- see that
   // function's own comment.
   out.clear();
-  for (const auto& item : list)
+  for (const auto& item : *list)
     out.push_back(ParseChannelJson(item));
   return true;
 }
 
 bool DispatcharrClient::GetChannelGroups(std::vector<ChannelGroup>& out, std::string& error)
 {
-  if (!EnsureAuthenticated(error))
-    return false;
-
   // No fallback route: the old guess, /api/channels/channel-groups/, is not an API at all (see kChannelGroupsPath), so
   // retrying it in an outage only waited out a second timeout, appended a JSON parse error to a real 403 or 500, and
   // sent the access token to the web app (docs/CLOSED_ITEMS.md, "GetChannelGroups() falls back to a route that does not
   // exist").
   json response;
-  if (!Request("GET", kChannelGroupsPath, json(), response, error))
+  const json* list = FetchList(kChannelGroupsPath, "channel-groups", response, error);
+  if (!list)
     return false;
-
-  // Same truncated-pagination guard as GetChannels() above -- see
-  // dispatcharr::IsTruncatedPaginatedResponse()'s own comment.
-  if (IsTruncatedPaginatedResponse(response))
-  {
-    error = "channel-groups response is paginated with more pages than this addon currently follows";
-    return false;
-  }
-  const json& list = UnwrapListResponse(response);
-  if (!list.is_array())
-  {
-    error = "Unexpected channel-groups response shape";
-    return false;
-  }
 
   out.clear();
-  for (const auto& item : list)
+  for (const auto& item : *list)
     out.push_back(ParseChannelGroupJson(item));
   return true;
 }
@@ -1103,10 +1138,7 @@ bool DispatcharrClient::CallTimeshiftPluginAction(const std::string& action, con
 
   json params = {{"channel_uuid", channelUuid}};
   params.update(extraParams);
-  json body = {
-      {"action", action},
-      {"params", params},
-  };
+  json body = PluginActionBody(action, std::move(params));
 
   json response;
   // RequestPluginRun() turns any non-2xx (403 disabled-plugin/non-admin
@@ -1265,10 +1297,7 @@ bool DispatcharrClient::StopTimeshiftBuffer(const std::string& channelUuid, cons
   if (!accessToken.empty())
     params["access_token"] = accessToken;
 
-  json body = {
-      {"action", "stop_buffer"},
-      {"params", params},
-  };
+  json body = PluginActionBody("stop_buffer", std::move(params));
   json response;
   if (!RequestPluginRun(kTimeshiftPluginRunPath, body, response, error, nullptr, ShortRequestTimeoutMs()))
     return false;
@@ -1341,21 +1370,23 @@ void DispatcharrClient::SendTimeshiftHeartbeat(const std::string& channelUuid, c
   // (confirmed live, docs/CLOSED_ITEMS.md, "The live heartbeat carries no access token").
   if (!bufferToken.empty())
     params["access_token"] = bufferToken;
-  json body = {
-      {"action", "heartbeat"},
-      {"params", params},
-  };
+  json body = PluginActionBody("heartbeat", std::move(params));
   std::string bodyStr = body.dump();
 
-  CURL* curl = curl_easy_init();
-  if (!curl)
+  // Its own POST, not Request() with retryOnAuthFailure = 0: Request() reports every outcome to m_linkHealth, and a
+  // heartbeat that runs out its short bound below says nothing about whether the server is reachable for ordinary
+  // requests (it would count toward a "connection lost" notice), while its parsing and buffering of the answer buy
+  // nothing here (2026-11-26).
+  CurlEasyHandle curlHandle;
+  if (!curlHandle)
     return;
+  CURL* curl = curlHandle.get();
 
-  struct curl_slist* headers = nullptr;
-  headers = curl_slist_append(headers, "Content-Type: application/json");
-  headers = curl_slist_append(headers, "Accept: application/json");
+  CurlHeaderList headers;
+  headers.Append("Content-Type: application/json");
+  headers.Append("Accept: application/json");
   std::string authHeader = "Authorization: Bearer " + token;
-  headers = curl_slist_append(headers, authHeader.c_str());
+  headers.Append(authHeader.c_str());
 
   // Bounded to a 1-byte FixedBufferSink, not a plain unbounded
   // WriteCallback into a std::string (fixed 2026-09-27, a 58th-pass
@@ -1371,7 +1402,7 @@ void DispatcharrClient::SendTimeshiftHeartbeat(const std::string& channelUuid, c
   FixedBufferSink responseSink{responseBuffer, 1, 0};
   std::string url = BaseUrl() + kTimeshiftPluginRunPath;
   curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.get());
   curl_easy_setopt(curl, CURLOPT_POST, 1L);
   curl_easy_setopt(curl, CURLOPT_POSTFIELDS, bodyStr.c_str());
   curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(bodyStr.size()));
@@ -1393,37 +1424,19 @@ void DispatcharrClient::SendTimeshiftHeartbeat(const std::string& channelUuid, c
     kodi::Log(ADDON_LOG_DEBUG, "pvr.dispatcharr-unofficial: SendTimeshiftHeartbeat: request failed: %s",
               curl_easy_strerror(res));
   }
-  curl_slist_free_all(headers);
-  curl_easy_cleanup(curl);
 }
 
 bool DispatcharrClient::GetRecordings(std::vector<Recording>& out, std::string& error)
 {
-  if (!EnsureAuthenticated(error))
-    return false;
-
   json response;
-  if (!Request("GET", kRecordingsPath, json(), response, error))
+  const json* list = FetchList(kRecordingsPath, "recordings", response, error);
+  if (!list)
     return false;
-
-  // Same truncated-pagination guard as GetChannels() -- see
-  // dispatcharr::IsTruncatedPaginatedResponse()'s own comment.
-  if (IsTruncatedPaginatedResponse(response))
-  {
-    error = "recordings response is paginated with more pages than this addon currently follows";
-    return false;
-  }
-  const json& list = UnwrapListResponse(response);
-  if (!list.is_array())
-  {
-    error = "Unexpected recordings response shape";
-    return false;
-  }
 
   time_t now = time(nullptr);
   out.clear();
-  out.reserve(list.size());
-  for (const auto& item : list)
+  out.reserve(list->size());
+  for (const auto& item : *list)
     out.push_back(ParseRecordingJson(item, now));
   return true;
 }
@@ -1504,10 +1517,7 @@ bool DispatcharrClient::GetRecordingEdl(int recordingId, std::vector<RecordingEd
   if (!EnsureAuthenticated(error, ShortRequestTimeoutMs()))
     return false;
 
-  json body = {
-      {"action", "get_edl"},
-      {"params", {{"recording_id", recordingId}}},
-  };
+  json body = PluginActionBody("get_edl", {{"recording_id", recordingId}});
 
   json response;
   // Same response shape as CallTimeshiftPluginAction()'s own comment
@@ -1716,39 +1726,19 @@ bool DispatcharrClient::ExtendRecording(int recordingId, int extraMinutes, std::
 
 bool DispatcharrClient::GetTimerRules(std::vector<TimerRule>& out, std::string& error)
 {
-  if (!EnsureAuthenticated(error))
-    return false;
-
+  // Confirmed against a live instance: the response is {"rules": [...]}, not a bare array and not the usual DRF
+  // {"results": [...]} wrapper, so "rules" is looked for first, "results" second. The truncation guard is harmless here
+  // in practice (no DRF pagination on this endpoint, confirmed live) but every list goes through it.
   json response;
-  if (!Request("GET", kSeriesRulesPath, json(), response, error))
+  const json* list = FetchList(kSeriesRulesPath, "series-rules", response, error, {"rules", "results"});
+  if (!list)
     return false;
-
-  // Confirmed against a live instance: the response is {"rules": [...]},
-  // not a bare array and not the usual DRF {"results": [...]} wrapper --
-  // dispatcharr::UnwrapListResponse() (JsonFieldUtil.h) checks "rules"
-  // first, "results" second.
-  // Same truncated-pagination guard as GetChannels() -- see
-  // dispatcharr::IsTruncatedPaginatedResponse()'s own comment. Harmless
-  // here in practice (confirmed live this endpoint uses its own
-  // {"rules": [...]} shape, not DRF pagination), but cheap and
-  // consistent to check regardless.
-  if (IsTruncatedPaginatedResponse(response))
-  {
-    error = "series-rules response is paginated with more pages than this addon currently follows";
-    return false;
-  }
-  const json& list = UnwrapListResponse(response, {"rules", "results"});
-  if (!list.is_array())
-  {
-    error = "Unexpected series-rules response shape";
-    return false;
-  }
 
   // The field-mapping logic itself lives in dispatcharr::ParseTimerRuleJson()
   // (TimerRuleParser.{h,cpp}) so it's unit-testable standalone -- see that
   // function's own comment.
   out.clear();
-  for (const auto& item : list)
+  for (const auto& item : *list)
     out.push_back(ParseTimerRuleJson(item));
   return true;
 }
@@ -1947,32 +1937,16 @@ bool DispatcharrClient::DeleteSeriesRule(const std::string& title, const std::st
 
 bool DispatcharrClient::GetRecurringRules(std::vector<RecurringRule>& out, std::string& error)
 {
-  if (!EnsureAuthenticated(error))
-    return false;
-
   json response;
-  if (!Request("GET", kRecurringRulesPath, json(), response, error))
+  const json* list = FetchList(kRecurringRulesPath, "recurring-rules", response, error);
+  if (!list)
     return false;
-
-  // Same truncated-pagination guard as GetChannels() -- see
-  // dispatcharr::IsTruncatedPaginatedResponse()'s own comment.
-  if (IsTruncatedPaginatedResponse(response))
-  {
-    error = "recurring-rules response is paginated with more pages than this addon currently follows";
-    return false;
-  }
-  const json& list = UnwrapListResponse(response);
-  if (!list.is_array())
-  {
-    error = "Unexpected recurring-rules response shape";
-    return false;
-  }
 
   // The field-mapping logic itself lives in dispatcharr::ParseRecurringRuleJson()
   // (TimerRuleParser.{h,cpp}) so it's unit-testable standalone -- see that
   // function's own comment.
   out.clear();
-  for (const auto& item : list)
+  for (const auto& item : *list)
     out.push_back(ParseRecurringRuleJson(item));
   return true;
 }
@@ -2102,30 +2076,17 @@ bool DispatcharrClient::FindCoreSettingsRow(const std::string& key, int& idOut, 
   if (!GetReusableAnswer(kCoreSettingsPath, m_coreSettingsAnswer, response, error, reuseRecentAnswer))
     return false;
 
-  // Confirmed against a live instance: a bare array, not {"results": [...]}
-  // -- but tolerate that wrapper too, matching this client's usual
-  // defensive style for list endpoints (see GetChannels()'s own comment).
-  // Same truncated-pagination guard as GetChannels() -- see
-  // dispatcharr::IsTruncatedPaginatedResponse()'s own comment. Harmless
-  // here in practice (confirmed live this endpoint returns a bare
-  // array), but cheap and consistent to check regardless.
-  if (IsTruncatedPaginatedResponse(response))
-  {
-    error = "/api/core/settings/ response is paginated with more pages than this addon currently follows";
+  // Confirmed against a live instance: a bare array. The same check as FetchList()'s (which this cannot use: the answer
+  // may be a reused one, see GetReusableAnswer()); the truncation guard is harmless here in practice.
+  const json* list = CheckedListResponse(response, "/api/core/settings/", error);
+  if (!list)
     return false;
-  }
-  const json& list = UnwrapListResponse(response);
-  if (!list.is_array())
-  {
-    error = "Unexpected /api/core/settings/ response shape";
-    return false;
-  }
 
   // The per-row matching itself lives in dispatcharr::FindSettingsRowByKey()
   // (JsonFieldUtil.h) so it's unit-testable standalone -- see that
   // function's own comment, including why valueWasObjectOut matters
   // beyond this function's own read-only callers.
-  SettingsRowMatch match = FindSettingsRowByKey(list, key);
+  SettingsRowMatch match = FindSettingsRowByKey(*list, key);
   if (!match.found)
   {
     error = "Dispatcharr has no " + key + " row in /api/core/settings/";
@@ -2346,17 +2307,6 @@ bool DispatcharrClient::IsCatchupEnabledForCurrentUser(bool& enabledOut, std::st
   return true;
 }
 
-bool DispatcharrClient::ComputeKnownZoneOffsetMinutes(const std::string& ianaZoneName, time_t nowUtc,
-                                                      int& offsetMinutesOut, bool applyZoneRuleChanges)
-{
-  // Delegates to the free function in TimeZoneUtil.{h,cpp} -- pulled out
-  // specifically so this logic (zero Kodi/curl dependency) is unit-testable
-  // standalone; see tests/test_timezone_util.cpp. This static method stays
-  // as the public entry point since PVRDispatcharr's constructor already
-  // calls it via this exact name.
-  return dispatcharr::ComputeKnownZoneOffsetMinutes(ianaZoneName, nowUtc, offsetMinutesOut, applyZoneRuleChanges);
-}
-
 void* DispatcharrClient::AppendApiKeyHeaderIfPresent(void* headers, const std::string& apiKey)
 {
   if (apiKey.empty())
@@ -2373,23 +2323,38 @@ int XferInfoCallback(void* clientp, curl_off_t, curl_off_t, curl_off_t, curl_off
 }
 } // namespace
 
+DispatcharrClient::HeadResult DispatcharrClient::Head(const std::string& url, long timeoutMs, const std::string& apiKey)
+{
+  HeadResult result;
+  CurlEasyHandle curl;
+  if (!curl)
+    return result;
+  CurlHeaderList headers(AppendApiKeyHeaderIfPresent(nullptr, apiKey));
+  curl_easy_setopt(curl.get(), CURLOPT_URL, url.c_str());
+  if (headers.get())
+    curl_easy_setopt(curl.get(), CURLOPT_HTTPHEADER, headers.get());
+  curl_easy_setopt(curl.get(), CURLOPT_NOBODY, 1L);
+  ApplyStandardCurlOptions(curl.get(), GetCurlShare());
+  // Both bounds: without the connect one, a port that never answers waits out the whole request bound only because
+  // it happens to be the shorter one (the in-progress keep-alive had no connect bound until 2026-11-26).
+  curl_easy_setopt(curl.get(), CURLOPT_TIMEOUT_MS, timeoutMs);
+  curl_easy_setopt(curl.get(), CURLOPT_CONNECTTIMEOUT_MS, timeoutMs);
+  result.started = true;
+  result.curlCode = static_cast<int>(curl_easy_perform(curl.get()));
+  curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &result.httpCode);
+  return result;
+}
+
 bool DispatcharrClient::ProbeTimeshiftFileServer(const std::string& url)
 {
-  CURL* curl = curl_easy_init();
-  if (!curl)
-    return true;
   // Headers only: a reachable file server answers 404 to the bare channel prefix and the body is of no interest.
-  curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-  curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
-  ApplyStandardCurlOptions(curl, GetCurlShare());
   // The short bound, like the other calls a viewer is made to wait for (RequestTimeout.h): a port nothing answers on
   // must not cost the whole configured timeout.
-  curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, ShortRequestTimeoutMs());
-  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, ShortRequestTimeoutMs());
-  const CURLcode res = curl_easy_perform(curl);
-  long httpCode = 0;
-  curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
-  curl_easy_cleanup(curl);
+  const HeadResult head = Head(url, ShortRequestTimeoutMs());
+  if (!head.started)
+    return true;
+  const CURLcode res = static_cast<CURLcode>(head.curlCode);
+  const long httpCode = head.httpCode;
   if (res == CURLE_ABORTED_BY_CALLBACK)
     return true;
   const bool reachable = IsTimeshiftFileServerReachable(res == CURLE_OK, httpCode);
@@ -2417,9 +2382,9 @@ void DispatcharrClient::ApplyStandardCurlOptions(void* curlPtr, void* share) con
   curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
 }
 
-bool DispatcharrClient::FetchRawInProgressPlaylist(int recordingId, const std::string& playlistUrl,
-                                                   std::string& playlistText, std::string& error, bool* wasNotFoundOut,
-                                                   long* httpStatusOut, long timeoutMsOverride)
+bool DispatcharrClient::FetchRawInProgressPlaylist(const std::string& playlistUrl, std::string& playlistText,
+                                                   std::string& error, bool* wasNotFoundOut, long* httpStatusOut,
+                                                   long timeoutMsOverride)
 {
   if (wasNotFoundOut)
     *wasNotFoundOut = false;
@@ -2645,26 +2610,15 @@ void DispatcharrClient::MaybeSendInProgressHlsKeepAlive()
     m_inProgressRecordingStream.nextHlsKeepAliveAt = NextHlsKeepAliveDueAt(now, HlsKeepAliveOutcome::kRetryLater);
   }
 
-  CURL* curl = curl_easy_init();
-  if (!curl)
-    return;
-
-  struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, GetApiKey()));
   // HEAD, like ProbeSegmentByteSize()'s own probe of the same URL space --
   // see HlsViewerKeepAlive.h for why that's enough to refresh the
   // server's viewer key without downloading a segment.
-  curl_easy_setopt(curl, CURLOPT_URL, segmentUrl.c_str());
-  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-  curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
-  ApplyStandardCurlOptions(curl, GetCurlShare());
   // The stream has segments (checked above), so this is steady state: see ShortRequestTimeoutMs().
-  curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, ShortRequestTimeoutMs());
-
-  CURLcode res = curl_easy_perform(curl);
-  long httpCode = 0;
-  curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
-  curl_slist_free_all(headers);
-  curl_easy_cleanup(curl);
+  const HeadResult head = Head(segmentUrl, ShortRequestTimeoutMs(), GetApiKey());
+  if (!head.started)
+    return;
+  const CURLcode res = static_cast<CURLcode>(head.curlCode);
+  const long httpCode = head.httpCode;
 
   HlsKeepAliveOutcome outcome = ClassifyHlsKeepAliveResponse(res == CURLE_OK, httpCode);
   // Scheduled from when the request finished, not from `now` above -- the
@@ -2836,8 +2790,8 @@ bool DispatcharrClient::RefreshInProgressRecordingManifest(bool force, std::stri
   std::string playlistText;
   bool playlistWasNotFound = false;
   long playlistHttpStatus = 0;
-  const bool playlistFetched = FetchRawInProgressPlaylist(recordingId, playlistUrl, playlistText, error,
-                                                          &playlistWasNotFound, &playlistHttpStatus, requestTimeoutMs);
+  const bool playlistFetched = FetchRawInProgressPlaylist(playlistUrl, playlistText, error, &playlistWasNotFound,
+                                                          &playlistHttpStatus, requestTimeoutMs);
   stateLock.lock();
   if (!stillSameStream())
   {
@@ -3036,14 +2990,8 @@ bool DispatcharrClient::RefreshInProgressRecordingManifest(bool force, std::stri
     }
   }
   size_t mergedCount = CountMergeableSegments(probedSizes, gaveUpOnLeadingSegment);
-  size_t failedProbeCount = 0;
-  // Over the whole pending list, including entries this refresh never probed: `finished` below must not go true
-  // while any segment is still unmerged.
-  for (size_t i = mergedCount; i < probedSizes.size(); ++i)
-  {
-    if (probedSizes[i] <= 0)
-      ++failedProbeCount;
-  }
+  // Including entries this refresh never probed: see CountUnsizedAfterMerge().
+  const size_t failedProbeCount = CountUnsizedAfterMerge(probedSizes, mergedCount);
   // The first segment that could not be sized, behind ones that could, is the leading one of the next refresh:
   // arm the tracker for it now, so that refresh probes it alone instead of the whole tail again.
   {
@@ -4343,10 +4291,7 @@ bool DispatcharrClient::RequestLiveManifestAction(const std::string& channelUuid
   // the stale token.
   if (!accessToken.empty())
     params["access_token"] = accessToken;
-  json body = {
-      {"action", "get_live_manifest"},
-      {"params", params},
-  };
+  json body = PluginActionBody("get_live_manifest", std::move(params));
   return RequestPluginRun(kTimeshiftPluginRunPath, body, responseOut, error, httpStatusOut, requestTimeoutMs);
 }
 
@@ -4381,6 +4326,20 @@ bool DispatcharrClient::FetchLiveManifestRoute(const std::string& url, const std
   return false;
 }
 
+void DispatcharrClient::ResetLiveTimeshiftState()
+{
+  std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
+  m_liveTimeshiftStream = LiveTimeshiftStreamState();
+  ++m_liveSession;
+}
+
+void DispatcharrClient::AbandonLiveTimeshiftOpen(const std::string& channelUuid, const std::string& viewerId)
+{
+  std::string stopError;
+  StopTimeshiftBuffer(channelUuid, viewerId, LiveTimeshiftAccessToken(), stopError);
+  ResetLiveTimeshiftState();
+}
+
 bool DispatcharrClient::OpenLiveTimeshiftStream(const std::string& channelUuid, std::string& error)
 {
   // Unlike OpenInProgressRecordingStream() (which already calls its own
@@ -4408,11 +4367,7 @@ bool DispatcharrClient::OpenLiveTimeshiftStream(const std::string& channelUuid, 
   // (See the trim step further down: repopulating from everything the
   // buffer currently holds is an intermediate state, not the final local
   // address space this method leaves in place.)
-  {
-    std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
-    m_liveTimeshiftStream = LiveTimeshiftStreamState();
-    ++m_liveSession;
-  }
+  ResetLiveTimeshiftState();
 
   // Deliberately does NOT stop a buffer already running for this channel
   // before starting/reattaching -- see docs/TIMESHIFT.md's "Concurrent
@@ -4534,15 +4489,9 @@ bool DispatcharrClient::OpenLiveTimeshiftStream(const std::string& channelUuid, 
     // still cleans up, since either could genuinely have left a
     // registration behind server-side.
     if (!lastAttemptRetryable)
-    {
-      std::string stopError;
-      StopTimeshiftBuffer(channelUuid, viewerId, LiveTimeshiftAccessToken(), stopError);
-    }
-    {
-      std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
-      m_liveTimeshiftStream = LiveTimeshiftStreamState();
-      ++m_liveSession;
-    }
+      AbandonLiveTimeshiftOpen(channelUuid, viewerId);
+    else
+      ResetLiveTimeshiftState();
     return false;
   }
 
@@ -4641,13 +4590,7 @@ bool DispatcharrClient::OpenLiveTimeshiftStream(const std::string& channelUuid, 
     // for a cold start that never actually succeeds. Harmless in the
     // `fatal` case above (the plugin has already torn the buffer down
     // itself and this just gets back a "no buffer was running" reply).
-    std::string stopError;
-    StopTimeshiftBuffer(channelUuid, viewerId, LiveTimeshiftAccessToken(), stopError);
-    {
-      std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
-      m_liveTimeshiftStream = LiveTimeshiftStreamState();
-      ++m_liveSession;
-    }
+    AbandonLiveTimeshiftOpen(channelUuid, viewerId);
     return false;
   }
 
@@ -4670,13 +4613,7 @@ bool DispatcharrClient::OpenLiveTimeshiftStream(const std::string& channelUuid, 
       kodi::QueueNotification(QUEUE_ERROR, "", error);
       // Same cleanup as a cold start that never produced a manifest: the viewer registered above must not keep the
       // buffer (and a provider slot) running until the plugin's reaper notices.
-      std::string stopError;
-      StopTimeshiftBuffer(channelUuid, viewerId, LiveTimeshiftAccessToken(), stopError);
-      {
-        std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
-        m_liveTimeshiftStream = LiveTimeshiftStreamState();
-        ++m_liveSession;
-      }
+      AbandonLiveTimeshiftOpen(channelUuid, viewerId);
       return false;
     }
   }
@@ -5589,23 +5526,16 @@ bool DispatcharrClient::SendLiveTimeshiftKeepAlive(bool forTailWait)
                                       m_liveTimeshiftStream.accessToken, m_liveTimeshiftStream.viewerId, true);
   }
 
-  CURL* curl = curl_easy_init();
-  if (!curl)
-    return false;
-  curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-  curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
-  ApplyStandardCurlOptions(curl, GetCurlShare());
   // Its own bound, no longer than the short one: this runs on the thread GetStreamTimes() or Kodi's demuxer read is
   // waiting on (kTimeshiftKeepAliveTimeout).
   const long timeoutMs = std::min<long>(
       ShortRequestTimeoutMs(),
       static_cast<long>(std::chrono::duration_cast<std::chrono::milliseconds>(kTimeshiftKeepAliveTimeout).count()));
-  curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, timeoutMs);
-  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, timeoutMs);
-  const CURLcode res = curl_easy_perform(curl);
-  long httpCode = 0;
-  curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
-  curl_easy_cleanup(curl);
+  const HeadResult head = Head(url, timeoutMs);
+  if (!head.started)
+    return false;
+  const CURLcode res = static_cast<CURLcode>(head.curlCode);
+  const long httpCode = head.httpCode;
   const bool answered = IsTimeshiftKeepAliveAnswered(res == CURLE_OK, httpCode);
   kodi::Log(ADDON_LOG_DEBUG,
             "pvr.dispatcharr-unofficial: MaybeSendLiveTimeshiftKeepAlive: %s -> curlResult=%d httpCode=%ld%s",
