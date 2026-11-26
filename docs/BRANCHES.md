@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`1b14519`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`b189daf`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -273,6 +273,8 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `6d1c6fd` | `0076486` (by hand: the same two sentences) | The two request savings' Kodi 21.3 live check |
 | `7eba217` | `2ebcbe8` (by hand: `OPEN_ITEMS.md`'s wording, against `Omega`'s own entries) | References to closed items dropped from the open refactor entries |
 | `1b14519` | `6c52615` (`git cherry-pick -x`, without [skip ci]; by hand: the three `DispatcharrClient.cpp` call sites use `Omega`'s one in-progress stream, `ip_far_poll` drives the single-stream API, `OPEN_ITEMS.md`'s counts) | An in-progress recording is refreshed every 5 s when the reader is far behind its tail (`ChooseInProgressRefreshInterval()`); checked on Kodi 21.3 |
+| `a2fd793` | not ported: the Kodi 21.3 paragraph it adds to the closed entry came from `Omega`'s `6c52615`; the rest is this file | The refresh-interval port's log and its Kodi 21 live check |
+| `b189daf` | `e6e8813` (`git cherry-pick -x`, without [skip ci]; by hand: `OPEN_ITEMS.md`'s counts and a "Ported to `Omega`" note) | `timeshift_buffer` 0.8.20: the token check's state read seeds the heartbeat's compare-and-set, the configuration is read only when a restart or switch needs it, and the Redis clock is re-synced every 5 s per process (a poll 7 round trips to 3, a segment read 4 to 2) |
 
 ## Dependencies that differ by Kodi release
 
