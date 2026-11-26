@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**14 open, 475 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**14 open, 476 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -15,14 +15,17 @@ confirmed. The open ones came from:
 - One upstream note on Kodi from the 2026-11-16 live check of the settings re-delivery: a GUI deadlock after a PVR
   client restart.
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
+- One from the 2026-11-26 review of the `timeshift_buffer` structural refactor: the file server's traceback for a
+  request target it cannot parse.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Five from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
+- Four from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
   against the code), in a section of their own at the end of the list; nine more (the three CI test-speed items, the
   `recording_edl` scrub, four low-risk addon items and a negligible leak) were fixed the same day, and the startup's
   repeated reads, the recording refresh's second recordings fetch and the buffer plugin's rebuilt manifest
   on 2026-11-24, the in-progress recording's refresh interval far behind its tail on 2026-11-25, and the buffer
-  plugin's repeated Redis reads and the pure-logic modules' structural refactors on 2026-11-26.
+  plugin's repeated Redis reads and its structural refactors, and the pure-logic modules' structural refactors, on
+  2026-11-26.
 
 Nothing is left from the 2026-10-18 read-only audit of the whole project (28 findings), from the 2026-10-23 sweep
 (five read-only reviews by area, 17 findings, the last fixed on 2026-11-04), from the 2026-10-24 sweep
@@ -40,15 +43,15 @@ two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding'
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 1 |
-| Open: Fix known, not yet done | 0 |
+| Open: Fix known, not yet done | 1 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 0 |
 | Open: Release, CI and manual testing | 1 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 5 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 419 |
+| Open: Refactoring and optimization | 4 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 420 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -104,7 +107,15 @@ own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparin
 
 ### Fix known, not yet done
 
-None open.
+#### `timeshift_buffer`'s file server logs a traceback, and answers nothing, for a request target `urlparse()` rejects
+
+**Opened 2026-11-26, from the review of the `timeshift_buffer` structural refactor; LOW.** A request line such as
+`GET http://[x/live.m3u8 HTTP/1.0` (an absolute-form target with an unbalanced bracket) reaches the handler as
+written, and `urlparse()` raises "Invalid IPv6 URL". The manifest route takes that for "not this route", then the path
+resolution raises, and `handle_error()` logs the whole traceback at error level with no response sent. Anyone who can
+reach the port, with no token, can add a traceback to Dispatcharr's log per request. The behaviour predates the
+refactor (checked on Python 3.12). Fix: answer 400 for a target `_parse_request_url()` cannot parse, before the token
+check, and log it at debug; a handler test with that request line.
 
 ### Architectural / concurrency
 
@@ -265,7 +276,7 @@ Proposals, not bugs, from the 2026-11-22 refactoring and optimization sweep: fiv
 (DispatcharrClient; PVRDispatcharr and WebSocketClient; the other `src/` modules and the Catch2 suite;
 `timeshift_buffer`; `recording_edl`, `tools/`, the glue harness's scaffolding, CI and the addon metadata), each
 proposal checked against the code before it was filed. The low-risk entries that needed no live check are all fixed;
-what is left is one lead on the file server's connections that needs a capture first, then four grouping the
+what is left is one lead on the file server's connections that needs a capture first, then three grouping the
 structural, behaviour-preserving refactors by area. Measurements are from out-of-tree builds on one Linux machine.
 Considered and rejected there: a pool of reused curl handles for short requests (a free list of easy handles each
 keeping its own connection cache, outside the shared cache that crashed: 0.15 ms saved per request on loopback, medium
@@ -327,21 +338,6 @@ on both branches close together.
 - `WebSocketClient::ReceiveTextMessage()` repeats the mid-frame read-and-map-timeout block four times.
 - One floor-mod-by-86400 is still written out by hand in `PVRDispatcharr::ComputeRecurringRuleFields()` (the UTC
   time of day of the start): `SecondsIntoUtcDay()` (`TimeUtil.h`, 2026-11-26).
-
-#### Structural refactors in `timeshift_buffer`
-
-**Opened 2026-11-22; mostly tested side.** The plugin is identical on both branches. Done on 2026-11-24, in the
-plugin's 0.8.20: one defaults table and resolver (`_SETTING_SPECS`, `_setting()`, which `Plugin.fields` reads too)
-and the start lock as a context manager (`_start_lock()`, released before the deferred removals);
-`docs/TEST_COVERAGE.md` has how they were checked. Still open:
-- Three parsers of `/proc/<pid>/stat` and three copies of the "is this pid still ours" check; `_is_stopped()` opens
-  the file itself, outside the tests' `_read_proc_pid_stat()` stub.
-- `_reaper_loop()` carries its own leader election and a hand-rolled log throttle beside `_LogThrottle`: extract the
-  election as a testable function, keeping the per-tick settings read that 0.8.20 added.
-- The request URL is parsed up to five times per request and the token expression is repeated three times.
-- Small CAS-helper duplications (`raw` fallback, the no-script fallbacks, the "not stopping and same instance" guard
-  opening five closures, which differ deliberately and need a table test if unified).
-- Test runtime: 35-42 s, 15 s of it three wall-clock deadline tests; separate processes per file would halve it.
 
 #### Structural refactors in CI, `tools/` and the glue harness
 

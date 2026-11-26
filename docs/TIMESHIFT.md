@@ -1869,7 +1869,7 @@ longer than the idle timeout while its segment reads keep working is pruned from
 `stop_buffer` then finds the list empty and ends the buffer under it. "Plain HTTP GETs that carry no `viewer_id`" was a
 choice of the URL, not a limit of HTTP: `ReadLiveTimeshiftStream()` now appends `&viewer_id=<id>` to each segment URL
 (`BuildTimeshiftSegmentUrl()`, `PluginUrlUtil.h`), and the file server's `_touch_heartbeat()` passes it to the same
-`_apply_heartbeat()` the `heartbeat` action uses (`_viewer_id_from_request_path()`; ids longer than 128 characters are
+`_apply_heartbeat()` the `heartbeat` action uses (`_viewer_id_from_query()`; ids longer than 128 characters are
 ignored). `_apply_read_heartbeat()` adds two limits from the branch's review, since a read needs only the buffer's URL
 token where the action needs a Dispatcharr login: a read whose token names a buffer replaced since it was authorized
 writes nothing (the check the action makes inside its atomic update), and reads add a new viewer only while fewer than

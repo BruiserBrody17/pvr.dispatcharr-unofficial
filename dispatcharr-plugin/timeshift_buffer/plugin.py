@@ -258,6 +258,13 @@ def _set_buffer_state(channel_uuid, state):
     _redis().set(_buffer_key(channel_uuid), json.dumps(state), ex=_BUFFER_STATE_TTL)
 
 
+def _expected_text(state) -> str:
+    """The text a compare-and-set or compare-and-delete expects Redis to still hold for `state`: what it was read as
+    (_BufferState.raw), else its serialisation, for a plain dict that was never read from Redis."""
+    expected = getattr(state, "raw", None)
+    return expected if expected is not None else json.dumps(state)
+
+
 # Sets a key only if it still holds exactly the text the caller read -- the one
 # atomic step an optimistic read-modify-write needs.
 _CAS_SCRIPT = """
@@ -341,9 +348,7 @@ def _update_buffer_state(channel_uuid, mutate, initial=None):
             state = _get_buffer_state(channel_uuid)
         if state is None:
             return "absent", None
-        expected = getattr(state, "raw", None)
-        if expected is None:
-            expected = json.dumps(state)
+        expected = _expected_text(state)
         updated = mutate(state)
         if updated is None:
             return "declined", None
@@ -424,10 +429,7 @@ def _delete_buffer_state_if_instance(channel_uuid, instance) -> str:
             return "absent"
         if not _same_buffer_instance(current, instance):
             return "replaced"
-        expected = getattr(current, "raw", None)
-        if expected is None:
-            expected = json.dumps(current)
-        if _compare_and_delete_buffer_state(channel_uuid, expected):
+        if _compare_and_delete_buffer_state(channel_uuid, _expected_text(current)):
             return "deleted"
     return "contended"
 
@@ -512,7 +514,6 @@ def _acquire_start_buffer_lock(channel_uuid: str) -> str | None:
     return None
 
 
-# Deletes the lock only while it still holds the caller's own token.
 def _is_redis_response_error(exc: BaseException) -> bool:
     """Whether `exc` is redis-py's ResponseError or a subclass of it. The reply a Redis with an ACL that
     withholds scripting gives is "NOPERM", which redis-py raises as NoPermissionError, a SUBCLASS of
@@ -522,6 +523,26 @@ def _is_redis_response_error(exc: BaseException) -> bool:
     return any(cls.__name__ == "ResponseError" for cls in type(exc).__mro__)
 
 
+_SCRIPT_REFUSED = object()
+
+
+def _eval_unless_refused(client, script, *args):
+    """`client.eval(script, *args)`, or _SCRIPT_REFUSED when the script cannot run here: a client without `eval`, or
+    a Redis that refuses scripts (a ResponseError, _is_redis_response_error()). Any other error propagates. For the
+    start lock's release and renewal, which then fall back to a plain read and compare. The state's compare-and-set
+    and compare-and-delete do not use it: they call `eval` without that check, and each logs its own refusal once."""
+    eval_fn = getattr(client, "eval", None)
+    if eval_fn is None:
+        return _SCRIPT_REFUSED
+    try:
+        return eval_fn(script, *args)
+    except Exception as exc:
+        if not _is_redis_response_error(exc):
+            raise
+        return _SCRIPT_REFUSED
+
+
+# Deletes the lock only while it still holds the caller's own token.
 _RELEASE_LOCK_SCRIPT = """
 if redis.call('GET', KEYS[1]) == ARGV[1] then
   return redis.call('DEL', KEYS[1])
@@ -535,7 +556,7 @@ def _start_lock(channel_uuid: str):
     """Holds the start lock of `channel_uuid` (or _START_SLOT_LOCK_ID) while the block runs and gives its token, or
     None when another holder has it, for the block to answer that. Released on the way out, whatever happens; nested
     inside _deferred_removals(), the release comes before the deferred removals. Written out as acquire, try and
-    finally six times until 0.8.20 (docs/OPEN_ITEMS.md, "Structural refactors in `timeshift_buffer`")."""
+    finally six times until 0.8.20 (docs/CLOSED_ITEMS.md, "Structural refactors in `timeshift_buffer`")."""
     token = _acquire_start_buffer_lock(channel_uuid)
     try:
         yield token
@@ -556,18 +577,10 @@ def _release_start_buffer_lock(channel_uuid: str, token: str) -> None:
     # Atomic where this Redis allows scripts: the GET-then-DEL below left a window in which the lock
     # could expire and be taken by the next caller between the two, and the DEL then removed THEIR lock
     # (found by the 2026-10-04 seventh hardening sweep; it needs the hold to reach the full 30 s TTL).
-    eval_fn = getattr(client, "eval", None)
-    if eval_fn is not None:
-        try:
-            eval_fn(_RELEASE_LOCK_SCRIPT, 1, key, token)
-            return
-        except Exception as exc:
-            if not _is_redis_response_error(exc):
-                raise
-            # This Redis refuses scripts: fall through to the plain compare-then-delete.
-    current = client.get(key)
-    current_str = current.decode() if isinstance(current, bytes) else current
-    if current_str == token:
+    if _eval_unless_refused(client, _RELEASE_LOCK_SCRIPT, 1, key, token) is not _SCRIPT_REFUSED:
+        return
+    # This Redis refuses scripts: the plain compare-then-delete.
+    if _decode_token(client.get(key)) == token:
         client.delete(key)
 
 
@@ -590,17 +603,11 @@ def _renew_start_buffer_lock(channel_uuid: str, token: str) -> bool:
     nobody holding it now, counts as lost: a whole start may have come and gone meanwhile."""
     client = _redis()
     key = _start_buffer_lock_key(channel_uuid)
-    eval_fn = getattr(client, "eval", None)
-    if eval_fn is not None:
-        try:
-            return bool(eval_fn(_RENEW_LOCK_SCRIPT, 1, key, token, _START_BUFFER_LOCK_TTL))
-        except Exception as exc:
-            if not _is_redis_response_error(exc):
-                raise
-            # This Redis refuses scripts: the same two-step fallback as the release, with the same narrow window.
-    current = client.get(key)
-    current_str = current.decode() if isinstance(current, bytes) else current
-    if current_str != token:
+    renewed = _eval_unless_refused(client, _RENEW_LOCK_SCRIPT, 1, key, token, _START_BUFFER_LOCK_TTL)
+    if renewed is not _SCRIPT_REFUSED:
+        return bool(renewed)
+    # This Redis refuses scripts: the same two-step fallback as the release, with the same narrow window.
+    if _decode_token(client.get(key)) != token:
         return False
     client.expire(key, _START_BUFFER_LOCK_TTL)
     return True
@@ -714,18 +721,27 @@ _http_server_storage_path = None
 _http_server_lock = threading.RLock()
 
 
-def _resolve_request_path(request_path: str, storage_path: str):
+def _parse_request_url(request_path: str):
+    """(path, query) of a file-server request's raw path (a handler's own self.path): the path percent-decoded, the
+    query as parse_qs() gives it. Raises ValueError where urlparse() does: an unbalanced bracket in what the target
+    names as a host, which an absolute-form request line ("GET http://[x/... HTTP/1.0") delivers as written (a leading
+    "//[" too, on a Python whose parse_request() lacks the open-redirect fix that collapses it to one "/"). The
+    handler parses each request once (_BufferRequestHandler._request_url())."""
+    parsed = urlparse(request_path)
+    return unquote(parsed.path), parse_qs(parsed.query)
+
+
+def _resolve_url_path(raw: str, storage_path: str):
     """Pure logic pulled out of _BufferRequestHandler._resolve_path
     specifically so it's unit-testable without a real HTTP request/server
-    (see ../tests/test_timeshift_buffer.py) -- resolves a raw HTTP request
-    path (a handler's own self.path) against storage_path, returning
+    (see ../tests/test_timeshift_buffer.py) -- resolves a request's
+    percent-decoded path (_parse_request_url()) against storage_path, returning
     (channel_uuid, resolved_filesystem_path), or (None, None) if the
     request doesn't map to a real location under storage_path.
 
     Manual traversal guard even though .resolve() below would also catch
     it -- fail fast and obviously rather than relying solely on path
     resolution semantics for something serving network requests."""
-    raw = unquote(urlparse(request_path).path)
     # A percent-encoded null byte (e.g. "%00") decodes to a literal "\x00"
     # here, which Path(...).resolve() below raises an uncaught ValueError
     # on -- found via a project-wide review, confirmed by reproduction
@@ -795,15 +811,13 @@ def _redact_token_query_param(text: str) -> str:
 _MAX_REQUEST_VIEWER_ID_LENGTH = 128
 
 
-def _viewer_id_from_request_path(request_path: str):
-    """The `viewer_id` query param of a file-server request, or None when there is none or it is not usable (empty,
-    longer than _MAX_REQUEST_VIEWER_ID_LENGTH). A read that carries one refreshes that viewer's own heartbeat
-    (_touch_heartbeat()), so a viewer whose API heartbeats fail while its segment reads work stays listed, and
-    stop_buffer from another viewer does not find an empty list and end the buffer under it (0.8.17)."""
-    try:
-        values = parse_qs(urlparse(request_path).query).get("viewer_id")
-    except ValueError:
-        return None
+def _viewer_id_from_query(query: dict):
+    """The `viewer_id` query param of a file-server request (its query as _parse_request_url() gives it), or None when
+    there is none or it is not usable (empty, longer than _MAX_REQUEST_VIEWER_ID_LENGTH). A read that carries one
+    refreshes that viewer's own heartbeat (_touch_heartbeat()), so a viewer whose API heartbeats fail while its segment
+    reads work stays listed, and stop_buffer from another viewer does not find an empty list and end the buffer under
+    it (0.8.17)."""
+    values = query.get("viewer_id")
     if not values:
         return None
     viewer_id = _resolve_viewer_id({"viewer_id": values[0]})
@@ -1086,10 +1100,35 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
         if logger:
             logger.debug("timeshift_buffer http: %s", _redact_token_query_param(fmt % args))
 
+    # (self.path, _parse_request_url(self.path)) for the request being handled.
+    _parsed_url = None
+
+    def _request_url(self):
+        """(path, query) of this request (_parse_request_url()), parsed once however many of the methods below read
+        it. Keyed by self.path, which parse_request() sets anew for every request a connection carries. A path
+        urlparse() rejects raises ValueError at every call, and each caller keeps its own answer to that: the
+        manifest route and the viewer id take it for "none", the path resolution lets it propagate."""
+        cached = self._parsed_url
+        if cached is None or cached[0] != self.path:
+            cached = self._parsed_url = (self.path, _parse_request_url(self.path))
+        return cached[1]
+
+    def _request_token(self):
+        """The request's `token` query param (the first one), or None."""
+        return self._request_url()[1].get("token", [None])[0]
+
+    def _request_viewer_id(self):
+        """_viewer_id_from_query() of the request, None for a path urlparse() rejects."""
+        try:
+            query = self._request_url()[1]
+        except ValueError:
+            return None
+        return _viewer_id_from_query(query)
+
     def _resolve_path(self):
         """Returns (channel_uuid, filesystem_path), or (None, None) if the
         request doesn't map to a real file under storage_path."""
-        return _resolve_request_path(self.path, self.server.storage_path)
+        return _resolve_url_path(self._request_url()[0], self.server.storage_path)
 
     def _touch_heartbeat(self, channel_uuid, state=None):
         # Every successful fetch (playlist or segment) counts as "someone's
@@ -1109,8 +1148,8 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
         #
         # `state` is what the token check read; the write tries it first instead of reading it again
         # (_update_buffer_state()'s `initial`).
-        viewer_id = _viewer_id_from_request_path(self.path)
-        token = parse_qs(urlparse(self.path).query).get("token", [None])[0]
+        viewer_id = self._request_viewer_id()
+        token = self._request_token()
         try:
             _update_buffer_state(
                 channel_uuid,
@@ -1171,7 +1210,7 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
         expected = state.get("access_token") if state else None
         if not expected:
             return None
-        provided = parse_qs(urlparse(self.path).query).get("token", [None])[0]
+        provided = self._request_token()
         if provided is None:
             return None
         # secrets.compare_digest() only accepts bytes-like objects or
@@ -1239,7 +1278,7 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
         """The channel uuid when this request names a buffer's manifest route (_MANIFEST_ROUTE_NAME), else None. Only
         the canonical form of the uuid, the one the buffer's state and directory are keyed by."""
         try:
-            parts = unquote(urlparse(self.path).path).strip("/").split("/")
+            parts = self._request_url()[0].strip("/").split("/")
         except ValueError:
             return None
         if len(parts) != 2 or parts[1] != _MANIFEST_ROUTE_NAME or not _is_canonical_uuid(parts[0]):
@@ -1251,13 +1290,13 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
         if state is None:
             return
         logger = getattr(self.server, "plugin_logger", None) or logging.getLogger(__name__)
-        token = parse_qs(urlparse(self.path).query).get("token", [None])[0]
+        token = self._request_token()
         try:
             # The settings are read from Redis only if this poll decides a restart or a stream switch: a steady poll
             # never reads them (_settings_of()).
             answer = Plugin._answer_live_manifest_poll(
                 channel_uuid,
-                _viewer_id_from_request_path(self.path),
+                self._request_viewer_id(),
                 token,
                 _read_once(_route_settings),
                 logger,
@@ -1924,7 +1963,7 @@ def _str_setting(settings_dict: dict, key: str, default: str) -> str:
 _DEFAULT_INTERNAL_BASE_URL = "http://127.0.0.1:9191"
 
 # Every setting this plugin reads with a default and, for a number, a range: (kind, default, minimum, maximum). The one
-# copy of each, read by _setting() and by Plugin.fields (docs/OPEN_ITEMS.md, "Structural refactors in
+# copy of each, read by _setting() and by Plugin.fields (docs/CLOSED_ITEMS.md, "Structural refactors in
 # `timeshift_buffer`"); a default or range used to be written out again at each of about twenty call sites.
 _SETTING_SPECS = {
     "storage_path": ("str", "/data/timeshift", None, None),
@@ -2645,7 +2684,7 @@ def _restart_without_audio_map_locked(
     channel_uuid, lock_token, state, settings_dict, logger, continue_playlist=False
 ) -> bool:
     current = _get_buffer_state(channel_uuid)
-    if not current or current.get("stopping") or not _same_buffer_instance(current, state):
+    if not current or not _still_running_instance(current, state):
         return False
     if current.get("restarted_without_audio_map") or not current.get("audio_map"):
         return False
@@ -2710,11 +2749,8 @@ _OVERLAP_SECONDS = 1.5
 
 def _is_stopped(pid) -> bool:
     """Whether the process is stopped by a signal (state T in /proc/<pid>/stat); False when that cannot be read."""
-    try:
-        with open(f"/proc/{pid}/stat") as f:
-            return f.read().rsplit(")", 1)[1].split()[0] == "T"
-    except (OSError, IndexError):
-        return False
+    stat_text = _read_proc_pid_stat(pid)
+    return stat_text is not None and _parse_proc_pid_stat(stat_text)[0] == "T"
 
 
 def _signal_tracked_ffmpeg(state: dict, sig) -> bool:
@@ -2723,11 +2759,8 @@ def _signal_tracked_ffmpeg(state: dict, sig) -> bool:
     pid = state.get("pid")
     if not pid:
         return False
-    ticks = state.get("pid_start_ticks")
-    if ticks is not None:
-        actual = _proc_start_ticks(pid)
-        if actual is not None and actual != ticks:
-            return False
+    if _pid_taken_by_another_process(pid, state.get("pid_start_ticks")):
+        return False
     try:
         os.killpg(pid, sig)
     except OSError:
@@ -2771,7 +2804,7 @@ def _restart_ffmpeg_locked(
     # ffmpeg, and another viewer's poll in that window would otherwise tear the buffer down as failed
     # (_restart_in_progress()).
     def mark(fresh):
-        if fresh.get("stopping") or not _same_buffer_instance(fresh, current):
+        if not _still_running_instance(fresh, current):
             return None
         fresh["restarting_since"] = _shared_now()
         return fresh
@@ -2886,7 +2919,7 @@ def _restart_ffmpeg_locked(
         )
 
     def adopt(fresh):
-        if fresh.get("stopping") or not _same_buffer_instance(fresh, current):
+        if not _still_running_instance(fresh, current):
             return None
         # What a teardown decided on the old instance needs to follow it here (_teardown_following_a_restart()).
         fresh["restarted_from"] = {"pid": fresh.get("pid"), "started_at": fresh.get("started_at")}
@@ -3074,7 +3107,7 @@ def _stream_switch_step(state: dict, upstream_stream_id, switch_time, now: float
 
 def _record_upstream_stream_id(channel_uuid: str, state: dict, upstream_stream_id: str) -> None:
     def record(fresh):
-        if fresh.get("stopping") or not _same_buffer_instance(fresh, state) or fresh.get("upstream_stream_id"):
+        if not _still_running_instance(fresh, state) or fresh.get("upstream_stream_id"):
             return None
         fresh["upstream_stream_id"] = upstream_stream_id
         return fresh
@@ -3137,11 +3170,7 @@ def _freeze_for_stream_switch(
         return
 
     def freeze(fresh):
-        if (
-            fresh.get("stopping")
-            or not _same_buffer_instance(fresh, state)
-            or _restart_in_progress(fresh, _shared_now())
-        ):
+        if not _still_running_instance(fresh, state) or _restart_in_progress(fresh, _shared_now()):
             return None
         fresh["switch_frozen"] = upstream_stream_id
         return fresh
@@ -3204,7 +3233,7 @@ def _record_stream_switch_handled(channel_uuid: str, state: dict, upstream_strea
     )
 
     def handled(fresh):
-        if fresh.get("stopping") or not _same_buffer_instance(fresh, state):
+        if not _still_running_instance(fresh, state):
             return None
         fresh["upstream_stream_id"] = upstream_stream_id
         fresh.pop("switch_frozen", None)
@@ -3275,7 +3304,7 @@ def _restart_after_stream_switch(
 
 def _restart_after_stream_switch_locked(channel_uuid, lock_token, state, upstream_stream_id, settings_dict, logger):
     current = _get_buffer_state(channel_uuid)
-    if not current or current.get("stopping") or not _same_buffer_instance(current, state):
+    if not current or not _still_running_instance(current, state):
         return False
     previous = current.get("upstream_stream_id")
     if previous == upstream_stream_id:
@@ -3491,18 +3520,15 @@ def _stop_ffmpeg(state: dict, logger, first_signal=signal.SIGTERM):
     if not pid:
         return
     start_ticks = state.get("pid_start_ticks")
-    if start_ticks is not None:
-        actual_ticks = _proc_start_ticks(pid)
-        if actual_ticks is not None and actual_ticks != start_ticks:
-            # The pid now belongs to a different process -- ours is long gone (a restart reset the
-            # process table while Redis kept the state, or the pid wrapped). Signalling it would
-            # SIGTERM, then SIGKILL, an unrelated process group.
-            logger.warning(
-                "timeshift_buffer: pid %s is no longer the ffmpeg this buffer started (its start time changed) "
-                "-- not signalling it",
-                pid,
-            )
-            return
+    if _pid_taken_by_another_process(pid, start_ticks):
+        # Ours is long gone (a restart reset the process table while Redis kept the state, or the pid wrapped).
+        # Signalling it would SIGTERM, then SIGKILL, an unrelated process group.
+        logger.warning(
+            "timeshift_buffer: pid %s is no longer the ffmpeg this buffer started (its start time changed) "
+            "-- not signalling it",
+            pid,
+        )
+        return
     try:
         os.killpg(pid, first_signal)
         if first_signal != signal.SIGKILL and _is_stopped(pid):
@@ -3562,48 +3588,32 @@ def _stop_ffmpeg(state: dict, logger, first_signal=signal.SIGTERM):
         os.killpg(pid, signal.SIGKILL)
 
 
-def _is_zombie_proc_stat(stat_text: str) -> bool:
-    """Parses one line read from /proc/<pid>/stat (the "pid (comm) state
-    ..." format) and reports whether its state field is "Z" (zombie --
-    exited but not yet reaped by its real parent). comm can itself
-    contain spaces or parentheses, so this looks for the LAST ')' rather
-    than naively splitting the whole line on whitespace -- the same
-    caveat any /proc/stat parser generally has to account for."""
+def _parse_proc_pid_stat(stat_text: str):
+    """(state, start ticks) from one /proc/<pid>/stat line ("pid (comm) state ppid ..."): the state field (3; "Z" a
+    zombie, exited but not yet reaped by its real parent, "T" stopped by a signal) and the start time (22, clock ticks
+    since boot), each None when it cannot be read. comm can itself contain spaces or parentheses, so the fields are
+    counted from the LAST ')' rather than by splitting the whole line on whitespace: state is the first after it and
+    starttime index 19."""
     close_paren = stat_text.rfind(")")
     if close_paren == -1:
-        return False
+        return None, None
     fields = stat_text[close_paren + 1 :].split()
-    if not fields:
-        return False
-    return fields[0] == "Z"
+    state = fields[0] if fields else None
+    start_ticks = None
+    if len(fields) > 19:
+        with contextlib.suppress(ValueError):
+            start_ticks = int(fields[19])
+    return state, start_ticks
 
 
 def _read_proc_pid_stat(pid) -> str | None:
-    """Isolates the one filesystem read _is_process_alive's own zombie
-    check needs, so tests can monkeypatch this alone rather than needing
-    a real /proc filesystem (this plugin always runs inside a real Linux
-    container in production, but not necessarily under test)."""
+    """Isolates the one filesystem read of /proc/<pid>/stat, so tests can monkeypatch this alone rather than needing
+    a real /proc filesystem (this plugin always runs inside a real Linux container in production, but not necessarily
+    under test)."""
     try:
         with open(f"/proc/{pid}/stat") as f:
             return f.read()
     except OSError:
-        return None
-
-
-def _proc_start_ticks_from_stat(stat_text: str) -> int | None:
-    """The start time (field 22, clock ticks since boot) from one /proc/<pid>/stat line, or
-    None when it can't be read. Like _is_zombie_proc_stat() this works from the LAST ')'
-    because comm may contain spaces and parentheses: after it the fields are state (3),
-    ppid (4) ... starttime (22), so starttime is index 19 of what follows."""
-    close_paren = stat_text.rfind(")")
-    if close_paren == -1:
-        return None
-    fields = stat_text[close_paren + 1 :].split()
-    if len(fields) <= 19:
-        return None
-    try:
-        return int(fields[19])
-    except ValueError:
         return None
 
 
@@ -3616,7 +3626,22 @@ def _proc_start_ticks(pid) -> int | None:
     stat_text = _read_proc_pid_stat(pid)
     if stat_text is None:
         return None
-    return _proc_start_ticks_from_stat(stat_text)
+    return _parse_proc_pid_stat(stat_text)[1]
+
+
+def _start_ticks_differ(recorded, actual) -> bool:
+    """Whether a pid's process is provably not the one started with `recorded` start ticks: both known, and
+    different. Either one unknown (/proc unreadable now or when it started) counts as still ours: _is_process_alive()
+    then errs towards "alive", and a signal goes out as it did before start times were recorded."""
+    return recorded is not None and actual is not None and actual != recorded
+
+
+def _pid_taken_by_another_process(pid, recorded_start_ticks) -> bool:
+    """_start_ticks_differ() against what /proc says now, for a caller that has not read it yet; reads nothing when no
+    start time was recorded."""
+    if recorded_start_ticks is None:
+        return False
+    return _start_ticks_differ(recorded_start_ticks, _proc_start_ticks(pid))
 
 
 def _is_process_alive(pid, start_ticks: int | None = None) -> bool:
@@ -3667,14 +3692,13 @@ def _is_process_alive(pid, start_ticks: int | None = None) -> bool:
         # "assume alive" default as the exception branch above.
         return True
 
-    if start_ticks is not None:
-        actual_ticks = _proc_start_ticks_from_stat(stat_text)
-        if actual_ticks is not None and actual_ticks != start_ticks:
-            # The pid is alive, but it is somebody else's: the process this buffer started has
-            # exited. Not a zombie check or a reap -- that process is not ours to touch.
-            return False
+    proc_state, actual_ticks = _parse_proc_pid_stat(stat_text)
+    if _start_ticks_differ(start_ticks, actual_ticks):
+        # The pid is alive, but it is somebody else's: the process this buffer started has
+        # exited. Not a zombie check or a reap -- that process is not ours to touch.
+        return False
 
-    if _is_zombie_proc_stat(stat_text):
+    if proc_state == "Z":
         # Opportunistically reaps it if this call does happen to be
         # running in the real parent worker -- best-effort; a
         # ChildProcessError/OSError here just means it isn't (the common
@@ -3975,6 +3999,13 @@ def _same_buffer_instance(a: dict, b: dict) -> bool:
     heartbeats, viewers, the stopping marker -- is rewritten all the time),
     so a restart is exactly what makes them differ."""
     return a.get("pid") == b.get("pid") and a.get("started_at") == b.get("started_at")
+
+
+def _still_running_instance(fresh: dict, instance: dict) -> bool:
+    """Whether `fresh`, a state just read, still describes `instance` and is not being torn down: what a restart and a
+    stream switch check before acting on, or writing into, the buffer they read earlier, so that nothing lands on a
+    buffer a stop has marked or on the one a later start put in its place. Each adds its own conditions after it."""
+    return not fresh.get("stopping") and _same_buffer_instance(fresh, instance)
 
 
 def _teardown_buffer(state: dict, logger, abort_if=None, holds_start_lock: bool = False) -> bool:
@@ -5015,10 +5046,9 @@ def _should_log_reaper_error(last_logged_at, now: float, interval: float = _REAP
 
 
 class _LogThrottle:
-    """The reaper's once-per-interval rule for a failure that repeats: outside the reaper loop, where no single loop can
-    keep the count (the file server's handler threads share one, and every run() can hit the other), and inside it,
-    one per channel whose share of a tick fails. A failure with a different `key` (a new port or errno) is logged at
-    once."""
+    """The reaper's once-per-interval rule for a failure that repeats: for its failed ticks, one per channel whose share
+    of a tick fails, and outside the reaper loop (the file server's handler threads share one, and every run() can hit
+    the other). A failure with a different `key` (a new port or errno) is logged at once."""
 
     def __init__(self, interval: float = _REAPER_ERROR_LOG_INTERVAL_SECONDS, clock=time.monotonic):
         self._interval = interval
@@ -5039,10 +5069,13 @@ class _LogThrottle:
             self._suppressed += 1
             return False, 0
 
-    def reset(self):
-        """After a success, so the next failure is logged at once."""
+    def reset(self) -> int:
+        """After a success, so the next failure is logged at once. Returns how many failures went unlogged since the
+        last report, for a caller that reports the recovery (the reaper's tick)."""
         with self._lock:
+            suppressed = self._suppressed
             self._key, self._logged_at, self._suppressed = None, None, 0
+            return suppressed
 
 
 # Defined here, beside the interval they share, and looked up at call time by _resolve_and_authorize() and
@@ -5138,10 +5171,20 @@ def _reaper_tick_buffer(state: dict, uuid: str, idle_timeout: int, tracker, reap
         )
 
 
+def _claim_reaper_leadership(client, my_token: str) -> bool:
+    """Whether this reaper leads for the next _REDIS_LEADER_TTL, so that one worker's reaper does the shared work: it
+    takes the lease when it is free and renews it when it already holds it (the lease names `my_token`)."""
+    if client.set(_REDIS_LEADER_KEY, my_token, nx=True, ex=_REDIS_LEADER_TTL):
+        return True
+    if _decode_token(client.get(_REDIS_LEADER_KEY)) != my_token:
+        return False
+    client.expire(_REDIS_LEADER_KEY, _REDIS_LEADER_TTL)
+    return True
+
+
 def _reaper_loop(settings_getter, logger, stop_event: threading.Event, idle_tracker=None):
     my_token = f"{os.getpid()}:{time.time()}"
-    last_error_logged_at = None
-    suppressed_errors = 0
+    tick_errors = _LogThrottle()
     # Idle ages are measured here, on this process's monotonic clock, from when each heartbeat value last CHANGED (see
     # _IdleTracker); the stamps are never subtracted from a wall clock. Only the elected reaper keeps it up to date.
     tracker = idle_tracker if idle_tracker is not None else _IdleTracker()
@@ -5174,14 +5217,7 @@ def _reaper_loop(settings_getter, logger, stop_event: threading.Event, idle_trac
                 logger,
                 stop_event,
             )
-            got_leadership = client.set(_REDIS_LEADER_KEY, my_token, nx=True, ex=_REDIS_LEADER_TTL)
-            if not got_leadership:
-                current = client.get(_REDIS_LEADER_KEY)
-                current_str = current.decode() if isinstance(current, bytes) else current
-                if current_str == my_token:
-                    got_leadership = True
-                    client.expire(_REDIS_LEADER_KEY, _REDIS_LEADER_TTL)
-
+            got_leadership = _claim_reaper_leadership(client, my_token)
             if not got_leadership:
                 # A reaper that regains leadership later starts from a clean slate rather than from what it saw in an
                 # earlier term (a buffer would otherwise be judged by a value remembered long ago).
@@ -5233,24 +5269,19 @@ def _reaper_loop(settings_getter, logger, stop_event: threading.Event, idle_trac
                 # idle_timeout_seconds, since there's no tracked state
                 # here to double-check against before deleting.
                 _scrub_orphaned_dirs(reaper_storage_path, max(idle_timeout, 300), logger)
-            if suppressed_errors:
+            suppressed = tick_errors.reset()
+            if suppressed:
                 logger.info(
                     "timeshift_buffer: the reaper recovered after %d failed tick(s) whose errors were not logged",
-                    suppressed_errors,
+                    suppressed,
                 )
-                suppressed_errors = 0
-            last_error_logged_at = None
         except Exception:
-            now_mono = time.monotonic()
-            if _should_log_reaper_error(last_error_logged_at, now_mono):
-                last_error_logged_at = now_mono
+            log, suppressed = tick_errors.check()
+            if log:
                 logger.exception(
                     "timeshift_buffer: reaper tick failed (%d similar failure(s) since the last report)",
-                    suppressed_errors,
+                    suppressed,
                 )
-                suppressed_errors = 0
-            else:
-                suppressed_errors += 1
 
         stop_event.wait(15)
 
