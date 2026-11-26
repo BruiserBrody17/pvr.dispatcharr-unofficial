@@ -532,17 +532,20 @@ def test_the_handler_parses_a_request_once_and_again_for_the_next_request(monkey
     assert len(calls) == 2
 
 
-def test_each_reader_of_a_path_urlparse_rejects_keeps_its_own_answer():
-    """The manifest route and the viewer id took the ValueError for "none"; the path resolution and the token read
-    let it propagate (to handle_error()), as each did with its own parse."""
+def test_every_reader_of_a_path_urlparse_rejects_raises_and_the_entry_points_answer_400_first():
+    """The manifest route and the viewer id used to take the ValueError for "none" while the path resolution and the
+    token read let it propagate to handle_error()'s traceback. do_GET() and do_HEAD() now answer such a target with a
+    400 before any of them runs (test_http_handler.py sends the request lines), so each simply raises."""
     handler = _fake_handler("//[bad/live.m3u8?token=t&viewer_id=v", server=types.SimpleNamespace(storage_path="/x"))
 
-    assert handler._manifest_route_channel() is None
-    assert handler._request_viewer_id() is None
-    with pytest.raises(ValueError):
-        handler._resolve_path()
-    with pytest.raises(ValueError):
-        handler._request_token()
+    for reader in (
+        handler._manifest_route_channel,
+        handler._request_viewer_id,
+        handler._resolve_path,
+        handler._request_token,
+    ):
+        with pytest.raises(ValueError):
+            reader()
 
 
 # ---------------------------------------------------------------------

@@ -65,6 +65,8 @@ Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
   change some reads of a buffer failed. Changing the storage path or port still ends Server-side playback that is in
   progress; open the channel again.
 - The README's disk-use section says correctly that the plugin, not `ffmpeg`, deletes old segments.
+- A malformed request to the plugin's buffer server (an address in it that it cannot parse) is now answered with an
+  error instead of being dropped with a traceback in Dispatcharr's log.
 
 ## `recording_edl` [0.2.4] - Unreleased
 

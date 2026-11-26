@@ -1197,3 +1197,32 @@ def test_a_write_between_the_token_check_and_the_heartbeat_is_kept(counted):
     stored = _stored_state(counted)
     assert stored["viewers"] == ["v1", "v2"]
     assert stored["viewer_heartbeats"] == {"v1": pytest.approx(50_000.0, abs=1.0), "v2": 2.0}
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "http://[x/live.m3u8",  # absolute form, an unbalanced bracket where urlparse() reads a host
+        f"http://[x/{_UUID}/seg_00001.ts?token={_TOKEN}",  # a valid buffer and token behind it: still 400
+        f"http://[x/{_UUID}/manifest.json?token={_TOKEN}",  # the manifest route too
+    ],
+)
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_a_request_target_urlparse_rejects_is_answered_400_without_a_traceback(served, method, target, monkeypatch):
+    # urlparse() raises ValueError ("Invalid IPv6 URL") for these; before the fix the manifest route took that for "not
+    # this route", the path resolution let it propagate, and handle_error() logged the traceback with no answer sent,
+    # for anyone who could reach the port, with no token (2026-11-26 review of the structural refactor).
+    state_reads = []
+    real = plugin._get_buffer_state
+    monkeypatch.setattr(plugin, "_get_buffer_state", lambda uuid: state_reads.append(uuid) or real(uuid))
+    status = _raw_exchange(served, f"{method} {target} HTTP/1.0\r\n\r\n".encode())
+    assert status == "HTTP/1.0 400 Bad request"
+    assert not state_reads  # answered before the token check reads the buffer's state from Redis
+    assert not [line for line in served.logger.lines if "error while serving" in line]
+    assert any("request target it cannot parse" in line for line in served.logger.lines)
+    assert not served.heartbeats
+
+
+def test_a_target_that_parses_is_still_served_after_one_that_did_not(served):
+    assert _raw_exchange(served, b"GET http://[x/live.m3u8 HTTP/1.0\r\n\r\n") == "HTTP/1.0 400 Bad request"
+    assert _raw_exchange(served, f"GET {_url()} HTTP/1.0\r\n\r\n".encode()) == "HTTP/1.0 200 OK"

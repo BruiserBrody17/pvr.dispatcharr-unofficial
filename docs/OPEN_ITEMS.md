@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**13 open, 477 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**12 open, 478 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -15,8 +15,6 @@ confirmed. The open ones came from:
 - One upstream note on Kodi from the 2026-11-16 live check of the settings re-delivery: a GUI deadlock after a PVR
   client restart.
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
-- One from the 2026-11-26 review of the `timeshift_buffer` structural refactor: the file server's traceback for a
-  request target it cannot parse.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
 - Three from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area, each proposal checked
@@ -43,7 +41,7 @@ two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding'
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 1 |
-| Open: Fix known, not yet done | 1 |
+| Open: Fix known, not yet done | 0 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 0 |
 | Open: Release, CI and manual testing | 1 |
@@ -51,7 +49,7 @@ two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding'
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 3 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 421 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 422 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -106,16 +104,6 @@ taught about HLS (it takes the 302 as a final answer), the setting hidden in Ser
 own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparing with HLS.
 
 ### Fix known, not yet done
-
-#### `timeshift_buffer`'s file server logs a traceback, and answers nothing, for a request target `urlparse()` rejects
-
-**Opened 2026-11-26, from the review of the `timeshift_buffer` structural refactor; LOW.** A request line such as
-`GET http://[x/live.m3u8 HTTP/1.0` (an absolute-form target with an unbalanced bracket) reaches the handler as
-written, and `urlparse()` raises "Invalid IPv6 URL". The manifest route takes that for "not this route", then the path
-resolution raises, and `handle_error()` logs the whole traceback at error level with no response sent. Anyone who can
-reach the port, with no token, can add a traceback to Dispatcharr's log per request. The behaviour predates the
-refactor (checked on Python 3.12). Fix: answer 400 for a target `_parse_request_url()` cannot parse, before the token
-check, and log it at debug; a handler test with that request line.
 
 ### Architectural / concurrency
 
