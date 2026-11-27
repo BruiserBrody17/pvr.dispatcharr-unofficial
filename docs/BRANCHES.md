@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`c9d2f6f`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`c7bf5ab`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -287,6 +287,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `f51760e`, `65e8ad2` | not ported: the second reverts the first, so `Piers` is unchanged | `glue-harness` listed first in `build.yml`, which did not change when it started |
 | `57f4970` | `1cad439` (`git cherry-pick -x`, without [skip ci]; applied cleanly) | The C++ unit-test jobs skipped when no source or test changed: a fourth `unit` group in the CI path filter |
 | `c9d2f6f` | `338cec0` (`git cherry-pick -x`, without [skip ci]; applied cleanly) | CI skips a branch push whose commit already passed a pull-request run, and a newer push to a pull request cancels its older run |
+| `c7bf5ab` | `8a10a38` (`git cherry-pick -x`; applied cleanly, fast-forwarded) | The time-zone table test caches its transition dates (4.5 s to 1.2 s, same comparisons) |
 
 ## Dependencies that differ by Kodi release
 
