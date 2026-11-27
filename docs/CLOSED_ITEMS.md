@@ -1073,6 +1073,11 @@ The only socket fixture binds port 0 and no test writes a fixed path; all 1,587 
 **Fixed 2026-11-22 (branch `ci-test-speed`).** The three jobs run `ctest -j"$(nproc)"`. Confirmed out of tree before
 the change: all 1,587 cases pass in parallel in both builds; on the branch, Release 7.2 s against 24.7 s serial.
 
+**Followed up 2026-11-27.** `ctest -j` still started a process per case, and under ASan each start cost enough that the
+sanitized job's test step took 67-82 s in CI. The three jobs now run the binary as one shard per core through
+`tools/run_catch2_shards.py` (44 s through ctest, 7 s as shards, on an ASan build with 8 cores); docs/TEST_COVERAGE.md's
+`tools/` section has the seed detail and the tests.
+
 #### The glue harness's 97 CI scenarios run one at a time, 19 minutes of a 30-minute job timeout
 
 **Opened 2026-11-22, from the 2026-11-22 refactoring and optimization sweep; CI time, measured.** `tests/glue/ci.sh` has

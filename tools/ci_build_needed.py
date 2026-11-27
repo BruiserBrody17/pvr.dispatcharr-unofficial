@@ -51,8 +51,9 @@ PLUGINS_RELEVANT = re.compile(r"^(dispatcharr-plugin/|" + _ALWAYS + ")")
 
 # What the four Catch2 jobs read: tests/CMakeLists.txt is a standalone project that compiles tests/*.cpp and the pure
 # modules of src/ and fetches its header-only dependencies itself; no test opens a file elsewhere in the repository.
-# All of tests/, glue included, to keep the list simple: a glue-only push rarely comes alone.
-UNIT_RELEVANT = re.compile(r"^(src/|tests/|" + _ALWAYS + ")")
+# All of tests/, glue included, to keep the list simple: a glue-only push rarely comes alone. Plus the shard runner
+# three of the jobs run the binary through.
+UNIT_RELEVANT = re.compile(r"^(src/|tests/|tools/run_catch2_shards\.py$|" + _ALWAYS + ")")
 
 JOB_GROUPS = (
     ("addon", ADDON_RELEVANT),

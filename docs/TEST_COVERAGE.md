@@ -3921,6 +3921,16 @@ HTTP error, a network error, a timeout or a reply that is not the expected shape
 printing the token; an unclear diff still builds everything; and the decide step is handed the API URL, repository and
 token with `actions: read` granted (30 cases fail on the old tool).
 
+2026-11-27: `unit-tests`, `unit-tests-32bit` and `unit-tests-sanitized` run the Catch2 binary as one shard per core
+(`tools/run_catch2_shards.py`) instead of through ctest, which starts it once per test case (1,635); on an ASan build
+that was 44 s through ctest and 7 s as shards on 8 cores. All shards share one seed, random per run and printed: Catch2
+v3 shuffles by default and unseeded shards overlapped and missed cases, while seeded the shards' test lists add up to
+the full list exactly. Six seeds passed under ASan, so no case depends on running in a process of its own.
+`unit-tests-tsan` already ran one process per attempt and keeps its retry loop. `test_run_catch2_shards.py` (new),
+against a fake binary: every shard runs once with the same seed; a failing shard fails the run and prints its whole
+output with the seed to replay; hung shards are killed at one deadline, not one each in turn; a binary that cannot start
+raises; and the three jobs call the tool while TSan does not. `test_ci_build_needed.py`: the tool is in the `unit` group.
+
 ### `kodi_smoke_test.py`
 
 `tools/kodi_smoke_test.py` (added 2026-09-29, fixing several real,

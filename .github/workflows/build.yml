@@ -136,7 +136,7 @@ jobs:
 
       # libcurl's headers for UrlEncode's test; cmake and a compiler too, which a minimal runner image lacks.
       - name: Install build dependencies
-        run: sh tools/ci_apt_install.sh cmake build-essential libcurl4-openssl-dev
+        run: sh tools/ci_apt_install.sh cmake build-essential libcurl4-openssl-dev python3
 
       - name: Configure
         run: cmake -S tests -B build-tests -DCMAKE_BUILD_TYPE=Release
@@ -144,8 +144,10 @@ jobs:
       - name: Build
         run: cmake --build build-tests -j"$(nproc)"
 
+      # Shards of the one binary instead of ctest's process per test case (1635 starts: under ASan the suite took 44 s
+      # that way on 8 cores, 7 s as shards): tools/run_catch2_shards.py, which also says why the seed is shared.
       - name: Run tests
-        run: ctest --test-dir build-tests --output-on-failure -j"$(nproc)"
+        run: python3 tools/run_catch2_shards.py build-tests/pvr_dispatcharr_tests --shards "$(nproc)"
 
   # The same suite built for a 32-bit x86 target (-m32), where time_t, long and size_t are 32 bits wide. Every other job
   # here runs on a 64-bit host, where a date past 2038 and an int64 -> long narrowing both behave, so a 32-bit
@@ -169,7 +171,7 @@ jobs:
       - name: Install a 32-bit toolchain and libcurl
         run: |
           sudo dpkg --add-architecture i386
-          sh tools/ci_apt_install.sh cmake build-essential gcc-multilib g++-multilib libcurl4-openssl-dev libcurl4t64:i386
+          sh tools/ci_apt_install.sh cmake build-essential gcc-multilib g++-multilib libcurl4-openssl-dev libcurl4t64:i386 python3
           mkdir -p /tmp/curl32 && cd /tmp/curl32
           apt-get download libcurl4-openssl-dev:i386
           dpkg -x libcurl4-openssl-dev_*_i386.deb root
@@ -193,7 +195,7 @@ jobs:
         run: cmake --build build-tests-32 -j"$(nproc)"
 
       - name: Run tests
-        run: ctest --test-dir build-tests-32 --output-on-failure -j"$(nproc)"
+        run: python3 tools/run_catch2_shards.py build-tests-32/pvr_dispatcharr_tests --shards "$(nproc)"
 
   # The same suite under ASan and UBSan, so a regression of the undefined-behaviour fixes it pins (FieldOr<T>'s range
   # guard, ParseEpisodeNum's overflow guard, WebSocketFrame's decoding, ...) fails CI. GCC's `undefined` group leaves
@@ -210,7 +212,7 @@ jobs:
           persist-credentials: false
 
       - name: Install build dependencies
-        run: sh tools/ci_apt_install.sh cmake build-essential libcurl4-openssl-dev
+        run: sh tools/ci_apt_install.sh cmake build-essential libcurl4-openssl-dev python3
 
       - name: Configure (ASan + UBSan)
         run: |
@@ -222,7 +224,7 @@ jobs:
         run: cmake --build build-tests-sanitized -j"$(nproc)"
 
       - name: Run tests
-        run: ctest --test-dir build-tests-sanitized --output-on-failure -j"$(nproc)"
+        run: python3 tools/run_catch2_shards.py build-tests-sanitized/pvr_dispatcharr_tests --shards "$(nproc)"
 
   # The same suite under ThreadSanitizer (added 2026-10-06; docs/CLOSED_ITEMS.md, "ThreadSanitizer had never been run on
   # the C++ suite"). The one threaded fixture is WebSocketClient's local-server test, so this guards that class and
