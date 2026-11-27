@@ -11258,6 +11258,39 @@ N2+ and confirming Kodi loads it normally despite the blank tag.
 
 ### Closed without a change (refuted, explained or harmless)
 
+#### `timeshift_buffer`'s file server answers HTTP/1.0, so every live read is a new connection
+
+**Opened 2026-11-22; lead, not yet captured.** `_BufferRequestHandler` never sets `protocol_version`, so
+`BaseHTTPRequestHandler` answers HTTP/1.0 and closes after each response, and the addon's persistent live-read handle
+reconnects every read; nothing in `docs/` records this as a choice. Switching to HTTP/1.1 is not free: a stock handler
+with keep-alive measured 41 ms per request on a reused handle (headers and body written separately, no
+`TCP_NODELAY`: the Nagle/delayed-ACK stall) against 0.24 ms on a fresh connection. Needs a capture first, then a
+single write or `TCP_NODELAY` and a live check.
+
+**Closed without a change 2026-11-26, after a capture: the stall does not arise in the addon's traffic, and keep-alive
+would remove about a fifth of the connections for no measurable gain.** Measured on a throwaway Dispatcharr 0.34.1
+(all-in-one container) with a Kodi 21.3 client in Server-side mode, through a logging forwarder in front of the file
+server's port that recorded each connection, the requests on it, and each response's first and last byte; the same two
+minutes of playback (60 s, a 20 s pause, four seeks) for each of three plugins:
+
+| File server | Connections a minute | Requests a connection | Segment read, last byte (p50 / max) | 35 ms or more |
+|---|---|---|---|---|
+| HTTP/1.0 (as shipped) | 225 | 1 | 3.8 / 8.7 ms | 0 |
+| HTTP/1.1 | 180 | up to 37 | 3.7 / 11.9 ms on a reused connection | 0 |
+| HTTP/1.1 with `TCP_NODELAY` | 181 | up to 37 | 4.3 / 12.6 ms on a reused connection | 0 |
+
+Four fifths of the connections are the manifest-route polls (about 3 a second, 355 in the two minutes), and each poll
+creates its own curl handle (`FetchLiveManifestRoute()`; the shared connection cache is off, `MakeCurlShareState()`), so
+no server protocol lets them reuse anything. Only the segment reads (about one every 1.3 s, on the stream's persistent
+handle) reuse a connection under HTTP/1.1, and their bodies of a few hundred KiB keep the client's ACKs coming, so
+Nagle never holds the tail: the 41 ms per request above came from small responses on a reused handle, which the addon
+does not make. What keep-alive saves is one connect per segment read on a LAN (well under a millisecond), against a
+real change in the plugin: its per-request deadline and header budget are set once per connection in `setup()` and
+would have to move to each request, an idle kept-alive connection holds a server thread until its timeout, and every
+response would need a `Content-Length` (the 416 has none). The larger lever, a persistent handle for the manifest polls
+together with HTTP/1.1, would take the polls' connections to almost none, but nothing measured here (3.7 ms responses,
+about 125 sockets in TIME_WAIT on the test machine) asks for it; reopen with a measurement that does.
+
 #### Dispatcharr 0.34 runs plugin actions in Celery workers, so `timeshift_buffer`'s file server and ffmpeg move there
 
 **Opened 2026-11-17, from a source review of Dispatcharr 0.34.0 against 0.33.0; partly checked live the same day
