@@ -21,6 +21,7 @@ before the table had it.
 """
 
 import datetime as dt
+import functools
 import re
 from pathlib import Path
 
@@ -61,13 +62,9 @@ def _nth_weekday(year, month, weekday, n):
     return last - dt.timedelta(days=(last.weekday() - weekday) % 7)
 
 
-def _table_offset_minutes(standard, family, permanent_from, at):
-    """What the C++ table implies at the UTC instant `at`."""
-    if permanent_from and at.timestamp() >= permanent_from:
-        return standard + 60
-    if family == "kNone":
-        return standard
-    year = at.year
+@functools.lru_cache(maxsize=None)
+def _daylight_window(standard, family, year):
+    """The UTC [start, end) of a family's daylight time in `year`; cached, since the zone check asks ~900k times."""
     if family == "kUsCanada":
         start_day = _nth_weekday(year, 3, 6, 2)
         end_day = _nth_weekday(year, 11, 6, 1)
@@ -83,16 +80,29 @@ def _table_offset_minutes(standard, family, permanent_from, at):
         end = dt.datetime(end_day.year, end_day.month, end_day.day, 1, tzinfo=UTC)
     else:
         raise AssertionError(f"unknown family {family}")
+    return start, end
+
+
+def _table_offset_minutes(standard, family, permanent_from, at):
+    """What the C++ table implies at the UTC instant `at`."""
+    if permanent_from and at.timestamp() >= permanent_from:
+        return standard + 60
+    if family == "kNone":
+        return standard
+    start, end = _daylight_window(standard, family, at.year)
     return standard + 60 if start <= at < end else standard
 
 
+@functools.lru_cache(maxsize=None)
 def _instants():
-    """Hourly through the months transitions happen in, daily otherwise, 2026-2031."""
+    """Hourly through the months transitions happen in, daily otherwise, 2026-2031 (built once: ~17k per zone)."""
+    out = []
     at = dt.datetime(2026, 1, 1, tzinfo=UTC)
     stop = dt.datetime(2031, 1, 1, tzinfo=UTC)
     while at < stop:
-        yield at
+        out.append(at)
         at += dt.timedelta(hours=1) if at.month in (3, 4, 10, 11) else dt.timedelta(hours=12)
+    return tuple(out)
 
 
 @pytest.fixture(scope="module")
