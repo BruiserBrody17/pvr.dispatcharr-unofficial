@@ -3910,6 +3910,17 @@ not have changed; lint and `unit-tests-python`, which holds the cross-file check
 files, plugins, `tools/` and docs), a new fourth answer in every output and decision case, and eight gated jobs in
 `build.yml` (four on `unit`), each failing on the old tool.
 
+2026-11-27: a branch push whose head commit already passed a pull-request run answers false for every group
+(`tools/ci_build_needed.py`), because a port is fast-forwarded onto its branch after its pull request's run and the push
+run re-tested the same commit; over the same 120 runs that was about a tenth of CI's Linux time. The workflow also
+cancels a pull request's older run when a newer push to it arrives. `test_ci_build_needed.py`: only a finished,
+successful pull-request run of exactly that commit counts (a push or manual run, another commit, a failed, cancelled or
+skipped run do not); only a branch push asks (never a pull request, a tag or a manual run); the request names the full
+commit and carries the token in a header, never the URL; no URL, repository, token or full commit means no request; an
+HTTP error, a network error, a timeout or a reply that is not the expected shape all fall back to the path lists without
+printing the token; an unclear diff still builds everything; and the decide step is handed the API URL, repository and
+token with `actions: read` granted (30 cases fail on the old tool).
+
 ### `kodi_smoke_test.py`
 
 `tools/kodi_smoke_test.py` (added 2026-09-29, fixing several real,

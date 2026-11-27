@@ -13,6 +13,14 @@ permissions:
   # Read-only for every job, and CI never publishes: a release is cut by hand after one gate over all eight zips, with
   # the private blocklist CI does not have (docs/BUILDING.md, "Release assets").
   contents: read
+  # `changes` lists the runs of the pushed commit, to skip one a pull-request run already tested.
+  actions: read
+
+# A newer push to a pull request makes its older run moot (the newest run diffs the whole pull request again), so the
+# older one is cancelled. Every other run (a branch push, a tag, a manual run) has a group of its own and never waits.
+concurrency:
+  group: build-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
 
 env:
   KODI_BRANCH: Omega # the Kodi release line this build targets (names the line; the commit below is what is built)
@@ -25,9 +33,10 @@ env:
 jobs:
   # Whether the compile-and-package and C++ unit-test jobs below have anything to do, one answer per group: `addon` for
   # build-unix and build-windows, `glue` for glue-harness, `plugins` for package-dispatcharr-plugins, `unit` for the
-  # four Catch2 jobs. A push that touches only docs, packaging or tools no build step runs skips them all, and lint and
-  # unit-tests-python (the cross-file checks) still run (tools/ci_build_needed.py holds the path lists and its tests; a
-  # tag, a manual run or anything unclear builds).
+  # four Catch2 jobs. A push that touches only docs, packaging or tools no build step runs skips them all, as does a
+  # branch push of a commit a pull-request run already passed, and lint and unit-tests-python (the cross-file checks)
+  # still run (tools/ci_build_needed.py holds the path lists and its tests; a tag, a manual run or anything unclear
+  # builds).
   changes:
     runs-on: ubuntu-latest
     outputs:
@@ -49,6 +58,9 @@ jobs:
           REF: ${{ github.ref }}
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          CI_API_URL: ${{ github.api_url }}
+          CI_REPOSITORY: ${{ github.repository }}
+          CI_TOKEN: ${{ github.token }}
         # bash with pipefail (an explicit `shell: bash` adds it; the default does not), so a crash of the script fails
         # this job rather than leaving its outputs empty; the jobs below also build on an empty output (`!= 'false'`).
         shell: bash

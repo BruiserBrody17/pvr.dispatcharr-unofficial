@@ -6,6 +6,11 @@ A push that touches only docs, packaging, the changelog or tools that no build s
 produce or test, and the Windows leg is the slowest. Lint and unit-tests-python still run on every push: the
 cross-file checks under tools/tests (version sync, doc citations, pins) catch a "docs only" commit that was not.
 
+A push to a branch whose head commit already passed a pull-request run says false for every group: a port is
+fast-forwarded onto its branch after its pull request's run, and the push run would test the same commit again. It asks
+the forge's API (CI_API_URL, CI_REPOSITORY and CI_TOKEN from the environment); any doubt there (no token, an HTTP
+error, a reply it cannot read) leaves the answer to the path lists.
+
 Prints `addon=<bool>`, `glue=<bool>`, `plugins=<bool>` and `unit=<bool>` (the form $GITHUB_OUTPUT wants). When in
 doubt it says true: a tag, a manual run, a base commit it cannot see (a force-push, a new branch) or a failing
 `git diff` all build.
@@ -13,9 +18,13 @@ doubt it says true: a tag, a manual run, a base commit it cannot see (a force-pu
 usage: ci_build_needed.py <event> <ref> <base-sha> <head-sha>
 """
 
+import json
+import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 
 # What every gated job reads: the workflow itself, the tools its steps call (this one, the zip tools and
 # the apt install), and what decides the checkout's own bytes (.gitattributes: line endings on the Windows build;
@@ -81,6 +90,50 @@ def decide(event, ref, base, head, relevant, run_git=None):
     return True if files is None else needs(relevant, files)
 
 
+def passed_pull_request_run(runs, sha):
+    """True when one of `runs` (the runs API's `workflow_runs`) is a finished, successful pull-request run of `sha`.
+
+    Only a pull-request run counts: it diffed the same base the fast-forward push does (the push can only
+    fast-forward when its branch has not moved past the pull request's base), so its path decisions were the same."""
+    return any(
+        isinstance(run, dict)
+        and run.get("head_sha") == sha
+        and run.get("event") == "pull_request"
+        and run.get("status") == "completed"
+        and run.get("conclusion") == "success"
+        for run in runs
+    )
+
+
+def fetch_runs(api_url, repository, sha, token, opener=None):
+    """The runs the API lists for commit `sha`, or None when it cannot be told."""
+    if not (api_url and repository and token) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return None
+    request = urllib.request.Request(
+        "%s/repos/%s/actions/runs?head_sha=%s" % (api_url.rstrip("/"), repository, sha),
+        headers={"Authorization": "token " + token, "Accept": "application/json"},
+    )
+    try:
+        with (opener or urllib.request.urlopen)(request, timeout=15) as response:
+            runs = json.load(response).get("workflow_runs")
+    except urllib.error.HTTPError as error:
+        # The status only: the reply of a refused token is no business of the log.
+        print("runs API answered %d; deciding by paths" % error.code, file=sys.stderr)
+        return None
+    except (OSError, ValueError, AttributeError) as error:
+        print("runs API unreadable (%s); deciding by paths" % type(error).__name__, file=sys.stderr)
+        return None
+    return runs if isinstance(runs, list) else None
+
+
+def already_tested(event, ref, head, environ, fetch=None):
+    """True when this is a branch push whose head commit already passed a pull-request run."""
+    if event != "push" or not ref.startswith("refs/heads/"):
+        return False
+    runs = (fetch or fetch_runs)(environ.get("CI_API_URL"), environ.get("CI_REPOSITORY"), head, environ.get("CI_TOKEN"))
+    return runs is not None and passed_pull_request_run(runs, head)
+
+
 def _git(args):
     # A name need not be UTF-8; surrogateescape keeps its bytes rather than raising, since only the ASCII prefix is
     # matched.
@@ -94,6 +147,9 @@ def main(argv):
         return 2
     event, ref, base, head = argv[1:]
     files = changed_files(event, ref, base, head)
+    if files is not None and already_tested(event, ref, head, os.environ):
+        print("%s already passed a pull-request run; skipping" % head, file=sys.stderr)
+        files = []
     for name, relevant in JOB_GROUPS:
         print("%s=%s" % (name, "true" if files is None or needs(relevant, files) else "false"))
     return 0
