@@ -710,6 +710,8 @@ private:
   // kRecordingsAndTimersCacheTtlSeconds on the very next refresh.
   void InvalidateAndTriggerRecordingUpdate();
   void InvalidateAndTriggerTimerUpdate();
+  // Both, timers first: the order the in-progress latch depends on (see HandleRealtimeUpdateMessage()), under one lock.
+  void InvalidateAndTriggerTimerAndRecordingUpdate();
   // If m_client's current API key differs from keyBefore (captured by the
   // caller right before whatever DispatcharrClient call may have
   // self-healed it -- see OpenRecordedStream()'s own comment for why this
@@ -717,6 +719,28 @@ private:
   // SetSettingString() below), persists the new key so a later restart of
   // this install doesn't immediately invalidate it again.
   void PersistApiKeyIfChanged(const std::string& keyBefore);
+  // PersistApiKeyIfChanged() against the key held when this was made, on every normal way out of the scope, so a
+  // recorded-stream entry point persists a key its call changed whichever way it returns. Not while an exception
+  // unwinds the scope: the entry points' handlers never persisted, and a destructor must not throw.
+  class ApiKeyPersistScope
+  {
+  public:
+    explicit ApiKeyPersistScope(PVRDispatcharr& owner);
+    ~ApiKeyPersistScope();
+    ApiKeyPersistScope(const ApiKeyPersistScope&) = delete;
+    ApiKeyPersistScope& operator=(const ApiKeyPersistScope&) = delete;
+    // Persists now, then compares against the key held after that.
+    void PersistNow();
+    const std::string& KeyBefore() const
+    {
+      return m_keyBefore;
+    }
+
+  private:
+    PVRDispatcharr& m_owner;
+    std::string m_keyBefore;
+    int m_exceptionsAtStart;
+  };
   // Writes api_key_host/api_key_username from this instance's owner stamps where the stored values differ. Called with
   // every real key change (PersistApiKeyIfChanged()) and wherever ObtainApiKey() confirms the key for a changed owner
   // (the constructor, OpenRecordedStream()), since that key is often the one already held.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 
 namespace dispatcharr
@@ -29,6 +30,8 @@ enum class RefreshEventKind
 // changed channels (or does not say whether it did, which is treated as a change: refetching is the safe error),
 // kNone for everything else, including malformed input.
 RefreshEventKind ClassifyRefreshEvent(const std::string& message);
+// The same for a message already parsed (ClassifyRealtimeUpdateMessage(), RealtimeUpdateParser.h).
+RefreshEventKind ClassifyRefreshEvent(const nlohmann::json& parsed);
 
 // How long after a finished EPG refresh the guide is fetched again: past Dispatcharr's own 300 s cache of the
 // exported guide, which a refresh does not invalidate, so an earlier fetch is served the same stale guide and costs a

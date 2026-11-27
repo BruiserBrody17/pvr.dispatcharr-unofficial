@@ -1,5 +1,9 @@
 #pragma once
 
+#include "RefreshEvents.h"
+
+#include <nlohmann/json_fwd.hpp>
+
 #include <string>
 
 namespace dispatcharr
@@ -24,5 +28,18 @@ namespace dispatcharr
 // inline in the caller specifically so this is unit-testable standalone
 // with no Kodi SDK dependency; see ../tests/test_realtime_update_parser.cpp.
 std::string ParseRelevantRealtimeUpdateEventType(const std::string& message);
+// The same for a message already parsed.
+std::string ParseRelevantRealtimeUpdateEventType(const nlohmann::json& parsed);
+
+// What one realtime message is, from one parse: a refresh event (ClassifyRefreshEvent(), RefreshEvents.h) or a
+// recording/timer event (ParseRelevantRealtimeUpdateEventType() above), or neither. A refresh event's data.type is
+// never one of the recording events, so at most one is set; `recordingEventType` is left empty when `refresh` is set,
+// as the handler only looked for it then.
+struct RealtimeUpdateMessage
+{
+  RefreshEventKind refresh = RefreshEventKind::kNone;
+  std::string recordingEventType;
+};
+RealtimeUpdateMessage ClassifyRealtimeUpdateMessage(const std::string& message);
 
 } // namespace dispatcharr

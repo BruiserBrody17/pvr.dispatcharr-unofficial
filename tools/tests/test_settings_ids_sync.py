@@ -24,8 +24,10 @@ STRINGS_PO = (
     REPO_ROOT / "pvr.dispatcharr-unofficial" / "resources" / "language" / "resource.language.en_gb" / "strings.po"
 )
 
+# WriteSettingChecked() is PVRDispatcharr's compare, write and read-back of one setting: its id reaches Kodi's
+# GetSetting*()/SetSetting*() through a parameter, so the call site's literal is the reference.
 _CPP_SETTING_REF = re.compile(
-    r'(?:GetSetting(?:String|Int|Boolean)|SetSetting(?:String|Int|Boolean))\(\s*"([a-z_]+)"'
+    r'(?:GetSetting(?:String|Int|Boolean)|SetSetting(?:String|Int|Boolean)|WriteSettingChecked)\(\s*"([a-z_]+)"'
     r'|settingName\s*==\s*"([a-z_]+)"'
 )
 

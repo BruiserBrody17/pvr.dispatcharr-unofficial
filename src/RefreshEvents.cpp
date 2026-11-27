@@ -33,9 +33,13 @@ long long CountField(const nlohmann::json& data, const char* key)
 
 RefreshEventKind ClassifyRefreshEvent(const std::string& message)
 {
+  return ClassifyRefreshEvent(ParseJsonOrDiscarded(message));
+}
+
+RefreshEventKind ClassifyRefreshEvent(const nlohmann::json& parsed)
+{
   try
   {
-    const nlohmann::json parsed = ParseJsonOrDiscarded(message);
     if (!parsed.is_object() || !parsed.contains("data") || !parsed["data"].is_object())
       return RefreshEventKind::kNone;
     const nlohmann::json& data = parsed["data"];

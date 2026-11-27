@@ -138,4 +138,37 @@ private:
 // `startDate` the start date the rule will have after the edit.
 time_t ComputeEndDateForOpenEndedRuleEdit(time_t currentEndDate, time_t startDate, time_t now, int windowDays);
 
+// Everything PVRDispatcharr::UpdateTimer() knows about an edit of a recurring rule from Kodi's dialog.
+struct RecurringRuleEditRequest
+{
+  // The cached rule Kodi's dialog was filled from, its name without the ownership marker; none when it is not cached.
+  std::optional<RecurringRuleFields> baseline;
+  // The dialog's values, with the times of day derived from the timer.
+  RecurringRuleFields edited;
+  time_t timerStart = 0;
+  time_t timerEnd = 0;
+  // What this addon last reported for the rule's occurrence (ReportedRecurringRuleHistory), if anything.
+  std::optional<time_t> reportedStart;
+  std::optional<time_t> reportedEnd;
+  // The rule carries this addon's ownership marker (ManagedRecurringRule.h), on the server's newest copy.
+  bool ownedRule = false;
+  // The server's rule has an end_date field at all; `currentEndDate` is its value (0 = none).
+  bool hasEndDateField = false;
+  time_t currentEndDate = 0;
+  time_t now = 0;
+  int windowDays = 0;
+};
+
+struct RecurringRuleEditPlan
+{
+  RecurringRuleEditPatch patch;
+  bool gaveOpenEndedRuleAnEndDate = false; // the patch's endDate is ComputeEndDateForOpenEndedRuleEdit()'s
+};
+
+// The PATCH for that edit: the times as Kodi showed them kept (ResolveRecurringRuleTimesOnEdit()), only what changed
+// (ComputeRecurringRuleEditPatch()), a renamed owned rule keeping its marker (AddManagedRuleMarkerBounded(); a rule
+// that is not owned is not made so by an edit), and an open-ended rule given an end date so it can be saved
+// (ComputeEndDateForOpenEndedRuleEdit()).
+RecurringRuleEditPlan BuildRecurringRuleEditPatch(const RecurringRuleEditRequest& request);
+
 } // namespace dispatcharr

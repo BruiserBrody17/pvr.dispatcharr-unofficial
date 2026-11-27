@@ -1,4 +1,5 @@
 #include "RecurringRuleEdit.h"
+#include "ManagedRecurringRule.h"
 
 #include "TimeUtil.h"
 
@@ -155,6 +156,32 @@ time_t ComputeEndDateForOpenEndedRuleEdit(time_t currentEndDate, time_t startDat
   // window counted from there, or the end would land before the start and be
   // refused ("End date must be on or after start date").
   return std::max(now, startDate) + static_cast<time_t>(windowDays) * 86400;
+}
+
+RecurringRuleEditPlan BuildRecurringRuleEditPatch(const RecurringRuleEditRequest& request)
+{
+  RecurringRuleFields edited = request.edited;
+  const RuleTimesOfDay times =
+      ResolveRecurringRuleTimesOnEdit(request.baseline, request.timerStart, request.timerEnd, request.reportedStart,
+                                      request.reportedEnd, edited.startTimeOfDaySeconds, edited.endTimeOfDaySeconds);
+  edited.startTimeOfDaySeconds = times.startSeconds;
+  edited.endTimeOfDaySeconds = times.endSeconds;
+
+  RecurringRuleEditPlan plan;
+  plan.patch = ComputeRecurringRuleEditPatch(request.baseline, edited);
+  if (plan.patch.name && request.ownedRule)
+    plan.patch.name = AddManagedRuleMarkerBounded(*plan.patch.name);
+  if (request.hasEndDateField)
+  {
+    const time_t openEndedFallback =
+        ComputeEndDateForOpenEndedRuleEdit(request.currentEndDate, edited.startDate, request.now, request.windowDays);
+    if (openEndedFallback > 0)
+    {
+      plan.patch.endDate = openEndedFallback;
+      plan.gaveOpenEndedRuleAnEndDate = true;
+    }
+  }
+  return plan;
 }
 
 } // namespace dispatcharr

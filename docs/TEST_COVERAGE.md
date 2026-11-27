@@ -1117,6 +1117,12 @@ shape and which event names on that shared "updates" channel are
 actually recording/timer-relevant (everything else, e.g. EPG matching
 progress, is silently ignored, not an error).
 
+2026-11-26: `ClassifyRealtimeUpdateMessage()`, the one parse `PVRDispatcharr::HandleRealtimeUpdateMessage()` now does
+for both questions (it used to parse each message twice, once for `ClassifyRefreshEvent()`, `RefreshEvents`, and once
+here); the string versions of both stay, as wrappers of overloads taking the parsed message. The test checks a refresh
+event gives no recording event, a recording event, and that malformed, non-object and irrelevant messages
+give the same "neither" answer as the two string functions.
+
 ### `RecordingDirectory`
 
 `RecordingDirectory` is `SanitizeRecordingDirectory()` (added
@@ -1412,6 +1418,13 @@ against the report it carries the token of rather than a newer one (fails with t
 own instants come back with it, the newest-report fallback for an unknown token, forgetting a rule no longer reported,
 de-duplicating an unchanged refresh, and the eight-report bound. The glue harness's `functional` scenario runs the same
 sequence through the real `GetTimers()`/`UpdateTimer()` against the fake (`recurring_rename` knob).
+
+2026-11-26: `BuildRecurringRuleEditPatch()`, the PATCH assembly that `UpdateTimer()` did inline (the structural
+refactors of `PVRDispatcharr`, `docs/OPEN_ITEMS.md`): one table test of eleven cases, an unchanged save, a bare toggle,
+the ownership marker kept on an owned rule's rename and not added to one that is not owned (nor sent when the name did
+not change), the shown-as-reported times kept against re-derived ones and a moved start sent alone, an open-ended rule
+given an end date (from today, or from a start date still ahead) and none for a rule without the field, and every
+field sent with no cached rule.
 
 ### `RecurringRuleRenewal`
 
