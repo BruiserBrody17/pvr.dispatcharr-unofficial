@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`fee2755`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`8f09ae2`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -283,6 +283,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `4950d41` | `184e014` (`git cherry-pick -x`, without [skip ci]; by hand: `WriteSettingChecked` not ported, since `Omega` has no held-writes state and its four sites stay as they were; `ApiKeyPersistScope` at `Omega`'s own read, length and in-progress seek; the `TEST_COVERAGE.md` paragraph without a `Piers`-only section) | `PVRDispatcharr`/`WebSocketClient` structural refactors, all but the timer split: the recurring-rule edit's PATCH builder, one timers-then-recordings trigger, state-file helpers, the API key's persist scope, one parse per realtime message |
 | `7162c0b` | `47553a8` (`git cherry-pick -x`, without [skip ci], the code clean; by hand: `OPEN_ITEMS.md`'s counts and a "Ported to `Omega`" note) | `AddTimer()`, `UpdateTimer()` and `DeleteTimer()` split into one method per timer kind, move-only |
 | `fee2755` | `f1a6fca` (`git cherry-pick -x`; by hand: `OPEN_ITEMS.md`'s counts and its "nothing is left" paragraph, and a `Piers`-only closed entry the hunk carried left out) | The file server's HTTP/1.0 lead closed without a change after a capture |
+| `8f09ae2` | `4e840a4` (`git cherry-pick -x`; applied cleanly) | Three small inconsistencies in `OPEN_ITEMS.md`: an empty section's missing "None open.", a duplicated one, and a stale pointer to the Celery entry, now in `CLOSED_ITEMS.md` |
 
 ## Dependencies that differ by Kodi release
 
