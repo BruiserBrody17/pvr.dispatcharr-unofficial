@@ -109,6 +109,11 @@ private:
   // `out`, calling FillBuffer() as needed. Same return convention as
   // FillBuffer().
   int ReadExact(uint8_t* out, size_t len, std::chrono::steady_clock::time_point deadline, std::string& error);
+  // ReadExact() for the rest of a frame whose header has been read: a timeout there is a hard error (-1), not the
+  // benign 0 of a header read, since the read position is no longer at a frame boundary (see ReceiveTextMessage()).
+  // True when all `len` bytes arrived; otherwise false, with `result` the -1 to return.
+  bool ReadRestOfFrame(uint8_t* out, size_t len, std::chrono::steady_clock::time_point deadline, std::string& error,
+                       int& result);
   bool SendPong(const std::vector<uint8_t>& payload, int timeoutSeconds, std::string& error);
   bool SendClose(int timeoutSeconds, std::string& error);
 

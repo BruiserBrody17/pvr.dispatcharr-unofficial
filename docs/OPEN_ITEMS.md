@@ -286,22 +286,18 @@ single write or `TCP_NODELAY` and a live check.
 #### Structural refactors in PVRDispatcharr and WebSocketClient
 
 **Opened 2026-11-22; behaviour-preserving, untested side.** All port to Omega by cherry-pick, but code motion must land
-on both branches close together.
+on both branches close together. Done on 2026-11-26, all but the first item below: the recurring-rule edit's PATCH as
+`BuildRecurringRuleEditPatch()` (`RecurringRuleEdit.h`, table-tested); `InvalidateAndTriggerTimerAndRecordingUpdate()`
+for the ten unconditional "timers, then recordings" pairs, one invalidation under one lock (the two pairs that refresh
+the recordings only for a non-series timer stay two calls); `WriteSettingChecked()` (unchanged, blocked, written or
+dropped) for the zone, the admin flag and the owner's username, where the API key's unconditional writes, the padding's
+decided ones and the owner host's (written even when writes were held after the function's own check) stay as they
+were; `ReadStateFile()` and `SaveStateFile()` for the three state files (the padding hand-off is a third);
+`StoreIfChanged()` for the seven connection settings, and one config snapshot at construction; `ApiKeyPersistScope` at
+the five recorded-stream entry points (not while an exception unwinds, as before; one difference, for the better: a
+persist that itself throws is logged by the scope, where it used to fail the call it followed); `ClassifyRealtimeUpdateMessage()`, one
+parse per realtime message; `ReadRestOfFrame()` for the four mid-frame reads; `SecondsIntoUtcDay()` for the floor-mod.
+`docs/TEST_COVERAGE.md` has the tests. Still open:
 - `UpdateTimer()` is about 700 lines with three unrelated bodies (series, recurring, one-time), and `AddTimer()`/
   `DeleteTimer()` share the shape: one private method per timer kind, the override keeping identity decoding and the
   common tail; a move-only commit.
-- The recurring-rule edit patch assembly in `UpdateTimer()` (owned-rename marker, open-ended fallback) composes tested
-  functions but is itself untested: a pure builder in `RecurringRuleEdit` with table tests.
-- "Timers, then recordings" (`InvalidateAndTriggerTimerUpdate()` then `InvalidateAndTriggerRecordingUpdate()`), an
-  ordering the `IsInProgress()` latch depends on, is written out at about eleven sites, locking twice: one method.
-- "Write a setting, read it back, see whether it landed" is hand-written five times (timezone, padding, admin flag,
-  API key, owner stamps): one helper returning unchanged/written/dropped.
-- The two state files repeat the read loop and the save preamble: one read and one write helper.
-- Connection-setting change detection in `OnAddonSettingChanged()`'s path is seven copies of compare-and-store, and
-  the constructor reads the config twice (two snapshots that could differ).
-- The API-key "persist if it changed" wrapper is repeated at five recorded-stream entry points: an RAII scope.
-- Every realtime message is JSON-parsed twice (`ClassifyRefreshEvent()`, `ParseRelevantRealtimeUpdateEventType()`):
-  one classification from one parse.
-- `WebSocketClient::ReceiveTextMessage()` repeats the mid-frame read-and-map-timeout block four times.
-- One floor-mod-by-86400 is still written out by hand in `PVRDispatcharr::ComputeRecurringRuleFields()` (the UTC
-  time of day of the start): `SecondsIntoUtcDay()` (`TimeUtil.h`, 2026-11-26).

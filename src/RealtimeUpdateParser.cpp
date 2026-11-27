@@ -11,12 +11,26 @@ namespace dispatcharr
 
 std::string ParseRelevantRealtimeUpdateEventType(const std::string& message)
 {
+  return ParseRelevantRealtimeUpdateEventType(ParseJsonOrDiscarded(message));
+}
+
+RealtimeUpdateMessage ClassifyRealtimeUpdateMessage(const std::string& message)
+{
+  const nlohmann::json parsed = ParseJsonOrDiscarded(message);
+  RealtimeUpdateMessage result;
+  result.refresh = ClassifyRefreshEvent(parsed);
+  if (result.refresh == RefreshEventKind::kNone)
+    result.recordingEventType = ParseRelevantRealtimeUpdateEventType(parsed);
+  return result;
+}
+
+std::string ParseRelevantRealtimeUpdateEventType(const nlohmann::json& parsed)
+{
   static const std::unordered_set<std::string> kRelevantEventTypes = {
       "recording_started", "recording_ended",     "recording_stopped",   "recording_extended",
       "recording_updated", "recording_cancelled", "recordings_refreshed"};
   try
   {
-    nlohmann::json parsed = ParseJsonOrDiscarded(message);
     if (!parsed.contains("data") || !parsed["data"].is_object())
       return "";
     const nlohmann::json& data = parsed["data"];

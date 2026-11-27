@@ -742,6 +742,8 @@ private:
   // kRecordingsAndTimersCacheTtlSeconds on the very next refresh.
   void InvalidateAndTriggerRecordingUpdate();
   void InvalidateAndTriggerTimerUpdate();
+  // Both, timers first: the order the in-progress latch depends on (see HandleRealtimeUpdateMessage()), under one lock.
+  void InvalidateAndTriggerTimerAndRecordingUpdate();
   // If m_client's current API key differs from keyBefore (captured by the
   // caller right before whatever DispatcharrClient call may have
   // self-healed it -- see OpenRecordedStream()'s own comment for why this
@@ -749,6 +751,28 @@ private:
   // SetSettingString() below), persists the new key so a later restart of
   // this install doesn't immediately invalidate it again.
   void PersistApiKeyIfChanged(const std::string& keyBefore);
+  // PersistApiKeyIfChanged() against the key held when this was made, on every normal way out of the scope, so a
+  // recorded-stream entry point persists a key its call changed whichever way it returns. Not while an exception
+  // unwinds the scope: the entry points' handlers never persisted, and a destructor must not throw.
+  class ApiKeyPersistScope
+  {
+  public:
+    explicit ApiKeyPersistScope(PVRDispatcharr& owner);
+    ~ApiKeyPersistScope();
+    ApiKeyPersistScope(const ApiKeyPersistScope&) = delete;
+    ApiKeyPersistScope& operator=(const ApiKeyPersistScope&) = delete;
+    // Persists now, then compares against the key held after that.
+    void PersistNow();
+    const std::string& KeyBefore() const
+    {
+      return m_keyBefore;
+    }
+
+  private:
+    PVRDispatcharr& m_owner;
+    std::string m_keyBefore;
+    int m_exceptionsAtStart;
+  };
   // Writes `key` to the api_key setting and reads it back (see m_apiKeyStoredAfterDroppedWrite).
   void StoreApiKeySetting(const std::string& key);
   // Writes the API key and owner stamps the constructor held back (m_apiKeyStoredWhenHeld, m_ownerStampsOwed), before
@@ -763,6 +787,17 @@ private:
   // joins its threads, and on Kodi 22 a write then waits for the GUI lock, held by a GUI thread waiting for the clients
   // lock. Every write site checks it, and a blocked sync reports itself not done; the next instance does it.
   bool SettingsWritesBlocked() const;
+  // A setting write that is skipped when the setting already holds `value`, held back while SettingsWritesBlocked(),
+  // and read back afterwards: kDropped when Kodi did not keep it (a settings dialog open, then cancelled).
+  enum class SettingWrite
+  {
+    kUnchanged,
+    kBlocked,
+    kWritten,
+    kDropped,
+  };
+  SettingWrite WriteSettingChecked(const char* id, const std::string& value, const std::string& fallback);
+  SettingWrite WriteSettingChecked(const char* id, bool value, bool fallback);
   // Ends m_settingsWritesHeld and runs RunSettingsSyncs() on a tracked thread, so the held writes do not wait behind
   // the background thread's first channel and guide download.
   void ReleaseHeldSettingsWrites();

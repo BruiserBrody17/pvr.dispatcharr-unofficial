@@ -1,6 +1,8 @@
 #include "RecurringRuleEdit.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <functional>
+#include <vector>
 
 using namespace dispatcharr;
 
@@ -355,4 +357,145 @@ TEST_CASE("only the newest reports of a rule are kept", "[RecurringRuleEdit]")
   const std::string newest = "Name " + std::to_string(ReportedRecurringRuleHistory::kMaxReportsPerRule);
   CHECK(history.Find(5, tokens.front())->fields.name == newest); // evicted: newest instead
   CHECK(history.Find(5, tokens[1])->fields.name == "Name 1");
+}
+
+// ---------------------------------------------------------------------
+// BuildRecurringRuleEditPatch: UpdateTimer()'s assembly of the PATCH
+// ---------------------------------------------------------------------
+
+namespace
+{
+RecurringRuleEditRequest EditOf(const RecurringRuleFields& baseline, const RecurringRuleFields& edited)
+{
+  RecurringRuleEditRequest request;
+  request.baseline = baseline;
+  request.edited = edited;
+  request.timerStart = 1000;
+  request.timerEnd = 2000;
+  request.hasEndDateField = true;
+  request.currentEndDate = 1798761600; // the rule has an end date: no open-ended fallback
+  request.now = 1767225600;
+  request.windowDays = 30;
+  return request;
+}
+} // namespace
+
+TEST_CASE("BuildRecurringRuleEditPatch assembles UpdateTimer()'s PATCH", "[RecurringRuleEdit]")
+{
+  const RecurringRuleFields base = Rule();
+  struct Case
+  {
+    const char* what;
+    std::function<void(RecurringRuleEditRequest&)> edit;
+    std::function<void(const RecurringRuleEditPlan&)> check;
+  };
+  const std::vector<Case> cases = {
+      {"nothing changed: nothing to send", [](RecurringRuleEditRequest&) {},
+       [](const RecurringRuleEditPlan& p)
+       {
+         CHECK(p.patch.IsEmpty());
+         CHECK_FALSE(p.gaveOpenEndedRuleAnEndDate);
+       }},
+      {"a toggle sends only enabled", [](RecurringRuleEditRequest& r) { r.edited.enabled = false; },
+       [](const RecurringRuleEditPlan& p)
+       {
+         REQUIRE(p.patch.enabled);
+         CHECK_FALSE(*p.patch.enabled);
+         CHECK_FALSE(p.patch.name);
+         CHECK_FALSE(p.patch.startTimeOfDaySeconds);
+       }},
+      {"a rename of an owned rule keeps its marker",
+       [](RecurringRuleEditRequest& r)
+       {
+         r.edited.name = "Late News";
+         r.ownedRule = true;
+       },
+       [](const RecurringRuleEditPlan& p)
+       {
+         REQUIRE(p.patch.name);
+         CHECK(*p.patch.name == "Late News [Kodi]");
+       }},
+      {"a rename of a rule that is not owned does not make it owned",
+       [](RecurringRuleEditRequest& r) { r.edited.name = "Late News"; },
+       [](const RecurringRuleEditPlan& p)
+       {
+         REQUIRE(p.patch.name);
+         CHECK(*p.patch.name == "Late News");
+       }},
+      {"an owned rule that was not renamed sends no name",
+       [](RecurringRuleEditRequest& r)
+       {
+         r.ownedRule = true;
+         r.edited.enabled = false;
+       },
+       [](const RecurringRuleEditPlan& p) { CHECK_FALSE(p.patch.name); }},
+      {"times Kodi handed back as shown keep the stored times, though re-derived ones differ",
+       [](RecurringRuleEditRequest& r)
+       {
+         r.reportedStart = r.timerStart;
+         r.reportedEnd = r.timerEnd;
+         r.edited.startTimeOfDaySeconds += 3600;
+         r.edited.endTimeOfDaySeconds += 3600;
+       },
+       [](const RecurringRuleEditPlan& p) { CHECK(p.patch.IsEmpty()); }},
+      {"a moved start sends the derived start",
+       [](RecurringRuleEditRequest& r)
+       {
+         r.reportedStart = r.timerStart - 60;
+         r.reportedEnd = r.timerEnd;
+         r.edited.startTimeOfDaySeconds += 3600;
+       },
+       [](const RecurringRuleEditPlan& p)
+       {
+         REQUIRE(p.patch.startTimeOfDaySeconds);
+         CHECK(*p.patch.startTimeOfDaySeconds == Rule().startTimeOfDaySeconds + 3600);
+         CHECK_FALSE(p.patch.endTimeOfDaySeconds);
+       }},
+      {"an open-ended rule is given an end date, even by an edit that changes nothing else",
+       [](RecurringRuleEditRequest& r) { r.currentEndDate = 0; },
+       [](const RecurringRuleEditPlan& p)
+       {
+         CHECK(p.gaveOpenEndedRuleAnEndDate);
+         REQUIRE(p.patch.endDate);
+         CHECK(*p.patch.endDate == 1767225600 + 30 * 86400);
+       }},
+      {"an open-ended rule whose first day is ahead counts its window from that day",
+       [](RecurringRuleEditRequest& r)
+       {
+         r.currentEndDate = 0;
+         r.edited.startDate = r.now + 10 * 86400;
+       },
+       [](const RecurringRuleEditPlan& p)
+       {
+         REQUIRE(p.patch.endDate);
+         CHECK(*p.patch.endDate == 1767225600 + 40 * 86400);
+         CHECK(p.patch.startDate);
+       }},
+      {"a rule whose end_date field is missing gets no end date",
+       [](RecurringRuleEditRequest& r)
+       {
+         r.hasEndDateField = false;
+         r.currentEndDate = 0;
+       },
+       [](const RecurringRuleEditPlan& p)
+       {
+         CHECK_FALSE(p.patch.endDate);
+         CHECK_FALSE(p.gaveOpenEndedRuleAnEndDate);
+       }},
+      {"no cached rule: every field is sent", [](RecurringRuleEditRequest& r) { r.baseline.reset(); },
+       [](const RecurringRuleEditPlan& p)
+       {
+         CHECK(p.patch.channelId);
+         CHECK(p.patch.name);
+         CHECK(p.patch.daysOfWeek);
+         CHECK(p.patch.enabled);
+       }},
+  };
+  for (const Case& c : cases)
+  {
+    CAPTURE(c.what);
+    RecurringRuleEditRequest request = EditOf(base, base);
+    c.edit(request);
+    c.check(BuildRecurringRuleEditPatch(request));
+  }
 }

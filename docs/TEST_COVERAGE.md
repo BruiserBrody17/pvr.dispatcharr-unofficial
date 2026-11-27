@@ -1147,6 +1147,12 @@ shape and which event names on that shared "updates" channel are
 actually recording/timer-relevant (everything else, e.g. EPG matching
 progress, is silently ignored, not an error).
 
+2026-11-26: `ClassifyRealtimeUpdateMessage()`, the one parse `PVRDispatcharr::HandleRealtimeUpdateMessage()` now does
+for both questions (it used to parse each message twice, once for `ClassifyRefreshEvent()`, `RefreshEvents`, and once
+here); the string versions of both stay, as wrappers of overloads taking the parsed message. The test checks a refresh
+event gives no recording event, a recording event, and that malformed, non-object and irrelevant messages
+give the same "neither" answer as the two string functions.
+
 ### `RecordedStreamRegistry`
 
 2026-10-14 (`Piers` branch): several recorded streams open at once, as Kodi 22 allows. `RecordedStreamRegistry` (`src/RecordedStreamRegistry.h`, `tests/test_recorded_stream_registry.cpp`: ids count up from 1 and a freed number is never handed out again, 0 and negatives are never issued or found, `Remove` is idempotent, a stream removed while a caller holds it stays alive for that caller, `TakeAll` empties it, and concurrent add/find/remove never issue a duplicate, which the TSan job also runs) holds one state object per stream. `PlanInProgressSegmentCacheUpdate()` (`InProgressSegmentCache.h`, `tests/test_in_progress_segment_cache.cpp`) replaces `ShouldReseedInProgressSegmentCache()`: with several streams of one recording sharing the segment cache entry, a stream that is behind another must not cut the entry back (it did, by one segment per probe), so the plan is none, append from the entry's own length, or reseed, and the old reseed cases (an emptied entry, a short one) are kept as tests. The wiring is the glue harness: `rec_two_same`, `rec_two_distinct`, `ip_two_same`, `ip_two_distinct` and `mixed` open streams without closing any and check ids, the per-id real-time and times answers, every byte against the stream's own recording (the fake serves four recordings with different tags), independent positions and both close orders; `ip_open_while_playing` that a stream being read is not held up by another's 2.5 s cold start (longest read 46 ms there); `multi_close_race` Close from another thread against four readers; `multi_dtor` the destructor freeing every stream (leak detection on); and `pvr_harness streams2` the same through the C function table, including unknown ids. All in CI, and run under ThreadSanitizer by hand without a report. Mutation-checked: with `CloseRecordedStream()` closing every stream (the single-slot behaviour) the five two-stream scenarios and `streams2` fail. What no test reaches is Kodi 22 itself opening a second stream, which `docs/MANUAL_TESTING.md` covers on a Kodi 22 build. The first run of `ip_two_same` also found a race in the driver (its byte-pattern table was built lazily by two reader threads), not in the addon.
@@ -1451,6 +1457,13 @@ against the report it carries the token of rather than a newer one (fails with t
 own instants come back with it, the newest-report fallback for an unknown token, forgetting a rule no longer reported,
 de-duplicating an unchanged refresh, and the eight-report bound. The glue harness's `functional` scenario runs the same
 sequence through the real `GetTimers()`/`UpdateTimer()` against the fake (`recurring_rename` knob).
+
+2026-11-26: `BuildRecurringRuleEditPatch()`, the PATCH assembly that `UpdateTimer()` did inline (the structural
+refactors of `PVRDispatcharr`, `docs/OPEN_ITEMS.md`): one table test of eleven cases, an unchanged save, a bare toggle,
+the ownership marker kept on an owned rule's rename and not added to one that is not owned (nor sent when the name did
+not change), the shown-as-reported times kept against re-derived ones and a moved start sent alone, an open-ended rule
+given an end date (from today, or from a start date still ahead) and none for a rule without the field, and every
+field sent with no cached rule.
 
 ### `RecurringRuleRenewal`
 

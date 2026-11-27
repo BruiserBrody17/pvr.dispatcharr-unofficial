@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <new>
 #include <ctime>
+#include <exception>
 #include <functional>
 #include <thread>
 
@@ -49,6 +50,15 @@ using namespace dispatcharr;
 
 namespace
 {
+
+// Stores `value` in `field`, true when that changed it: OnAddonSettingChanged()'s test for a connection setting that
+// really changed, since Kodi delivers same-value notifications too (see m_lastAppliedConfig's comment).
+template <typename T> bool StoreIfChanged(T& field, T value)
+{
+  const bool changed = !(value == field);
+  field = std::move(value);
+  return changed;
+}
 
 // The handler of every PVR override's function-try-block: logs what escaped, then the override answers the failure
 // value Kodi already handles (PVR_ERROR_FAILED, false, -1). Kodi's thunks catch nothing, so this is the last point in
@@ -281,16 +291,11 @@ bool PVRDispatcharr::SyncTimezoneFromDispatcharr(bool* zoneChangedOut)
     return false;
   }
 
-  // Both writes below are checked by reading the setting back (see the last
-  // comment in this function): Kodi discards an addon-initiated SetSetting*()
-  // while this addon's settings dialog is open and then cancelled, and the
-  // call returns void either way.
-  if (kodi::addon::GetSettingString("dispatcharr_timezone_info", "") != timeZone)
-  {
-    if (SettingsWritesBlocked())
-      return false; // synced once the instance is registered (m_settingsWritesHeld), if it is not being replaced
-    kodi::addon::SetSettingString("dispatcharr_timezone_info", timeZone);
-  }
+  // Through WriteSettingChecked(). Only the zone setting's write has to land for this to count as synced (see the last
+  // comment in this function); a dropped write of this informational one is not retried, as before.
+  // Blocked: synced once the instance is registered (m_settingsWritesHeld), if it is not being replaced.
+  if (WriteSettingChecked("dispatcharr_timezone_info", timeZone, std::string()) == SettingWrite::kBlocked)
+    return false;
 
   // The dropdown only knows a zone by its modern name, while Dispatcharr's web
   // UI can store an older spelling (Asia/Calcutta): select the canonical one,
@@ -298,10 +303,11 @@ bool PVRDispatcharr::SyncTimezoneFromDispatcharr(bool* zoneChangedOut)
   // dispatcharr::DesiredRecurringRuleTimezoneSetting() (TimeZoneUtil.h, tested).
   bool known = false;
   std::string desiredZoneSetting = dispatcharr::DesiredRecurringRuleTimezoneSetting(timeZone, time(nullptr), &known);
-  if (kodi::addon::GetSettingString("recurring_rule_timezone", "manual") != desiredZoneSetting)
+  const SettingWrite zoneWrite = WriteSettingChecked("recurring_rule_timezone", desiredZoneSetting, "manual");
+  if (zoneWrite == SettingWrite::kBlocked)
+    return false;
+  if (zoneWrite != SettingWrite::kUnchanged)
   {
-    if (SettingsWritesBlocked())
-      return false;
     // Only worth the extra authenticated request (GetSupportedTimezones()
     // -- see its own comment) when there's actually something to debug
     // and someone's turned debug logging on to see it: distinguishes "a
@@ -325,8 +331,7 @@ bool PVRDispatcharr::SyncTimezoneFromDispatcharr(bool* zoneChangedOut)
     }
     kodi::Log(ADDON_LOG_DEBUG, "pvr.dispatcharr-unofficial: setting recurring_rule_timezone=%s (%s)",
               desiredZoneSetting.c_str(), zoneKindNote.c_str());
-    kodi::addon::SetSettingString("recurring_rule_timezone", desiredZoneSetting);
-    // Read back rather than assumed. Kodi's UpdateSettingInActiveDialog()
+    // Read back rather than assumed (WriteSettingChecked()). Kodi's UpdateSettingInActiveDialog()
     // routes this write into the open settings dialog's own pending value
     // when that dialog is showing this addon, and drops it if the dialog is
     // then cancelled -- and since this returns true once Dispatcharr's answer
@@ -334,7 +339,7 @@ bool PVRDispatcharr::SyncTimezoneFromDispatcharr(bool* zoneChangedOut)
     // leaving every recurring rule scheduled with the wrong zone for the
     // session. Not synced yet, then: the background thread tries again, and
     // the write lands once no dialog is in the way.
-    if (kodi::addon::GetSettingString("recurring_rule_timezone", "manual") != desiredZoneSetting)
+    if (zoneWrite == SettingWrite::kDropped)
     {
       kodi::Log(ADDON_LOG_DEBUG,
                 "pvr.dispatcharr-unofficial: recurring_rule_timezone write didn't land (settings dialog open?) -- "
@@ -349,6 +354,8 @@ bool PVRDispatcharr::SyncTimezoneFromDispatcharr(bool* zoneChangedOut)
 
 // Defined with the other state files below.
 static bool WriteStateFileAtomically(const std::string& path, const std::string& text);
+static bool ReadStateFile(const std::string& path, std::string& text);
+static bool SaveStateFile(const char* name, const std::string& text);
 
 bool PVRDispatcharr::SyncDvrPaddingFromDispatcharr(ConstructionPadding* construction)
 {
@@ -553,11 +560,7 @@ void PVRDispatcharr::HandOffPaddingEdit(bool isPre, const dispatcharr::Config& t
   m_paddingHandoff.useHttps = target.useHttps;
   m_paddingHandoff.username = target.username;
   (isPre ? m_paddingHandoff.pre : m_paddingHandoff.post) = true;
-  const std::string dir = kodi::addon::GetUserPath();
-  if (!kodi::vfs::DirectoryExists(dir))
-    kodi::vfs::CreateDirectory(dir);
-  if (WriteStateFileAtomically(kodi::addon::GetUserPath("padding_handoff.json"),
-                               dispatcharr::SerializePaddingHandoff(m_paddingHandoff)))
+  if (SaveStateFile("padding_handoff.json", dispatcharr::SerializePaddingHandoff(m_paddingHandoff)))
   {
     kodi::Log(ADDON_LOG_INFO,
               "pvr.dispatcharr-unofficial: the DVR padding was changed together with a setting that restarts the "
@@ -669,17 +672,7 @@ void PVRDispatcharr::TakePaddingHandoff()
   if (!kodi::vfs::FileExists(path, false))
     return;
   std::string text;
-  {
-    kodi::vfs::CFile file;
-    if (file.OpenFile(path, 0))
-    {
-      char buffer[1024];
-      ssize_t got;
-      while ((got = file.Read(buffer, sizeof(buffer))) > 0)
-        text.append(buffer, static_cast<std::size_t>(got));
-      file.Close();
-    }
-  }
+  ReadStateFile(path, text); // one that cannot be opened is taken (deleted) all the same
   // Taken once, whatever it holds: a failed push is retried in memory like any other edit, and a file left behind
   // would push the same edit again at every start, over a value changed on the server since.
   kodi::vfs::DeleteFile(path);
@@ -736,22 +729,20 @@ bool PVRDispatcharr::SyncAdminStatusFromDispatcharr()
     return false;
   }
 
-  if (kodi::addon::GetSettingBoolean("dispatcharr_is_admin", true) != isAdmin)
+  // Checked again once the instance is registered (m_settingsWritesHeld) when blocked. Read back: a flag left at the
+  // wrong value by a dropped write would never be written again once this reported success.
+  switch (WriteSettingChecked("dispatcharr_is_admin", isAdmin, true))
   {
-    if (SettingsWritesBlocked())
-      return false; // checked again once the instance is registered (m_settingsWritesHeld)
-    kodi::addon::SetSettingBoolean("dispatcharr_is_admin", isAdmin);
-    // Read back, like SyncTimezoneFromDispatcharr()'s own write: Kodi drops an
-    // addon-initiated SetSetting*() while this addon's settings dialog is open
-    // and then cancelled, and a flag left at the wrong value would never be
-    // written again once this reported success.
-    if (kodi::addon::GetSettingBoolean("dispatcharr_is_admin", true) != isAdmin)
-    {
-      kodi::Log(ADDON_LOG_DEBUG,
-                "pvr.dispatcharr-unofficial: dispatcharr_is_admin write didn't land (settings dialog open?) -- will "
-                "retry");
-      return false;
-    }
+  case SettingWrite::kBlocked:
+    return false;
+  case SettingWrite::kDropped:
+    kodi::Log(ADDON_LOG_DEBUG,
+              "pvr.dispatcharr-unofficial: dispatcharr_is_admin write didn't land (settings dialog open?) -- will "
+              "retry");
+    return false;
+  case SettingWrite::kUnchanged:
+  case SettingWrite::kWritten:
+    break;
   }
 
   // live_timeshift_mode's own dropdown can't be restricted the way the
@@ -987,6 +978,29 @@ bool PVRDispatcharr::SettingsWritesBlocked() const
   return m_settingsWritesHeld || m_restartPending || m_shuttingDown;
 }
 
+// Read back because Kodi discards an addon-initiated SetSetting*() while this addon's settings dialog is open and then
+// cancelled, and the call returns void either way.
+PVRDispatcharr::SettingWrite PVRDispatcharr::WriteSettingChecked(const char* id, const std::string& value,
+                                                                 const std::string& fallback)
+{
+  if (kodi::addon::GetSettingString(id, fallback) == value)
+    return SettingWrite::kUnchanged;
+  if (SettingsWritesBlocked())
+    return SettingWrite::kBlocked;
+  kodi::addon::SetSettingString(id, value);
+  return kodi::addon::GetSettingString(id, fallback) == value ? SettingWrite::kWritten : SettingWrite::kDropped;
+}
+
+PVRDispatcharr::SettingWrite PVRDispatcharr::WriteSettingChecked(const char* id, bool value, bool fallback)
+{
+  if (kodi::addon::GetSettingBoolean(id, fallback) == value)
+    return SettingWrite::kUnchanged;
+  if (SettingsWritesBlocked())
+    return SettingWrite::kBlocked;
+  kodi::addon::SetSettingBoolean(id, value);
+  return kodi::addon::GetSettingBoolean(id, fallback) == value ? SettingWrite::kWritten : SettingWrite::kDropped;
+}
+
 void PVRDispatcharr::RunSettingsSyncs()
 {
   // One runner at a time (the background thread, and the thread that releases the held writes); the other skips rather
@@ -1028,7 +1042,9 @@ PVRDispatcharr::PVRDispatcharr(const kodi::addon::IInstanceInfo& instance, bool 
     : CInstancePVRClient(instance), m_lastAppliedConfig(LoadConfigFromSettings()),
       m_apiKeyOwnerHost(ComputeApiKeyOwnerServer(m_lastAppliedConfig)),
       m_apiKeyOwnerUsername(m_lastAppliedConfig.username), m_constructionConfig(m_lastAppliedConfig),
-      m_client(LoadConfigFromSettings())
+      // The same snapshot, not a second read: a setting saved between two reads gave the client one config and the
+      // change detection another. m_lastAppliedConfig is declared (so initialised) first.
+      m_client(m_lastAppliedConfig)
 {
   // A constructor that throws gets no destructor call, and its members are then destroyed with whatever it had started
   // still running: a detached task (the startup login schedules a connection report) left joinable in
@@ -1750,47 +1766,19 @@ ADDON_STATUS PVRDispatcharr::OnAddonSettingChanged(const std::string& settingNam
     // to do with this setting actually changing.
     bool changed = false;
     if (settingName == "host")
-    {
-      std::string value = settingValue.GetString();
-      changed = value != m_lastAppliedConfig.host;
-      m_lastAppliedConfig.host = std::move(value);
-    }
+      changed = StoreIfChanged(m_lastAppliedConfig.host, settingValue.GetString());
     else if (settingName == "port")
-    {
-      int value = settingValue.GetInt();
-      changed = value != m_lastAppliedConfig.port;
-      m_lastAppliedConfig.port = value;
-    }
+      changed = StoreIfChanged(m_lastAppliedConfig.port, settingValue.GetInt());
     else if (settingName == "use_https")
-    {
-      bool value = settingValue.GetBoolean();
-      changed = value != m_lastAppliedConfig.useHttps;
-      m_lastAppliedConfig.useHttps = value;
-    }
+      changed = StoreIfChanged(m_lastAppliedConfig.useHttps, settingValue.GetBoolean());
     else if (settingName == "username")
-    {
-      std::string value = settingValue.GetString();
-      changed = value != m_lastAppliedConfig.username;
-      m_lastAppliedConfig.username = std::move(value);
-    }
+      changed = StoreIfChanged(m_lastAppliedConfig.username, settingValue.GetString());
     else if (settingName == "password")
-    {
-      std::string value = settingValue.GetString();
-      changed = value != m_lastAppliedConfig.password;
-      m_lastAppliedConfig.password = std::move(value);
-    }
+      changed = StoreIfChanged(m_lastAppliedConfig.password, settingValue.GetString());
     else if (settingName == "verify_ssl")
-    {
-      bool value = settingValue.GetBoolean();
-      changed = value != m_lastAppliedConfig.verifySsl;
-      m_lastAppliedConfig.verifySsl = value;
-    }
+      changed = StoreIfChanged(m_lastAppliedConfig.verifySsl, settingValue.GetBoolean());
     else if (settingName == "timeout")
-    {
-      int value = settingValue.GetInt();
-      changed = value != m_lastAppliedConfig.timeoutSeconds;
-      m_lastAppliedConfig.timeoutSeconds = value;
-    }
+      changed = StoreIfChanged(m_lastAppliedConfig.timeoutSeconds, settingValue.GetInt());
     else if (settingName == "api_key")
     {
       std::string value = settingValue.GetString();
@@ -1925,8 +1913,7 @@ void PVRDispatcharr::StartRecordingRefreshThread()
                                // Timers before recordings -- see HandleRealtimeUpdateMessage()'s
                                // own comment on why the order matters here, not just at
                                // AddTimer()'s already-established site.
-                               InvalidateAndTriggerTimerUpdate();
-                               InvalidateAndTriggerRecordingUpdate();
+                               InvalidateAndTriggerTimerAndRecordingUpdate();
                                lock.lock();
                              }
                            });
@@ -2131,20 +2118,37 @@ static bool WriteStateFileAtomically(const std::string& path, const std::string&
   return direct;
 }
 
-void PVRDispatcharr::LoadRecurringAdoptionState()
+// The whole of a state file into `text`; false, with nothing read, when it is absent or cannot be opened.
+static bool ReadStateFile(const std::string& path, std::string& text)
 {
-  const std::string path = kodi::addon::GetUserPath("recurring_rule_adoption.json");
+  text.clear();
   if (!kodi::vfs::FileExists(path, false))
-    return;
+    return false;
   kodi::vfs::CFile file;
   if (!file.OpenFile(path, 0))
-    return;
-  std::string text;
-  char buffer[4096];
+    return false;
+  char buffer[8192];
   ssize_t got;
   while ((got = file.Read(buffer, sizeof(buffer))) > 0)
     text.append(buffer, static_cast<std::size_t>(got));
   file.Close();
+  return true;
+}
+
+// `name` in the addon's user directory (created first if it does not exist yet), through WriteStateFileAtomically().
+static bool SaveStateFile(const char* name, const std::string& text)
+{
+  const std::string dir = kodi::addon::GetUserPath();
+  if (!kodi::vfs::DirectoryExists(dir))
+    kodi::vfs::CreateDirectory(dir);
+  return WriteStateFileAtomically(kodi::addon::GetUserPath(name), text);
+}
+
+void PVRDispatcharr::LoadRecurringAdoptionState()
+{
+  std::string text;
+  if (!ReadStateFile(kodi::addon::GetUserPath("recurring_rule_adoption.json"), text))
+    return;
   dispatcharr::RecurringRuleAdoptionState loaded;
   if (dispatcharr::ParseAdoptionState(text, loaded))
     m_recurringAdoption = loaded;
@@ -2152,11 +2156,7 @@ void PVRDispatcharr::LoadRecurringAdoptionState()
 
 void PVRDispatcharr::SaveRecurringAdoptionState()
 {
-  const std::string dir = kodi::addon::GetUserPath();
-  if (!kodi::vfs::DirectoryExists(dir))
-    kodi::vfs::CreateDirectory(dir);
-  const std::string text = dispatcharr::SerializeAdoptionState(m_recurringAdoption);
-  if (!WriteStateFileAtomically(kodi::addon::GetUserPath("recurring_rule_adoption.json"), text))
+  if (!SaveStateFile("recurring_rule_adoption.json", dispatcharr::SerializeAdoptionState(m_recurringAdoption)))
     kodi::Log(ADDON_LOG_WARNING, "pvr.dispatcharr-unofficial: could not save the recurring-rule marking state");
 }
 
@@ -2332,13 +2332,14 @@ void PVRDispatcharr::HandleRealtimeUpdateMessage(const std::string& message)
   // An EPG or M3U refresh that has just finished on the server is its own kind of event: it says Dispatcharr's guide or
   // channel list differs from the copy this addon holds, which would otherwise be noticed at the next polling window
   // (hours). See dispatcharr::ClassifyRefreshEvent() for what the real sequences look like.
-  const dispatcharr::RefreshEventKind refreshKind = dispatcharr::ClassifyRefreshEvent(message);
-  if (refreshKind != dispatcharr::RefreshEventKind::kNone)
+  // One parse for both questions (ClassifyRealtimeUpdateMessage()): a realtime message used to be parsed twice.
+  dispatcharr::RealtimeUpdateMessage classified = dispatcharr::ClassifyRealtimeUpdateMessage(message);
+  if (classified.refresh != dispatcharr::RefreshEventKind::kNone)
   {
-    HandleRefreshEvent(refreshKind);
+    HandleRefreshEvent(classified.refresh);
     return;
   }
-  std::string eventType = ParseRelevantRealtimeUpdateEventType(message);
+  std::string eventType = std::move(classified.recordingEventType);
   if (eventType.empty())
     return;
 
@@ -2366,8 +2367,7 @@ void PVRDispatcharr::HandleRealtimeUpdateMessage(const std::string& message)
   // pair of Trigger*Update() calls schedules; firing timers first closes
   // it, at the (already-accepted-elsewhere -- see AddTimer()'s own
   // comment) small cost of the two updates not landing atomically.
-  InvalidateAndTriggerTimerUpdate();
-  InvalidateAndTriggerRecordingUpdate();
+  InvalidateAndTriggerTimerAndRecordingUpdate();
 }
 
 void PVRDispatcharr::StartRealtimeUpdateThread()
@@ -2451,8 +2451,7 @@ void PVRDispatcharr::StartRealtimeUpdateThread()
                                   "pvr.dispatcharr-unofficial: realtime updates reconnected -- refreshing timers and "
                                   "recordings for anything missed while disconnected");
                         // Timers before recordings -- see HandleRealtimeUpdateMessage()'s own comment.
-                        InvalidateAndTriggerTimerUpdate();
-                        InvalidateAndTriggerRecordingUpdate();
+                        InvalidateAndTriggerTimerAndRecordingUpdate();
                       }
 
                       while (!shouldStop())
@@ -3249,8 +3248,7 @@ bool PVRDispatcharr::EnsureEpgLoaded()
   {
     // Timers before recordings -- see HandleRealtimeUpdateMessage()'s own
     // comment on why the order matters.
-    InvalidateAndTriggerTimerUpdate();
-    InvalidateAndTriggerRecordingUpdate();
+    InvalidateAndTriggerTimerAndRecordingUpdate();
   }
   return true;
 }
@@ -3459,18 +3457,9 @@ unsigned int PVRDispatcharr::ResolveRecordingBroadcastId(const dispatcharr::Reco
 
 void PVRDispatcharr::LoadRecordingEpgLinks()
 {
-  const std::string path = kodi::addon::GetUserPath("recording_epg_links.json");
-  if (!kodi::vfs::FileExists(path, false))
-    return;
-  kodi::vfs::CFile file;
-  if (!file.OpenFile(path, 0))
-    return;
   std::string text;
-  char buffer[8192];
-  ssize_t got;
-  while ((got = file.Read(buffer, sizeof(buffer))) > 0)
-    text.append(buffer, static_cast<std::size_t>(got));
-  file.Close();
+  if (!ReadStateFile(kodi::addon::GetUserPath("recording_epg_links.json"), text))
+    return;
 
   dispatcharr::RecordingEpgLinkMap loaded;
   if (!dispatcharr::ParseRecordingEpgLinks(text, loaded))
@@ -3496,10 +3485,7 @@ void PVRDispatcharr::SaveRecordingEpgLinksIfDirty()
     text = dispatcharr::SerializeRecordingEpgLinks(m_recordingEpgLinks);
     m_recordingEpgLinksDirty = false;
   }
-  const std::string dir = kodi::addon::GetUserPath();
-  if (!kodi::vfs::DirectoryExists(dir))
-    kodi::vfs::CreateDirectory(dir);
-  if (!WriteStateFileAtomically(kodi::addon::GetUserPath("recording_epg_links.json"), text))
+  if (!SaveStateFile("recording_epg_links.json", text))
   {
     kodi::Log(ADDON_LOG_WARNING, "pvr.dispatcharr-unofficial: could not save the recording guide-link file");
     std::lock_guard<std::mutex> lock(m_dataMutex);
@@ -4512,6 +4498,47 @@ void PVRDispatcharr::InvalidateAndTriggerTimerUpdate()
   TriggerTimerUpdate();
 }
 
+void PVRDispatcharr::InvalidateAndTriggerTimerAndRecordingUpdate()
+{
+  // One invalidation of everything either trigger reads, then the two triggers. Written out as the two calls above, the
+  // recordings cache was invalidated a second time between them, which only dropped what the timer update had just
+  // fetched after this change; a fetch begun before it is refused by the generations either way.
+  {
+    std::lock_guard<std::mutex> lock(m_dataMutex);
+    m_recordingsCachedAt = {};
+    m_seriesRulesCachedAt = {};
+    ++m_recordingsGeneration;
+    ++m_seriesRulesGeneration;
+  }
+  TriggerTimerUpdate();
+  TriggerRecordingUpdate();
+}
+
+PVRDispatcharr::ApiKeyPersistScope::ApiKeyPersistScope(PVRDispatcharr& owner)
+    : m_owner(owner), m_keyBefore(owner.m_client.GetApiKey()), m_exceptionsAtStart(std::uncaught_exceptions())
+{
+}
+
+PVRDispatcharr::ApiKeyPersistScope::~ApiKeyPersistScope()
+{
+  if (std::uncaught_exceptions() > m_exceptionsAtStart)
+    return;
+  try
+  {
+    m_owner.PersistApiKeyIfChanged(m_keyBefore);
+  }
+  catch (...)
+  {
+    LogEscapedException(__func__);
+  }
+}
+
+void PVRDispatcharr::ApiKeyPersistScope::PersistNow()
+{
+  m_owner.PersistApiKeyIfChanged(m_keyBefore);
+  m_keyBefore = m_owner.m_client.GetApiKey();
+}
+
 void PVRDispatcharr::PersistApiKeyIfChanged(const std::string& keyBefore)
 {
   std::string keyAfter = m_client.GetApiKey();
@@ -4593,14 +4620,10 @@ void PVRDispatcharr::WriteApiKeyOwnerStampsIfChanged()
   }
   if (kodi::addon::GetSettingString("api_key_host") != m_apiKeyOwnerHost)
     kodi::addon::SetSettingString("api_key_host", m_apiKeyOwnerHost);
-  // Again before the second: the first one's re-delivery may have asked for a restart.
-  if (kodi::addon::GetSettingString("api_key_username") != m_apiKeyOwnerUsername)
-  {
-    if (SettingsWritesBlocked())
-      m_ownerStampsOwed = true;
-    else
-      kodi::addon::SetSettingString("api_key_username", m_apiKeyOwnerUsername);
-  }
+  // Blocked checked again before the second (WriteSettingChecked()): the first one's re-delivery may have asked for a
+  // restart.
+  if (WriteSettingChecked("api_key_username", m_apiKeyOwnerUsername, std::string()) == SettingWrite::kBlocked)
+    m_ownerStampsOwed = true;
 }
 
 void PVRDispatcharr::ReassertApiKeySetting()
@@ -4696,8 +4719,7 @@ try
   // capable of exposing a *different*, freshly-started recording to
   // Kodi's own ambient IsInProgress() check before its own timer update
   // has separately caught up.
-  InvalidateAndTriggerTimerUpdate();
-  InvalidateAndTriggerRecordingUpdate();
+  InvalidateAndTriggerTimerAndRecordingUpdate();
   return PVR_ERROR_NO_ERROR;
 }
 catch (...)
@@ -4739,13 +4761,11 @@ try
     // `PVRRecording.cpp`) before that recording's own timer update has
     // separately caught up, same as `DeleteRecording()`'s own comment
     // already documents.
-    InvalidateAndTriggerTimerUpdate();
-    InvalidateAndTriggerRecordingUpdate();
+    InvalidateAndTriggerTimerAndRecordingUpdate();
     return PVR_ERROR_SERVER_ERROR;
   }
   // See DeleteRecording()'s own comment above.
-  InvalidateAndTriggerTimerUpdate();
-  InvalidateAndTriggerRecordingUpdate();
+  InvalidateAndTriggerTimerAndRecordingUpdate();
   return PVR_ERROR_NO_ERROR;
 }
 catch (...)
@@ -4820,7 +4840,7 @@ try
   streamId = 0;
   int id = std::atoi(recording.GetRecordingId().c_str());
   std::string error;
-  std::string keyBefore = m_client.GetApiKey();
+  ApiKeyPersistScope persistKey(*this);
 
   // Real, confirmed bug found via a project-wide review (a 44th-pass
   // audit), confirmed against Dispatcharr's own real current upstream
@@ -4852,23 +4872,22 @@ try
   // initial login fails (this same startup-timing class of gap again) or
   // that recovery attempt itself fails, m_apiKeyOwnershipVerified
   // stays false and a stale, wrong-account key never gets re-checked for
-  // the rest of the session otherwise, since keyBefore.empty() alone
+  // the rest of the session otherwise, since KeyBefore().empty() alone
   // can't detect a *non-empty*, merely wrong-account key. Retried here
   // on every OpenRecordedStream() call until it actually succeeds, the
   // same self-correcting convention as the plain-empty-key case just
   // above.
-  if (keyBefore.empty() || !m_apiKeyOwnershipVerified)
+  if (persistKey.KeyBefore().empty() || !m_apiKeyOwnershipVerified)
   {
     std::string genKey, genError;
     if (m_client.ObtainApiKey(genKey, genError))
     {
       // Key first, then the stamps, as in the constructor: stamps written before a new key would vouch for the old
       // account's key at the next start if Kodi exited during this open (the glue harness's owner_stamps newkey).
-      PersistApiKeyIfChanged(keyBefore);
+      persistKey.PersistNow();
       // An unchanged key never reaches PersistApiKeyIfChanged()'s stamp writes.
       WriteApiKeyOwnerStampsIfChanged();
       m_apiKeyOwnershipVerified = true;
-      keyBefore = m_client.GetApiKey();
     }
     else
       kodi::Log(ADDON_LOG_ERROR, "pvr.dispatcharr-unofficial: failed to obtain an API key before opening recording: %s",
@@ -4935,8 +4954,7 @@ try
     // (the recording genuinely doesn't exist, a transient network issue)
     // and this returns early without persisting, the next restart would
     // still see the *old*, already-invalidated key on disk and
-    // needlessly regenerate yet again.
-    PersistApiKeyIfChanged(keyBefore);
+    // needlessly regenerate yet again. (persistKey, on the way out.)
     return false;
   }
   // OpenRecordingStream()/OpenInProgressRecordingStream() may have silently
@@ -4949,8 +4967,7 @@ try
   // key live in DispatcharrClient's own m_config.apiKey, so persisting it
   // is purely for durability, not something this already-open stream
   // needs a restart to pick up. Confirmed live as a real bug without
-  // this: it tore down the very stream that had just opened.
-  PersistApiKeyIfChanged(keyBefore);
+  // this: it tore down the very stream that had just opened. (persistKey, on the way out.)
   return true;
 }
 catch (...)
@@ -4999,10 +5016,8 @@ try
   // call -- so a regeneration triggered during in-progress playback
   // specifically was silently never saved, unlike the identical
   // scenario during completed-recording playback.
-  std::string keyBefore = m_client.GetApiKey();
-  int result = m_client.ReadRecordedStream(streamId, buffer, size);
-  PersistApiKeyIfChanged(keyBefore);
-  return result;
+  ApiKeyPersistScope persistKey(*this);
+  return m_client.ReadRecordedStream(streamId, buffer, size);
 }
 catch (...)
 {
@@ -5021,10 +5036,8 @@ try
   // review, not reproduced live; low severity, same as GetStreamTimes()'s
   // own identical gap -- self-healing, just an extra round trip on this
   // install's next restart if left unpersisted.
-  std::string keyBefore = m_client.GetApiKey();
-  int64_t result = m_client.SeekRecordedStream(streamId, position, whence);
-  PersistApiKeyIfChanged(keyBefore);
-  return result;
+  ApiKeyPersistScope persistKey(*this);
+  return m_client.SeekRecordedStream(streamId, position, whence);
 }
 catch (...)
 {
@@ -5039,10 +5052,8 @@ try
   // GetInProgressRecordingStreamLength() also calls
   // RefreshInProgressRecordingManifest() internally, which can trigger
   // the same proactive key-regeneration self-heal.
-  std::string keyBefore = m_client.GetApiKey();
-  int64_t result = m_client.GetRecordedStreamLength(streamId);
-  PersistApiKeyIfChanged(keyBefore);
-  return result;
+  ApiKeyPersistScope persistKey(*this);
+  return m_client.GetRecordedStreamLength(streamId);
 }
 catch (...)
 {
@@ -5083,10 +5094,12 @@ try
   // The same self-heal persistence gap as ReadRecordedStream() (see its comment): the duration below can reach
   // RefreshInProgressRecordingManifest()'s proactive key regeneration. Kodi polls this far more often than a read, so
   // it is plausibly the first place a stale key is noticed.
-  std::string keyBefore = m_client.GetApiKey();
   DispatcharrClient::RecordedStreamTimes recordedTimes;
-  const DispatcharrClient::RecordedStreamLookup lookup = m_client.GetRecordedStreamTimes(streamId, recordedTimes);
-  PersistApiKeyIfChanged(keyBefore);
+  DispatcharrClient::RecordedStreamLookup lookup;
+  {
+    ApiKeyPersistScope persistKey(*this);
+    lookup = m_client.GetRecordedStreamTimes(streamId, recordedTimes);
+  }
   switch (lookup)
   {
   case DispatcharrClient::RecordedStreamLookup::kUnknownStream:
@@ -5669,7 +5682,7 @@ bool PVRDispatcharr::ComputeRecurringRuleFields(const kodi::addon::PVRTimer& tim
   {
     const time_t startTime = timer.GetStartTime();
     const int kodiOffsetMinutes = dispatcharr::LocalUtcOffsetMinutes(startTime);
-    const int utcSecondsOfDay = static_cast<int>(((startTime % 86400) + 86400) % 86400);
+    const int utcSecondsOfDay = SecondsIntoUtcDay(startTime);
     std::string dispatcharrDays;
     for (int day : daysOfWeekOut)
       dispatcharrDays += (dispatcharrDays.empty() ? "" : ",") + std::to_string(day);
@@ -5801,8 +5814,7 @@ try
     kodi::Log(ADDON_LOG_ERROR, "pvr.dispatcharr-unofficial: failed to create timer: %s", error.c_str());
     return PVR_ERROR_SERVER_ERROR;
   }
-  InvalidateAndTriggerTimerUpdate();
-  // A one-time recording for a start time at or near "now" (or an already
+  // The recordings too: a one-time recording for a start time at or near "now" (or an already
   // in-progress EPG event, e.g. Kodi's "Record" button on a live guide
   // entry) may already be actively recording by the time this returns.
   // Without this, Kodi has no reason to re-poll GetRecordings() until its
@@ -5810,11 +5822,11 @@ try
   // did not appear under Recordings for several minutes without it, and a
   // full Kodi restart was what actually surfaced it. Harmless no-op for a
   // genuinely future recording or a series rule.
-  InvalidateAndTriggerRecordingUpdate();
+  InvalidateAndTriggerTimerAndRecordingUpdate();
   // Dispatcharr fills in the recording's real title (custom_properties.
   // program.title, see GetRecordings()) asynchronously, a moment after it
   // actually starts -- confirmed: right at creation, custom_properties is
-  // still `{}`. The immediate InvalidateAndTriggerRecordingUpdate() above
+  // still `{}`. The immediate InvalidateAndTriggerTimerAndRecordingUpdate() above
   // fires before that happens, so Kodi's first (and, confirmed, often
   // *only* -- nothing else prompts it to ask again) fetch gets our
   // "Recording <id>" fallback and keeps showing it indefinitely, even
@@ -5845,7 +5857,7 @@ try
   // never actually reads for the title, is simply `rule.name or ""`,
   // empty for an unnamed rule), not an empty `{}` needing async
   // enrichment the way a plain one-time recording does.
-  // The immediate InvalidateAndTriggerRecordingUpdate() above already
+  // The immediate InvalidateAndTriggerTimerAndRecordingUpdate() above already
   // covers surfacing those without delay; there's simply nothing here for
   // a second, delayed retrigger to catch up on.
   if (timer.GetTimerType() != kTimerTypeSeries && timer.GetTimerType() != kTimerTypeRecurring)
@@ -5863,8 +5875,7 @@ try
           // actually landed -- the same reason this whole delayed
           // refresh exists for GetRecordings(), just not previously
           // applied to GetTimers() as well.
-          InvalidateAndTriggerTimerUpdate();
-          InvalidateAndTriggerRecordingUpdate();
+          InvalidateAndTriggerTimerAndRecordingUpdate();
         });
   }
   return PVR_ERROR_NO_ERROR;
@@ -6258,45 +6269,35 @@ try
       editedFields.endTimeOfDaySeconds = endSeconds;
       editedFields.startDate = startDate;
       editedFields.enabled = enabled;
-      std::optional<RecurringRuleFields> baselineFields;
+      // The PATCH itself: dispatcharr::BuildRecurringRuleEditPatch() (RecurringRuleEdit.h, tested). Names are compared
+      // and sent as Kodi knows them, so the baseline's ownership marker comes off first; times Kodi handed back
+      // exactly as shown are not an edit, whatever re-deriving them would give (the skipped spring-forward hour); and a
+      // rule with no end date at all cannot be saved without being given one.
+      RecurringRuleEditRequest editRequest;
       if (haveBaselineRule)
       {
         RecurringRuleFields b = baselineRule;
         b.name = StripManagedRuleMarker(baselineRule.name);
-        baselineFields = b;
+        editRequest.baseline = b;
       }
-      // Times Kodi handed back exactly as shown are not an edit, whatever re-deriving them would give
-      // (the skipped spring-forward hour) -- see ResolveRecurringRuleTimesOnEdit().
-      const RuleTimesOfDay times =
-          ResolveRecurringRuleTimesOnEdit(baselineFields, timer.GetStartTime(), timer.GetEndTime(), reportedStart,
-                                          reportedEnd, startSeconds, endSeconds);
-      editedFields.startTimeOfDaySeconds = times.startSeconds;
-      editedFields.endTimeOfDaySeconds = times.endSeconds;
-      RecurringRuleEditPatch patch = ComputeRecurringRuleEditPatch(baselineFields, editedFields);
-      // Names are compared and sent as Kodi knows them; a rule the addon owns keeps its
-      // ownership tag through a rename (ManagedRecurringRule.h). A rule that is not owned
-      // is not made so by being edited.
-      if (patch.name)
-      {
-        const bool ownedRule =
-            IsManagedRuleName(haveFresh ? freshRule.name : (haveBaselineRule ? baselineRule.name : ""));
-        if (ownedRule)
-          patch.name = AddManagedRuleMarkerBounded(*patch.name);
-      }
-      // A rule with no end date at all cannot be saved without being given one.
-      if (haveRuleEndDate)
-      {
-        time_t openEndedFallback =
-            ComputeEndDateForOpenEndedRuleEdit(cachedEndDate, startDate, time(nullptr), kRecurringRuleWindowDays);
-        if (openEndedFallback > 0)
-        {
-          patch.endDate = openEndedFallback;
-          kodi::Log(ADDON_LOG_INFO,
-                    "pvr.dispatcharr-unofficial: recurring rule %d has no end_date; giving it a %d-day rolling window "
-                    "so it can be edited",
-                    ruleId, kRecurringRuleWindowDays);
-        }
-      }
+      editRequest.edited = editedFields;
+      editRequest.timerStart = timer.GetStartTime();
+      editRequest.timerEnd = timer.GetEndTime();
+      editRequest.reportedStart = reportedStart;
+      editRequest.reportedEnd = reportedEnd;
+      editRequest.ownedRule =
+          IsManagedRuleName(haveFresh ? freshRule.name : (haveBaselineRule ? baselineRule.name : ""));
+      editRequest.hasEndDateField = haveRuleEndDate;
+      editRequest.currentEndDate = cachedEndDate;
+      editRequest.now = time(nullptr);
+      editRequest.windowDays = kRecurringRuleWindowDays;
+      const RecurringRuleEditPlan editPlan = BuildRecurringRuleEditPatch(editRequest);
+      const RecurringRuleEditPatch& patch = editPlan.patch;
+      if (editPlan.gaveOpenEndedRuleAnEndDate)
+        kodi::Log(ADDON_LOG_INFO,
+                  "pvr.dispatcharr-unofficial: recurring rule %d has no end_date; giving it a %d-day rolling window "
+                  "so it can be edited",
+                  ruleId, kRecurringRuleWindowDays);
       if (patch.IsEmpty())
       {
         kodi::Log(ADDON_LOG_DEBUG,
@@ -6405,8 +6406,7 @@ try
       // cleanup, since the timer was last listed), which otherwise left
       // the stale timer sitting in Kodi's Timers list until some
       // unrelated refresh happened to occur.
-      InvalidateAndTriggerTimerUpdate();
-      InvalidateAndTriggerRecordingUpdate();
+      InvalidateAndTriggerTimerAndRecordingUpdate();
       return PVR_ERROR_SERVER_ERROR;
     }
     // Pure classification core in dispatcharr::ClassifyOneTimeTimerEdit()

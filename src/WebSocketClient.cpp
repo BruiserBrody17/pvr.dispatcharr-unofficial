@@ -408,6 +408,20 @@ bool WebSocketClient::SendClose(int timeoutSeconds, std::string& error)
   return SendAll(frame.data(), frame.size(), timeoutSeconds, error);
 }
 
+bool WebSocketClient::ReadRestOfFrame(uint8_t* out, size_t len, std::chrono::steady_clock::time_point deadline,
+                                      std::string& error, int& result)
+{
+  result = ReadExact(out, len, deadline, error);
+  if (result > 0)
+    return true;
+  if (result == 0)
+  {
+    error = "WebSocket read timed out mid-frame";
+    result = -1;
+  }
+  return false;
+}
+
 int WebSocketClient::ReceiveTextMessage(std::string& message, int timeoutSeconds, std::string& error)
 {
   message.clear();
@@ -466,26 +480,14 @@ int WebSocketClient::ReceiveTextMessage(std::string& message, int timeoutSeconds
     if (len == 126)
     {
       uint8_t ext[2];
-      r = ReadExact(ext, 2, frameDeadline, error);
-      if (r == 0)
-      {
-        error = "WebSocket read timed out mid-frame";
-        return -1;
-      }
-      if (r < 0)
+      if (!ReadRestOfFrame(ext, 2, frameDeadline, error, r))
         return r;
       len = DecodeExtendedPayloadLength16(ext);
     }
     else if (len == 127)
     {
       uint8_t ext[8];
-      r = ReadExact(ext, 8, frameDeadline, error);
-      if (r == 0)
-      {
-        error = "WebSocket read timed out mid-frame";
-        return -1;
-      }
-      if (r < 0)
+      if (!ReadRestOfFrame(ext, 8, frameDeadline, error, r))
         return r;
       len = DecodeExtendedPayloadLength64(ext);
     }
@@ -509,26 +511,14 @@ int WebSocketClient::ReceiveTextMessage(std::string& message, int timeoutSeconds
     uint8_t maskKey[4] = {0, 0, 0, 0};
     if (masked)
     {
-      r = ReadExact(maskKey, 4, frameDeadline, error);
-      if (r == 0)
-      {
-        error = "WebSocket read timed out mid-frame";
-        return -1;
-      }
-      if (r < 0)
+      if (!ReadRestOfFrame(maskKey, 4, frameDeadline, error, r))
         return r;
     }
 
     std::vector<uint8_t> payload(static_cast<size_t>(len));
     if (len > 0)
     {
-      r = ReadExact(payload.data(), payload.size(), frameDeadline, error);
-      if (r == 0)
-      {
-        error = "WebSocket read timed out mid-frame";
-        return -1;
-      }
-      if (r < 0)
+      if (!ReadRestOfFrame(payload.data(), payload.size(), frameDeadline, error, r))
         return r;
       if (masked)
         UnmaskPayload(payload, maskKey);
