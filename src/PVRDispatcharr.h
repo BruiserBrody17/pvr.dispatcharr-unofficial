@@ -12,6 +12,7 @@
 #include "RefreshEvents.h"
 #include "RecordingEpgLinks.h"
 #include "StreamPropertyUtil.h"
+#include "TimerIdentity.h"
 
 #include <atomic>
 #include <chrono>
@@ -744,6 +745,25 @@ private:
   void InvalidateAndTriggerTimerUpdate();
   // Both, timers first: the order the in-progress latch depends on (see HandleRealtimeUpdateMessage()), under one lock.
   void InvalidateAndTriggerTimerAndRecordingUpdate();
+  // AddTimer(), UpdateTimer() and DeleteTimer(), one method per timer kind (series rule, recurring rule, one-time
+  // recording): each sets `ok` and `error` for the override's common tail, or returns the override's answer early.
+  std::optional<PVR_ERROR> AddSeriesTimer(const kodi::addon::PVRTimer& timer, std::string& error, bool& ok);
+  std::optional<PVR_ERROR> AddRecurringTimer(const kodi::addon::PVRTimer& timer, std::string& error, bool& ok);
+  std::optional<PVR_ERROR> AddOneTimeTimer(const kodi::addon::PVRTimer& timer, std::string& error, bool& ok);
+  std::optional<PVR_ERROR> UpdateSeriesTimer(const kodi::addon::PVRTimer& timer,
+                                             const dispatcharr::DecodedTimerIdentity& identity, std::string& error,
+                                             bool& ok);
+  std::optional<PVR_ERROR> UpdateRecurringTimer(const kodi::addon::PVRTimer& timer,
+                                                const dispatcharr::DecodedTimerIdentity& identity, std::string& error,
+                                                bool& ok);
+  std::optional<PVR_ERROR> UpdateOneTimeTimer(const kodi::addon::PVRTimer& timer,
+                                              const dispatcharr::DecodedTimerIdentity& identity, std::string& error,
+                                              bool& ok);
+  std::optional<PVR_ERROR> DeleteSeriesTimer(const kodi::addon::PVRTimer& timer, std::string& error, bool& ok);
+  std::optional<PVR_ERROR> DeleteRecurringTimer(const dispatcharr::DecodedTimerIdentity& identity, std::string& error,
+                                                bool& ok);
+  std::optional<PVR_ERROR> DeleteOneTimeTimer(bool forceDelete, const dispatcharr::DecodedTimerIdentity& identity,
+                                              std::string& error, bool& ok);
   // If m_client's current API key differs from keyBefore (captured by the
   // caller right before whatever DispatcharrClient call may have
   // self-healed it -- see OpenRecordedStream()'s own comment for why this

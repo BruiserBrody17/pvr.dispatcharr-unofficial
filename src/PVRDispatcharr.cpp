@@ -5697,117 +5697,136 @@ bool PVRDispatcharr::ComputeRecurringRuleFields(const kodi::addon::PVRTimer& tim
   return ok;
 }
 
+std::optional<PVR_ERROR> PVRDispatcharr::AddSeriesTimer(const kodi::addon::PVRTimer& timer, std::string& error,
+                                                        bool& ok)
+{
+  // Only the channel lookup itself needs m_dataMutex -- copy out the
+  // two plain fields ResolveSeriesRuleTvgId() needs and release the
+  // lock before it (a real HTTP GET) and CreateSeriesRule() (a POST)
+  // below run. A real, confirmed bug otherwise (found via code
+  // reading, not reproduced live): holding m_dataMutex across up to
+  // two full HTTP round trips (each up to `timeout` seconds, longer
+  // still with a Login() retry) blocked every other caller of that
+  // same mutex -- GetChannels()/GetEPGForChannel()/GetRecordings()/
+  // GetTimers() and the background refresh thread's own commits --
+  // for the whole duration, a real Kodi-UI-visible stall over what's
+  // meant to be a normal, responsive PVR API call.
+  bool channelFound = false;
+  int epgDataId = 0;
+  std::string channelTvgId;
+  {
+    std::lock_guard<std::mutex> lock(m_dataMutex);
+    const Channel* ch = FindChannelByUid(static_cast<int>(timer.GetClientChannelUid()));
+    channelFound = ch != nullptr;
+    if (ch)
+    {
+      epgDataId = ch->epgDataId;
+      channelTvgId = ch->tvgId;
+    }
+  }
+  std::string tvgId = channelFound ? m_client.ResolveSeriesRuleTvgId(epgDataId, channelTvgId) : "";
+  // dispatcharr::ResolveSeriesRuleMatchTitle() (TimerIdentity.h) is the
+  // actual EPG-title match pattern Kodi's own "Search guide for" field
+  // represents -- not GetTitle() ("Name", a separate, cosmetic label)
+  // -- see that function's own comment for the real bug this fixes.
+  // description/descriptionMode/untaggedIsNew/epgSourceId are left at their "nothing to echo" sentinel
+  // here -- a brand-new rule has nothing cached yet to preserve, and none of them have any Kodi-side UI of
+  // their own (see dispatcharr::BuildSeriesRuleRequestBody()'s own comment, TimerRequestBuilder.h). The
+  // title mode is the one exception: it comes from the global series_rule_title_mode setting, and is ""
+  // (key omitted, the server's own "exact") unless the user chose otherwise. Only a NEW rule reads it;
+  // UpdateTimer() echoes the rule's own cached mode, so changing the setting never rewrites an existing rule.
+  ok = m_client.CreateSeriesRule(
+      static_cast<int>(timer.GetClientChannelUid()), tvgId,
+      dispatcharr::ResolveSeriesRuleMatchTitle(timer.GetEPGSearchString(), timer.GetTitle()),
+      timer.GetPreventDuplicateEpisodes() != 0, dispatcharr::SeriesRuleTitleModeForSetting(m_seriesRuleTitleMode),
+      /*description=*/"", /*descriptionMode=*/"", /*untaggedIsNew=*/false, /*epgSourceId=*/0, error);
+  return std::nullopt;
+}
+
+std::optional<PVR_ERROR> PVRDispatcharr::AddRecurringTimer(const kodi::addon::PVRTimer& timer, std::string& error,
+                                                           bool& ok)
+{
+  std::vector<int> daysOfWeek;
+  int startSeconds = 0, endSeconds = 0;
+  time_t startDate = 0;
+  if (!ComputeRecurringRuleFields(timer, daysOfWeek, startSeconds, endSeconds, startDate, error))
+  {
+    ok = false;
+  }
+  else
+  {
+    // Create only -- see TruncateRuleTimesToWholeMinutes()'s own comment
+    // for why an edit must keep whatever seconds Kodi echoes back.
+    dispatcharr::TruncateRuleTimesToWholeMinutes(startSeconds, endSeconds);
+    time_t endDate = startDate + static_cast<time_t>(kRecurringRuleWindowDays) * 86400;
+    // Fix for a real, confirmed bug found via a project-wide review,
+    // not itself independently reproduced: see
+    // CreateRecurringRule()'s own comment on `enabled` -- this used to
+    // be hardcoded true regardless of Kodi's own timer-settings
+    // dialog Enabled toggle, silently ignoring a user creating a new
+    // recurring timer already unchecked.
+    bool enabled = timer.GetState() != PVR_TIMER_STATE_DISABLED;
+    // A rule created from Kodi is the addon's own: it carries the ownership tag, which
+    // is what lets the addon renew (and revive) it and nothing else -- see
+    // ManagedRecurringRule.h.
+    ok = m_client.CreateRecurringRule(static_cast<int>(timer.GetClientChannelUid()),
+                                      AddManagedRuleMarkerBounded(timer.GetTitle()), daysOfWeek, startSeconds,
+                                      endSeconds, startDate, endDate, enabled, error);
+  }
+  return std::nullopt;
+}
+
+std::optional<PVR_ERROR> PVRDispatcharr::AddOneTimeTimer(const kodi::addon::PVRTimer& timer, std::string& error,
+                                                         bool& ok)
+{
+  // isEpgBased (added 2026-09-29, fixing a real, confirmed,
+  // live-verified bug -- see dispatcharr::BuildOneTimeRecordingCreateBody()'s
+  // own comment, TimerRequestBuilder.h) is what actually lets
+  // Dispatcharr's own configured pre/post padding apply to a recording
+  // created by pressing "Record" in Kodi's own EPG guide -- a manual,
+  // non-EPG timer (GetEPGUid() == PVR_TIMER_NO_EPG_UID) has no real
+  // programme window to associate with that mechanism in the first
+  // place, so it's deliberately excluded.
+  const bool isEpgBased = timer.GetEPGUid() != PVR_TIMER_NO_EPG_UID;
+  int createdRecordingId = 0;
+  ok = m_client.CreateOneTimeRecording(static_cast<int>(timer.GetClientChannelUid()), timer.GetStartTime(),
+                                       timer.GetEndTime(), timer.GetTitle(), isEpgBased, error, &createdRecordingId);
+  // A name the user typed for a manual timer would otherwise live only in the three-minute pending-title cache and
+  // then give way to the channel's name (see ShouldPersistTypedTimerTitle()). A failure here costs only that: the
+  // timer exists and shows the cached title for now.
+  if (ok && createdRecordingId > 0)
+  {
+    std::string channelName;
+    {
+      std::lock_guard<std::mutex> lock(m_dataMutex);
+      const Channel* ch = FindChannelByUid(static_cast<int>(timer.GetClientChannelUid()));
+      if (ch)
+        channelName = ch->name;
+    }
+    std::string renameError;
+    if (dispatcharr::ShouldPersistTypedTimerTitle(isEpgBased, timer.GetTitle(), channelName) &&
+        !m_client.RenameRecording(createdRecordingId, timer.GetTitle(), renameError))
+      kodi::Log(ADDON_LOG_WARNING, "pvr.dispatcharr-unofficial: created timer %d but could not store its name: %s",
+                createdRecordingId, renameError.c_str());
+  }
+  return std::nullopt;
+}
+
 PVR_ERROR PVRDispatcharr::AddTimer(const kodi::addon::PVRTimer& timer)
 try
 {
   std::string error;
   bool ok;
+  // One method per timer kind; a value is an early answer, std::nullopt goes on to the common tail below.
+  std::optional<PVR_ERROR> early;
   if (timer.GetTimerType() == kTimerTypeSeries)
-  {
-    // Only the channel lookup itself needs m_dataMutex -- copy out the
-    // two plain fields ResolveSeriesRuleTvgId() needs and release the
-    // lock before it (a real HTTP GET) and CreateSeriesRule() (a POST)
-    // below run. A real, confirmed bug otherwise (found via code
-    // reading, not reproduced live): holding m_dataMutex across up to
-    // two full HTTP round trips (each up to `timeout` seconds, longer
-    // still with a Login() retry) blocked every other caller of that
-    // same mutex -- GetChannels()/GetEPGForChannel()/GetRecordings()/
-    // GetTimers() and the background refresh thread's own commits --
-    // for the whole duration, a real Kodi-UI-visible stall over what's
-    // meant to be a normal, responsive PVR API call.
-    bool channelFound = false;
-    int epgDataId = 0;
-    std::string channelTvgId;
-    {
-      std::lock_guard<std::mutex> lock(m_dataMutex);
-      const Channel* ch = FindChannelByUid(static_cast<int>(timer.GetClientChannelUid()));
-      channelFound = ch != nullptr;
-      if (ch)
-      {
-        epgDataId = ch->epgDataId;
-        channelTvgId = ch->tvgId;
-      }
-    }
-    std::string tvgId = channelFound ? m_client.ResolveSeriesRuleTvgId(epgDataId, channelTvgId) : "";
-    // dispatcharr::ResolveSeriesRuleMatchTitle() (TimerIdentity.h) is the
-    // actual EPG-title match pattern Kodi's own "Search guide for" field
-    // represents -- not GetTitle() ("Name", a separate, cosmetic label)
-    // -- see that function's own comment for the real bug this fixes.
-    // description/descriptionMode/untaggedIsNew/epgSourceId are left at their "nothing to echo" sentinel
-    // here -- a brand-new rule has nothing cached yet to preserve, and none of them have any Kodi-side UI of
-    // their own (see dispatcharr::BuildSeriesRuleRequestBody()'s own comment, TimerRequestBuilder.h). The
-    // title mode is the one exception: it comes from the global series_rule_title_mode setting, and is ""
-    // (key omitted, the server's own "exact") unless the user chose otherwise. Only a NEW rule reads it;
-    // UpdateTimer() echoes the rule's own cached mode, so changing the setting never rewrites an existing rule.
-    ok = m_client.CreateSeriesRule(
-        static_cast<int>(timer.GetClientChannelUid()), tvgId,
-        dispatcharr::ResolveSeriesRuleMatchTitle(timer.GetEPGSearchString(), timer.GetTitle()),
-        timer.GetPreventDuplicateEpisodes() != 0, dispatcharr::SeriesRuleTitleModeForSetting(m_seriesRuleTitleMode),
-        /*description=*/"", /*descriptionMode=*/"", /*untaggedIsNew=*/false, /*epgSourceId=*/0, error);
-  }
+    early = AddSeriesTimer(timer, error, ok);
   else if (timer.GetTimerType() == kTimerTypeRecurring)
-  {
-    std::vector<int> daysOfWeek;
-    int startSeconds = 0, endSeconds = 0;
-    time_t startDate = 0;
-    if (!ComputeRecurringRuleFields(timer, daysOfWeek, startSeconds, endSeconds, startDate, error))
-    {
-      ok = false;
-    }
-    else
-    {
-      // Create only -- see TruncateRuleTimesToWholeMinutes()'s own comment
-      // for why an edit must keep whatever seconds Kodi echoes back.
-      dispatcharr::TruncateRuleTimesToWholeMinutes(startSeconds, endSeconds);
-      time_t endDate = startDate + static_cast<time_t>(kRecurringRuleWindowDays) * 86400;
-      // Fix for a real, confirmed bug found via a project-wide review,
-      // not itself independently reproduced: see
-      // CreateRecurringRule()'s own comment on `enabled` -- this used to
-      // be hardcoded true regardless of Kodi's own timer-settings
-      // dialog Enabled toggle, silently ignoring a user creating a new
-      // recurring timer already unchecked.
-      bool enabled = timer.GetState() != PVR_TIMER_STATE_DISABLED;
-      // A rule created from Kodi is the addon's own: it carries the ownership tag, which
-      // is what lets the addon renew (and revive) it and nothing else -- see
-      // ManagedRecurringRule.h.
-      ok = m_client.CreateRecurringRule(static_cast<int>(timer.GetClientChannelUid()),
-                                        AddManagedRuleMarkerBounded(timer.GetTitle()), daysOfWeek, startSeconds,
-                                        endSeconds, startDate, endDate, enabled, error);
-    }
-  }
+    early = AddRecurringTimer(timer, error, ok);
   else
-  {
-    // isEpgBased (added 2026-09-29, fixing a real, confirmed,
-    // live-verified bug -- see dispatcharr::BuildOneTimeRecordingCreateBody()'s
-    // own comment, TimerRequestBuilder.h) is what actually lets
-    // Dispatcharr's own configured pre/post padding apply to a recording
-    // created by pressing "Record" in Kodi's own EPG guide -- a manual,
-    // non-EPG timer (GetEPGUid() == PVR_TIMER_NO_EPG_UID) has no real
-    // programme window to associate with that mechanism in the first
-    // place, so it's deliberately excluded.
-    const bool isEpgBased = timer.GetEPGUid() != PVR_TIMER_NO_EPG_UID;
-    int createdRecordingId = 0;
-    ok = m_client.CreateOneTimeRecording(static_cast<int>(timer.GetClientChannelUid()), timer.GetStartTime(),
-                                         timer.GetEndTime(), timer.GetTitle(), isEpgBased, error, &createdRecordingId);
-    // A name the user typed for a manual timer would otherwise live only in the three-minute pending-title cache and
-    // then give way to the channel's name (see ShouldPersistTypedTimerTitle()). A failure here costs only that: the
-    // timer exists and shows the cached title for now.
-    if (ok && createdRecordingId > 0)
-    {
-      std::string channelName;
-      {
-        std::lock_guard<std::mutex> lock(m_dataMutex);
-        const Channel* ch = FindChannelByUid(static_cast<int>(timer.GetClientChannelUid()));
-        if (ch)
-          channelName = ch->name;
-      }
-      std::string renameError;
-      if (dispatcharr::ShouldPersistTypedTimerTitle(isEpgBased, timer.GetTitle(), channelName) &&
-          !m_client.RenameRecording(createdRecordingId, timer.GetTitle(), renameError))
-        kodi::Log(ADDON_LOG_WARNING, "pvr.dispatcharr-unofficial: created timer %d but could not store its name: %s",
-                  createdRecordingId, renameError.c_str());
-    }
-  }
+    early = AddOneTimeTimer(timer, error, ok);
+  if (early)
+    return *early;
 
   if (!ok)
   {
@@ -5886,6 +5905,647 @@ catch (...)
   return PVR_ERROR_FAILED;
 }
 
+std::optional<PVR_ERROR> PVRDispatcharr::UpdateSeriesTimer(const kodi::addon::PVRTimer& timer,
+                                                           const dispatcharr::DecodedTimerIdentity& identity,
+                                                           std::string& error, bool& ok)
+{
+  EnsureTimerRulesLoaded();
+  // Prefer the rule's own originally-stored tvgId (looked up in the
+  // cache by this exact ClientIndex, via
+  // dispatcharr::FindSeriesRuleIndexByClientIndex() -- TimerIdentity.h)
+  // over re-deriving it from the channel's own *current* state, but
+  // only when the channel hasn't actually changed from what this rule
+  // was created against (still re-derives for a genuine channel
+  // change, which needs a fresh tvgId for the new channel anyway --
+  // see the upsert-semantics comment below). A real, confirmed bug
+  // this fixes: re-deriving on every edit meant a channel's EPG
+  // mapping drifting after the rule was created (or a rule predating
+  // ResolveSeriesRuleTvgId() itself, see docs/RECORDINGS.md) silently
+  // upserted a *separate* rule under the new, drifted identity
+  // instead of editing the existing one -- the same "identity
+  // changed" behavior documented below, just triggered by drift the
+  // user never asked for.
+  //
+  // Only the two lookups below (cache scan, channel scan) need
+  // m_dataMutex -- copy out plain fields and release the lock before
+  // any network call (ResolveSeriesRuleTvgId()'s GET, CreateSeriesRule()'s
+  // POST) runs. See AddTimer()'s own comment for the real,
+  // Kodi-UI-visible stall this avoids: this same mutex also guards
+  // GetChannels()/GetEPGForChannel()/GetRecordings()/GetTimers() and
+  // the background refresh thread's own commits.
+  std::string tvgId;
+  // Echoed straight back to CreateSeriesRule() below when this rule is
+  // found in the cache, unchanged -- see
+  // dispatcharr::BuildSeriesRuleRequestBody()'s own comment
+  // (TimerRequestBuilder.h) for the real, live-confirmed bug this
+  // fixes: none of these five have any Kodi-side UI of their own, so
+  // the only correct value to send on an edit is whatever this rule's
+  // own last-known cached value was, never a sentinel that would
+  // silently reset it server-side.
+  std::string titleMode, description, descriptionMode;
+  bool untaggedIsNew = false;
+  int epgSourceId = 0;
+  bool foundInCache = false;
+  bool channelFound = false;
+  int epgDataId = 0;
+  std::string channelTvgId;
+  // The rule as it was before this edit, found by ClientIndex whether or not the
+  // channel changed (unlike foundInCache above, which is also false for a channel
+  // change) -- what a replaced rule is deleted by, see below.
+  bool foundOldRule = false;
+  std::string oldTitle, oldTvgId;
+  int oldEpgSourceId = 0;
+  bool ambiguous = false;
+  {
+    std::lock_guard<std::mutex> lock(m_dataMutex);
+    int ruleIdx = dispatcharr::FindSeriesRuleIndexByClientIndex(m_cachedTimerRules, timer.GetClientIndex());
+    ambiguous = ruleIdx == dispatcharr::kAmbiguousSeriesRuleIndex;
+    if (ruleIdx >= 0)
+    {
+      const TimerRule& old = m_cachedTimerRules[static_cast<std::size_t>(ruleIdx)];
+      foundOldRule = true;
+      oldTitle = old.title;
+      oldTvgId = old.tvgId;
+      oldEpgSourceId = old.epgSourceId;
+      // Echoed whatever the channel does: none of these five has any Kodi-side UI, so a
+      // channel edit must not reset them either. Only tvg_id depends on the channel and is
+      // re-derived below when it changed. Before this, a channel change (or "any channel" to a
+      // specific one) took the else branch and sent all five as empty, resetting a `contains`
+      // rule to `exact` and leaving an EPG-source-pinned rule's replacement as a separate,
+      // unpinned rule (found by the 2026-10-04 sixth hardening sweep).
+      titleMode = old.titleMode;
+      description = old.description;
+      descriptionMode = old.descriptionMode;
+      untaggedIsNew = old.untaggedIsNew;
+      epgSourceId = old.epgSourceId;
+    }
+    // dispatcharr::IsSameSeriesRuleChannel() (TimerIdentity.h) rather
+    // than a plain == -- see that function's own comment for the real
+    // bug a plain comparison has for a channel-less rule (cached
+    // channelId 0, PVR_TIMER_TYPE_SUPPORTS_ANY_CHANNEL's own
+    // clientChannelUid -1 -- neither is the other, but both mean "no
+    // channel").
+    if (ruleIdx >= 0 &&
+        dispatcharr::IsSameSeriesRuleChannel(m_cachedTimerRules[static_cast<std::size_t>(ruleIdx)].channelId,
+                                             static_cast<int>(timer.GetClientChannelUid())))
+    {
+      tvgId = m_cachedTimerRules[static_cast<std::size_t>(ruleIdx)].tvgId;
+      foundInCache = true;
+    }
+    else
+    {
+      const Channel* ch = FindChannelByUid(static_cast<int>(timer.GetClientChannelUid()));
+      channelFound = ch != nullptr;
+      if (ch)
+      {
+        epgDataId = ch->epgDataId;
+        channelTvgId = ch->tvgId;
+      }
+    }
+  }
+  if (!foundInCache && !ambiguous)
+    tvgId = channelFound ? m_client.ResolveSeriesRuleTvgId(epgDataId, channelTvgId) : "";
+  // The pinned source is only meaningful for the tvg_id it was pinned with -- see
+  // dispatcharr::ResolveSeriesRuleSourceOnEdit().
+  if (foundOldRule)
+    epgSourceId = dispatcharr::ResolveSeriesRuleSourceOnEdit(oldTvgId, tvgId, oldEpgSourceId);
+  // Upsert semantics, same call AddTimer() uses to create one --
+  // confirmed against Dispatcharr's own source that re-POSTing with
+  // the same identity (title + tvg_id) edits mode/title_mode/
+  // description/etc. of the existing rule in place rather than
+  // creating a duplicate; there is no PATCH-by-id route since series
+  // rules have no id at all. If the title (or the channel, which
+  // changes tvgId) genuinely changed from what this rule was
+  // originally created with, this instead creates a *separate* rule
+  // under the new identity -- the old one is left behind untouched,
+  // not renamed. Not worked around here: Dispatcharr's own identity
+  // key is title+tvg_id+epg_source_id by design, and Kodi's own series
+  // timer dialog doesn't meaningfully support "rename this rule" as a
+  // normal workflow to begin with.
+  //
+  // dispatcharr::ResolveSeriesRuleMatchTitle() (TimerIdentity.h) is the
+  // actual EPG-title match pattern Kodi's own "Search guide for" field
+  // represents, not GetTitle() ("Name", a separate, cosmetic label) --
+  // see that function's own comment for the real bug this fixes:
+  // editing "Search guide for" alone used to be silently dropped, and
+  // editing "Name" alone silently changed the match rule instead.
+  const std::string newTitle = dispatcharr::ResolveSeriesRuleMatchTitle(timer.GetEPGSearchString(), timer.GetTitle());
+  // Refused before the create, not after: an edit that changes the identity of a rule with no title would create
+  // the replacement and then have to delete the original, and that delete removes every upcoming recording on the
+  // channel (see IsSeriesRuleSafeToDeleteFromKodi()). An edit that keeps the identity is an in-place upsert and
+  // goes through.
+  if (ambiguous)
+  {
+    // See kAmbiguousSeriesRuleIndex: which of the two rules sharing this ClientIndex Kodi means is unknown, and the
+    // channel-derived fallback would upsert a rule with its mode and description reset.
+    LogAmbiguousSeriesRuleIndex("editing");
+    ok = false;
+    error = "two series rules share this timer's index in Kodi";
+  }
+  else if (foundOldRule &&
+           dispatcharr::ShouldReplaceSeriesRuleOnEdit(oldTitle, oldTvgId, oldEpgSourceId, newTitle, tvgId,
+                                                      epgSourceId) &&
+           !dispatcharr::IsSeriesRuleSafeToDeleteFromKodi(oldTitle))
+  {
+    kodi::Log(ADDON_LOG_WARNING,
+              "pvr.dispatcharr-unofficial: not editing a series rule that has no title in a way that changes its "
+              "identity: the old rule could not be deleted afterwards without removing other recordings");
+    kodi::QueueNotification(QUEUE_WARNING, "",
+                            "This series rule has no title (it matches on the description), so its search text or "
+                            "channel cannot be changed: the old rule could not be removed without other "
+                            "recordings. Its description can be edited in Dispatcharr.");
+    ok = false;
+    error = "a series rule with no title cannot be re-keyed without removing other recordings";
+  }
+  else
+  {
+    ok = m_client.CreateSeriesRule(static_cast<int>(timer.GetClientChannelUid()), tvgId, newTitle,
+                                   timer.GetPreventDuplicateEpisodes() != 0, titleMode, description, descriptionMode,
+                                   untaggedIsNew, epgSourceId, error);
+  }
+  // A new search pattern or channel is a new identity, which Dispatcharr stores as
+  // a second rule beside the original. Replace rather than duplicate: create
+  // first, delete the old one only once that succeeded, so a failed create never
+  // costs the user their rule. The delete purges the old rule's future recordings,
+  // which is what replacing it means; the new rule's own (a different tvg_id or
+  // title, so not matched by that purge) are untouched, and Dispatcharr does not
+  // evaluate a rule at create time, so there are none yet to lose.
+  const bool replaceOld =
+      ok && foundOldRule &&
+      dispatcharr::ShouldReplaceSeriesRuleOnEdit(oldTitle, oldTvgId, oldEpgSourceId, newTitle, tvgId, epgSourceId);
+  bool oldDeleteTakesSibling = false;
+  if (replaceOld)
+  {
+    std::lock_guard<std::mutex> lock(m_dataMutex);
+    oldDeleteTakesSibling =
+        dispatcharr::SeriesRuleDeleteTakesSibling(m_cachedTimerRules, oldTitle, oldTvgId, oldEpgSourceId);
+  }
+  if (replaceOld && oldDeleteTakesSibling)
+  {
+    // The delete of the old rule would remove the other rule with the same title and tvg_id as well, and
+    // purge its recordings: an unscoped delete takes a pinned rule (found by the 2026-10-04 eighth hardening
+    // sweep), a scoped one the unpinned rule (confirmed live 2026-11-12; SeriesRuleDeleteTakesSibling()).
+    // Leave the old rule and say so.
+    kodi::Log(ADDON_LOG_WARNING,
+              "pvr.dispatcharr-unofficial: not deleting the old series rule: another rule has the same title "
+              "and tvg_id, and the delete would remove it too");
+    kodi::QueueNotification(QUEUE_WARNING, "",
+                            "The edited series rule was saved, but the old one was left in place: another rule "
+                            "has the same title and channel, and Dispatcharr can only delete the two together.");
+  }
+  else if (replaceOld)
+  {
+    std::string deleteError;
+    if (m_client.DeleteSeriesRule(oldTitle, oldTvgId, oldEpgSourceId, deleteError))
+    {
+      kodi::Log(ADDON_LOG_INFO,
+                "pvr.dispatcharr-unofficial: series rule edit changed its identity; replaced the old rule");
+    }
+    else
+    {
+      // The edit itself went through (the new rule exists), so this is not a
+      // failure of the user's action -- but they now have two rules.
+      kodi::Log(ADDON_LOG_ERROR,
+                "pvr.dispatcharr-unofficial: created the edited series rule but could not delete the old one: %s",
+                deleteError.c_str());
+      kodi::QueueNotification(QUEUE_WARNING, "",
+                              "The edited series rule was saved, but the old one could not be removed -- delete it "
+                              "manually.");
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<PVR_ERROR> PVRDispatcharr::UpdateRecurringTimer(const kodi::addon::PVRTimer& timer,
+                                                              const dispatcharr::DecodedTimerIdentity& identity,
+                                                              std::string& error, bool& ok)
+{
+  int ruleId = identity.id;
+  // Needed below to look up this rule's own cached name/end_date -- see
+  // ResolveRecurringRuleNameForUpdate()'s and
+  // ShouldExtendRecurringRuleEndDateOnUpdate()'s own call sites further
+  // down for why.
+  EnsureTimerRulesLoaded();
+  std::string cachedName;
+  time_t cachedEndDate = 0;
+  bool cachedWasEnabled = false;
+  bool foundCached = false;
+  // The whole cached rule too: it is the baseline an edit is diffed against, see
+  // dispatcharr::ComputeRecurringRuleEditPatch().
+  RecurringRule cachedRule;
+  RecurringRuleFields baselineRule;
+  bool haveBaselineRule = false;
+  // What GetTimers() showed Kodi as this rule's start and end -- see ResolveRecurringRuleTimesOnEdit().
+  std::optional<time_t> reportedStart, reportedEnd;
+  {
+    std::lock_guard<std::mutex> lock(m_dataMutex);
+    for (const auto& cached : m_cachedRecurringRules)
+    {
+      if (cached.id == ruleId)
+      {
+        cachedName = StripManagedRuleMarker(cached.name);
+        cachedEndDate = cached.endDate;
+        cachedWasEnabled = cached.enabled;
+        cachedRule = cached;
+        foundCached = true;
+        break;
+      }
+    }
+    // The baseline is what the dialog was filled from, not the cache -- see
+    // m_reportedRecurringRules. Falls back to the cache only for a rule GetTimers()
+    // never reported (it cannot be editable then, but be safe).
+    if (auto reported = m_reportedRecurringRules.Find(ruleId, timer.GetSeriesLink()))
+    {
+      baselineRule = reported->fields;
+      reportedStart = reported->start;
+      reportedEnd = reported->end;
+      haveBaselineRule = true;
+    }
+    else if (foundCached)
+    {
+      baselineRule = EditableFieldsOf(cachedRule);
+      haveBaselineRule = true;
+    }
+  }
+  // Re-read from the server rather than trusting the cache for the end date: the
+  // open-ended-rule and First Day extension decisions below both turn on it, and
+  // the cache can be minutes old. A failed read leaves the cached value in use;
+  // a 404 means the rule is gone, which no edit can fix.
+  long freshStatus = 0;
+  RecurringRule freshRule;
+  std::string freshError;
+  bool haveFresh = m_client.GetRecurringRuleById(ruleId, freshRule, freshError, &freshStatus);
+  const bool ruleGone = !haveFresh && freshStatus == 404;
+  if (ruleGone)
+  {
+    error = "this recurring rule no longer exists on Dispatcharr";
+    kodi::Log(ADDON_LOG_ERROR, "pvr.dispatcharr-unofficial: UpdateTimer: recurring rule %d is gone: %s", ruleId,
+              freshError.c_str());
+  }
+  if (haveFresh)
+  {
+    cachedEndDate = freshRule.endDate;
+    cachedWasEnabled = freshRule.enabled;
+  }
+  // The two end-date decisions below need a known end date; the fresh read
+  // supplies one just as well as the cache (added 2026-10-03: they used to be
+  // skipped on a cache miss even when the fresh read had succeeded, so a First
+  // Day moved past the end date 400'd, and a re-enable left a stale end date).
+  const bool haveRuleEndDate = foundCached || haveFresh;
+  std::vector<int> daysOfWeek;
+  int startSeconds = 0, endSeconds = 0;
+  time_t startDate = 0;
+  if (ruleGone)
+  {
+    ok = false;
+  }
+  else if (!ComputeRecurringRuleFields(timer, daysOfWeek, startSeconds, endSeconds, startDate, error))
+  {
+    ok = false;
+  }
+  else
+  {
+    // This is also how Kodi's "enable/disable" timer action reaches a
+    // recurring rule -- GetTimerTypes() declares
+    // PVR_TIMER_TYPE_SUPPORTS_ENABLE_DISABLE for this type specifically
+    // so that action is offered at all, and Kodi implements it by
+    // calling UpdateTimer() with everything else unchanged and just
+    // GetState() flipped, not a separate dedicated call.
+    bool enabled = timer.GetState() != PVR_TIMER_STATE_DISABLED;
+    // Fix for a real, confirmed bug found via a project-wide review,
+    // not itself independently reproduced: timer.GetTitle() can itself
+    // be the synthesized "Recurring recording <id>" placeholder
+    // GetTimers() falls back to when this rule's own `name` is empty
+    // -- UpdateRecurringRule()'s single PATCH always sends whatever
+    // `name` it's given (no separate "don't touch name" option the way
+    // one-time recordings have via RenameRecording()), so an edit that
+    // doesn't actually rename anything (e.g. a bare enable/disable
+    // toggle) would otherwise send that placeholder straight back as
+    // the rule's own new, permanent name. See
+    // ResolveRecurringRuleNameForUpdate()'s own comment (TimerIdentity.h)
+    // -- the same fix ShouldRenameOnTimerEdit() already applies to a
+    // one-time recording's own analogous placeholder, just reached
+    // here as the value to send rather than a separate action to skip.
+    // Applied unconditionally, not just when foundCached -- a rare
+    // cache miss (m_cachedRecurringRules stale/empty) still shouldn't
+    // bypass this guard entirely; falling back to an empty cachedName
+    // in that case is the same "preserve an empty name" outcome the
+    // common (empty-name) case already produces, at the cost of
+    // clearing a real name that happened to coincidentally equal this
+    // exact placeholder text -- the same narrow tradeoff
+    // ShouldRenameOnTimerEdit() already accepts for its own analogous
+    // placeholder.
+    std::string nameToSend = ResolveRecurringRuleNameForUpdate(timer.GetTitle(), foundCached ? cachedName : "", ruleId);
+
+    // Fix for a real, confirmed bug found via a project-wide review
+    // (a 19th-pass audit), not itself independently reproduced: moving
+    // this rule's own First Day forward to reach or pass its own
+    // currently-cached end_date -- entirely possible via Kodi's own
+    // First Day picker, which offers dates up to a year out, against a
+    // renewed rule's own end_date sitting at most
+    // kRecurringRuleWindowDays out -- fails the PATCH below outright,
+    // since an ordinary edit omits end_date and relies on the server falling back to
+    // the existing one. See ComputeRecurringRuleEndDateForStartDateChange()'s
+    // own comment (RecurringRuleRenewal.h) for why. Extending first,
+    // before the PATCH that would otherwise 400, not after (unlike
+    // ShouldExtendRecurringRuleEndDateOnUpdate() below, which restores
+    // an already-stale end_date once the main edit has already
+    // succeeded) -- best-effort: if this fails, UpdateRecurringRule()
+    // below is left to fail on its own and report that instead.
+    if (haveRuleEndDate)
+    {
+      time_t requiredEndDate =
+          ComputeRecurringRuleEndDateForStartDateChange(startDate, cachedEndDate, kRecurringRuleWindowDays);
+      if (requiredEndDate > 0)
+      {
+        std::string extendError;
+        if (m_client.ExtendRecurringRuleEndDate(ruleId, requiredEndDate, extendError))
+          cachedEndDate = requiredEndDate;
+        else
+          kodi::Log(ADDON_LOG_ERROR,
+                    "pvr.dispatcharr-unofficial: failed to extend recurring rule %d's end_date ahead of a First "
+                    "Day edit: %s",
+                    ruleId, extendError.c_str());
+      }
+    }
+
+    // Only what the user changed: diffed against the cached rule, which is what
+    // Kodi's dialog was filled from. A save that changes nothing sends nothing --
+    // and so doesn't make the server drop and regenerate every future occurrence.
+    // See RecurringRuleEdit.h.
+    RecurringRuleFields editedFields;
+    editedFields.channelId = static_cast<int>(timer.GetClientChannelUid());
+    editedFields.name = nameToSend;
+    editedFields.daysOfWeek = daysOfWeek;
+    editedFields.startTimeOfDaySeconds = startSeconds;
+    editedFields.endTimeOfDaySeconds = endSeconds;
+    editedFields.startDate = startDate;
+    editedFields.enabled = enabled;
+    // The PATCH itself: dispatcharr::BuildRecurringRuleEditPatch() (RecurringRuleEdit.h, tested). Names are compared
+    // and sent as Kodi knows them, so the baseline's ownership marker comes off first; times Kodi handed back
+    // exactly as shown are not an edit, whatever re-deriving them would give (the skipped spring-forward hour); and a
+    // rule with no end date at all cannot be saved without being given one.
+    RecurringRuleEditRequest editRequest;
+    if (haveBaselineRule)
+    {
+      RecurringRuleFields b = baselineRule;
+      b.name = StripManagedRuleMarker(baselineRule.name);
+      editRequest.baseline = b;
+    }
+    editRequest.edited = editedFields;
+    editRequest.timerStart = timer.GetStartTime();
+    editRequest.timerEnd = timer.GetEndTime();
+    editRequest.reportedStart = reportedStart;
+    editRequest.reportedEnd = reportedEnd;
+    editRequest.ownedRule = IsManagedRuleName(haveFresh ? freshRule.name : (haveBaselineRule ? baselineRule.name : ""));
+    editRequest.hasEndDateField = haveRuleEndDate;
+    editRequest.currentEndDate = cachedEndDate;
+    editRequest.now = time(nullptr);
+    editRequest.windowDays = kRecurringRuleWindowDays;
+    const RecurringRuleEditPlan editPlan = BuildRecurringRuleEditPatch(editRequest);
+    const RecurringRuleEditPatch& patch = editPlan.patch;
+    if (editPlan.gaveOpenEndedRuleAnEndDate)
+      kodi::Log(ADDON_LOG_INFO,
+                "pvr.dispatcharr-unofficial: recurring rule %d has no end_date; giving it a %d-day rolling window "
+                "so it can be edited",
+                ruleId, kRecurringRuleWindowDays);
+    if (patch.IsEmpty())
+    {
+      kodi::Log(ADDON_LOG_DEBUG,
+                "pvr.dispatcharr-unofficial: UpdateTimer: recurring rule %d unchanged, nothing to send", ruleId);
+      ok = true;
+    }
+    else
+    {
+      ok = m_client.UpdateRecurringRule(ruleId, patch, error);
+      // Once an open-ended rule has an end date, the checks below see it.
+      if (ok && patch.endDate)
+        cachedEndDate = *patch.endDate;
+    }
+
+    // Fix for a real, confirmed gap found via a project-wide review,
+    // not itself independently reproduced: UpdateRecurringRule()'s own
+    // PATCH deliberately omits end_date (see its own comment), so a
+    // rule left disabled long enough for its existing end_date to
+    // fall into the past, then re-enabled from here, would otherwise
+    // stay enabled with an end_date already in the past forever --
+    // ShouldRenewRecurringRule()'s own periodic renewal loop now
+    // correctly refuses to touch an already-expired end_date (a
+    // separate, deliberate fix), since it can't tell that case apart
+    // from a rule a user created directly with a genuine, intentionally
+    // -finite end_date. This explicit edit is exactly the moment a
+    // stale end_date can safely be restored -- the user's own action
+    // is the signal, not a background guess. Requires a genuine
+    // disabled -> enabled transition (`cachedWasEnabled`), not just the
+    // post-edit `enabled` value alone -- see
+    // ShouldExtendRecurringRuleEndDateOnUpdate()'s own comment for the
+    // real, confirmed gap this closes (found via a project-wide review
+    // in a later pass than the one that added this call): checking
+    // only the post-edit state fired on any edit of an already-enabled
+    // rule, not just an explicit re-enable, silently resurrecting a
+    // deliberately-finite, already-expired, still-enabled rule the
+    // "don't resurrect an expired rule" fix elsewhere in this file
+    // exists to leave alone. Best-effort: a failure here doesn't fail
+    // the whole edit, since the rule's core fields (days/times/
+    // enabled/etc.) already updated successfully above -- just logged,
+    // since the periodic renewal loop can't retry this one on its own
+    // (that's the entire reason this exists).
+    if (ok && haveRuleEndDate &&
+        ShouldExtendRecurringRuleEndDateOnUpdate(cachedWasEnabled, enabled, cachedEndDate, time(nullptr),
+                                                 kRecurringRuleWindowDays))
+    {
+      time_t newEndDate = time(nullptr) + static_cast<time_t>(kRecurringRuleWindowDays) * 86400;
+      std::string extendError;
+      if (!m_client.ExtendRecurringRuleEndDate(ruleId, newEndDate, extendError))
+      {
+        kodi::Log(ADDON_LOG_ERROR,
+                  "pvr.dispatcharr-unofficial: failed to restore recurring rule %d's end_date on edit: %s", ruleId,
+                  extendError.c_str());
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<PVR_ERROR> PVRDispatcharr::UpdateOneTimeTimer(const kodi::addon::PVRTimer& timer,
+                                                            const dispatcharr::DecodedTimerIdentity& identity,
+                                                            std::string& error, bool& ok)
+{
+  int id = identity.id;
+  // Fix for a real, confirmed bug: this used to branch on
+  // timer.GetState() == PVR_TIMER_STATE_RECORDING -- Kodi's own
+  // *cached* copy of this timer, which only changes when this addon's
+  // own GetTimers() runs (the recording-refresh thread, every
+  // recording_refresh_minutes, up to 5 minutes by default -- Kodi
+  // itself never flips a timer to RECORDING on its own). A scheduled
+  // recording that had genuinely already started, but within that
+  // stale window, still read as SCHEDULED to Kodi -- so an edit fell
+  // through to the plain-PATCH branch below instead of the dedicated
+  // extend endpoint, and per ExtendRecording()'s own comment, that
+  // bare PATCH revokes the running Celery task instead of extending
+  // it: exactly the failure this dedicated-endpoint routing exists to
+  // avoid, just reached via stale Kodi state instead of never routing
+  // there at all. Fetching the recording's own live isInProgress
+  // fresh (rather than trusting timer.GetState()) fixes this the same
+  // way the extend branch already had to, one step earlier: it needed
+  // rec.endTime anyway (Kodi doesn't send the pre-edit value), so this
+  // adds no new network round trip to the common case, and a failed
+  // lookup now refuses rather than risking a PATCH against unknown
+  // state.
+  Recording rec;
+  if (!FindRecordingById(id, rec))
+  {
+    kodi::Log(ADDON_LOG_ERROR, "pvr.dispatcharr-unofficial: failed to update timer: recording %d not found", id);
+    // Triggered here too (added 2026-09-27, a 51st-pass audit, fixing a
+    // real gap the 49th-pass "trigger unconditionally" fix below left
+    // open, found via a project-wide review, not itself independently
+    // reproduced): this return happens before ever reaching that
+    // trigger. FindRecordingById() is a live GET (GetRecordingById()),
+    // not a cache lookup -- corrected 2026-09-27, a 52nd-pass audit,
+    // fixing a real inaccuracy in this comment's own original wording,
+    // found via a project-wide review, confirmed against
+    // DispatcharrClient::GetRecordingById()'s own real current source,
+    // not itself independently reproduced -- so this can fail for any
+    // reason (a transient network error, a 5xx, an auth failure), not
+    // only a confirmed-gone 404. Triggering here is harmless for a
+    // transient failure too (corrected 2026-09-27, a 53rd-pass audit,
+    // fixing a real, confirmed false claim in this comment's own prior
+    // wording, found via a project-wide review, confirmed by tracing
+    // this function to its own end: this early return -- like the
+    // no-op-edit one right after it -- never reaches the shared tail
+    // below at all, that comment's own "neither can reach this shared
+    // tail" already says so) -- a plain wasted refresh, nothing more --
+    // but most usefully closes the case where the recording is
+    // genuinely gone server-side (deleted by another install, or
+    // Dispatcharr's own
+    // cleanup, since the timer was last listed), which otherwise left
+    // the stale timer sitting in Kodi's Timers list until some
+    // unrelated refresh happened to occur.
+    InvalidateAndTriggerTimerAndRecordingUpdate();
+    return PVR_ERROR_SERVER_ERROR;
+  }
+  // Pure classification core in dispatcharr::ClassifyOneTimeTimerEdit()
+  // (RecordingVisibility.h) -- an inline, order-sensitive 4-way
+  // decision that two separate earlier passes (20 and 21) each added a
+  // new case to, each time inserting it at a specific point in what
+  // used to be an if/else-if chain here to get the ordering right
+  // relative to the others. Extracted (a 22nd-pass audit) so that
+  // ordering is locked in by a test instead of resting on each future
+  // change getting it right again by inspection.
+  switch (dispatcharr::ClassifyOneTimeTimerEdit(rec.isInProgress, rec.isUpcoming, rec.endTime, time(nullptr)))
+  {
+  case dispatcharr::OneTimeTimerEditAction::Extend:
+  {
+    // Editing an already-recording timer's end time is Kodi's native
+    // "extend this recording" UX (its player OSD's "Record for longer"
+    // action opens exactly this same timer-edit dialog) -- routed to
+    // the dedicated extend endpoint, NOT UpdateOneTimeRecording()'s
+    // generic PATCH: see ExtendRecording()'s own comment for why a bare
+    // PATCH here would actually revoke the running Celery task instead
+    // of extending it. Dispatcharr's endpoint takes a relative
+    // extra_minutes, not the absolute end time Kodi hands back here, so
+    // the current end time has to be fetched fresh first -- Kodi
+    // doesn't send the pre-edit value, and this addon's own last-polled
+    // copy could be stale.
+    //
+    // The delta-to-minutes conversion and non-positive-delta rejection
+    // itself lives in dispatcharr::ComputeRecordingExtendMinutes()
+    // (TimerIdentity.h) so it's unit-testable standalone -- see that
+    // function's own comment.
+    int extraMinutes = 0;
+    bool wantsExtend = dispatcharr::ComputeRecordingExtendMinutes(rec.endTime, timer.GetEndTime(), extraMinutes);
+    bool titleChanged = dispatcharr::ShouldRenameOnTimerEdit(timer.GetTitle(), rec.title, id);
+    if (!wantsExtend && !titleChanged)
+    {
+      kodi::Log(ADDON_LOG_ERROR,
+                "pvr.dispatcharr-unofficial: failed to update timer: new end time is not later than the current one");
+      // Deliberately returns with no trigger (noted 2026-09-27, a
+      // 51st-pass audit): unlike the "recording not found" return just
+      // above, this is a pure client-side validation rejection -- no
+      // PATCH or any other server call was ever attempted, so there's
+      // nothing server-side a refresh could possibly pick up here.
+      return PVR_ERROR_INVALID_PARAMETERS;
+    }
+    ok = true;
+    if (wantsExtend)
+      ok = m_client.ExtendRecording(id, extraMinutes, error);
+    // RenameRecording() only ever writes custom_properties.program.title
+    // via a dedicated metadata endpoint (see its own comment) -- unrelated
+    // to the recording's actual schedule/status, so it's just as safe to
+    // call on a still-in-progress recording as it already was in the
+    // not-yet-started case below. Fix for two real, confirmed bugs (the
+    // same class as an earlier fix's own "editing a one-time timer's
+    // title silently did nothing" note, just reached from this case
+    // instead): a title-only edit on an in-progress recording used to
+    // always fail outright (no genuine end-time change meant wantsExtend
+    // was false, treated as an error regardless of whether the title
+    // itself changed) -- and even a title+time edit together silently
+    // dropped the title, since this case never called RenameRecording()
+    // at all before.
+    if (ok && titleChanged)
+      ok = m_client.RenameRecording(id, timer.GetTitle(), error);
+    break;
+  }
+  case dispatcharr::OneTimeTimerEditAction::RenameOnly:
+    // A missed occurrence (still `isUpcoming` to this addon forever,
+    // see IsMissedOccurrence()'s own comment) or an already-finished
+    // recording (a stale-cache window IsAlreadyFinishedRecording()
+    // already documents, RecordingVisibility.h) -- either way,
+    // there's nothing left to reschedule: a start/end-time PATCH via
+    // UpdateOneTimeRecording() would resend an end_time Dispatcharr's
+    // own validation rejects outright (`end_time < now`, confirmed
+    // live -- see UpdateOneTimeRecording()'s own comment), which used
+    // to fail even a harmless title-only edit, since RenameRecording()
+    // was never reached once that PATCH failed first. Only a rename
+    // applies; any other field Kodi's dialog might have changed
+    // (start/end time) is silently ignored rather than attempting a
+    // PATCH that would just be rejected anyway.
+    ok = true;
+    if (dispatcharr::ShouldRenameOnTimerEdit(timer.GetTitle(), rec.title, id))
+      ok = m_client.RenameRecording(id, timer.GetTitle(), error);
+    break;
+  case dispatcharr::OneTimeTimerEditAction::Reschedule:
+    // A recurring rule's own occurrence can't be moved from here -- see
+    // IsRecurringOccurrenceReschedule() (RecordingVisibility.h): Dispatcharr
+    // recreates the original slot within the hour and reverts the edit on
+    // the next rule-level change. Refused before any server call, so nothing
+    // to refresh.
+    if (dispatcharr::IsRecurringOccurrenceReschedule(rec.recurringRuleId, rec.startTime, rec.endTime,
+                                                     timer.GetStartTime(), timer.GetEndTime()))
+    {
+      kodi::Log(ADDON_LOG_ERROR,
+                "pvr.dispatcharr-unofficial: refusing to move recurring-rule occurrence %d: Dispatcharr would "
+                "recreate its original slot and revert the change -- edit the recurring rule instead",
+                id);
+      kodi::QueueNotification(QUEUE_ERROR, "",
+                              "This recording belongs to a recurring rule, so its time can't be changed on its "
+                              "own -- edit the recurring rule instead.");
+      return PVR_ERROR_REJECTED;
+    }
+    // One-time (manual or EPG-based) recording, not yet started.
+    // UpdateOneTimeRecording() itself deliberately doesn't touch title/
+    // custom_properties -- see its own comment for why (a real crash risk
+    // on a bare partial PATCH, and this mirrors CreateOneTimeRecording()'s
+    // own choice not to stomp Dispatcharr's auto-enrichment). A title
+    // change is instead sent separately, via the same dedicated
+    // update-metadata/ endpoint RenameRecording() (the Extend case
+    // above) already uses for a completed/in-progress recording -- and
+    // only when the title actually changed, so an edit that only touches
+    // start/end time doesn't send a stale title and prematurely mark
+    // user_edited, which would block Dispatcharr's own EPG-based
+    // auto-enrichment from ever filling the title in. Real reported bug:
+    // editing a one-time timer's title from Kodi's own Timers-list edit
+    // dialog silently did nothing before this.
+    ok = m_client.UpdateOneTimeRecording(
+        id, timer.GetStartTime(), timer.GetEndTime(),
+        dispatcharr::ChannelToSendOnOneTimeEdit(static_cast<int>(timer.GetClientChannelUid()), rec.channelId), error);
+    if (ok && dispatcharr::ShouldRenameOnTimerEdit(timer.GetTitle(), rec.title, id))
+      ok = m_client.RenameRecording(id, timer.GetTitle(), error);
+    break;
+  }
+  return std::nullopt;
+}
+
 PVR_ERROR PVRDispatcharr::UpdateTimer(const kodi::addon::PVRTimer& timer)
 try
 {
@@ -5898,637 +6558,16 @@ try
   bool isRecurring = identity.kind == dispatcharr::TimerIdentityKind::RecurringRule;
   std::string error;
   bool ok;
+  // One method per timer kind; a value is an early answer, std::nullopt goes on to the common tail below.
+  std::optional<PVR_ERROR> early;
   if (isSeries)
-  {
-    EnsureTimerRulesLoaded();
-    // Prefer the rule's own originally-stored tvgId (looked up in the
-    // cache by this exact ClientIndex, via
-    // dispatcharr::FindSeriesRuleIndexByClientIndex() -- TimerIdentity.h)
-    // over re-deriving it from the channel's own *current* state, but
-    // only when the channel hasn't actually changed from what this rule
-    // was created against (still re-derives for a genuine channel
-    // change, which needs a fresh tvgId for the new channel anyway --
-    // see the upsert-semantics comment below). A real, confirmed bug
-    // this fixes: re-deriving on every edit meant a channel's EPG
-    // mapping drifting after the rule was created (or a rule predating
-    // ResolveSeriesRuleTvgId() itself, see docs/RECORDINGS.md) silently
-    // upserted a *separate* rule under the new, drifted identity
-    // instead of editing the existing one -- the same "identity
-    // changed" behavior documented below, just triggered by drift the
-    // user never asked for.
-    //
-    // Only the two lookups below (cache scan, channel scan) need
-    // m_dataMutex -- copy out plain fields and release the lock before
-    // any network call (ResolveSeriesRuleTvgId()'s GET, CreateSeriesRule()'s
-    // POST) runs. See AddTimer()'s own comment for the real,
-    // Kodi-UI-visible stall this avoids: this same mutex also guards
-    // GetChannels()/GetEPGForChannel()/GetRecordings()/GetTimers() and
-    // the background refresh thread's own commits.
-    std::string tvgId;
-    // Echoed straight back to CreateSeriesRule() below when this rule is
-    // found in the cache, unchanged -- see
-    // dispatcharr::BuildSeriesRuleRequestBody()'s own comment
-    // (TimerRequestBuilder.h) for the real, live-confirmed bug this
-    // fixes: none of these five have any Kodi-side UI of their own, so
-    // the only correct value to send on an edit is whatever this rule's
-    // own last-known cached value was, never a sentinel that would
-    // silently reset it server-side.
-    std::string titleMode, description, descriptionMode;
-    bool untaggedIsNew = false;
-    int epgSourceId = 0;
-    bool foundInCache = false;
-    bool channelFound = false;
-    int epgDataId = 0;
-    std::string channelTvgId;
-    // The rule as it was before this edit, found by ClientIndex whether or not the
-    // channel changed (unlike foundInCache above, which is also false for a channel
-    // change) -- what a replaced rule is deleted by, see below.
-    bool foundOldRule = false;
-    std::string oldTitle, oldTvgId;
-    int oldEpgSourceId = 0;
-    bool ambiguous = false;
-    {
-      std::lock_guard<std::mutex> lock(m_dataMutex);
-      int ruleIdx = dispatcharr::FindSeriesRuleIndexByClientIndex(m_cachedTimerRules, timer.GetClientIndex());
-      ambiguous = ruleIdx == dispatcharr::kAmbiguousSeriesRuleIndex;
-      if (ruleIdx >= 0)
-      {
-        const TimerRule& old = m_cachedTimerRules[static_cast<std::size_t>(ruleIdx)];
-        foundOldRule = true;
-        oldTitle = old.title;
-        oldTvgId = old.tvgId;
-        oldEpgSourceId = old.epgSourceId;
-        // Echoed whatever the channel does: none of these five has any Kodi-side UI, so a
-        // channel edit must not reset them either. Only tvg_id depends on the channel and is
-        // re-derived below when it changed. Before this, a channel change (or "any channel" to a
-        // specific one) took the else branch and sent all five as empty, resetting a `contains`
-        // rule to `exact` and leaving an EPG-source-pinned rule's replacement as a separate,
-        // unpinned rule (found by the 2026-10-04 sixth hardening sweep).
-        titleMode = old.titleMode;
-        description = old.description;
-        descriptionMode = old.descriptionMode;
-        untaggedIsNew = old.untaggedIsNew;
-        epgSourceId = old.epgSourceId;
-      }
-      // dispatcharr::IsSameSeriesRuleChannel() (TimerIdentity.h) rather
-      // than a plain == -- see that function's own comment for the real
-      // bug a plain comparison has for a channel-less rule (cached
-      // channelId 0, PVR_TIMER_TYPE_SUPPORTS_ANY_CHANNEL's own
-      // clientChannelUid -1 -- neither is the other, but both mean "no
-      // channel").
-      if (ruleIdx >= 0 &&
-          dispatcharr::IsSameSeriesRuleChannel(m_cachedTimerRules[static_cast<std::size_t>(ruleIdx)].channelId,
-                                               static_cast<int>(timer.GetClientChannelUid())))
-      {
-        tvgId = m_cachedTimerRules[static_cast<std::size_t>(ruleIdx)].tvgId;
-        foundInCache = true;
-      }
-      else
-      {
-        const Channel* ch = FindChannelByUid(static_cast<int>(timer.GetClientChannelUid()));
-        channelFound = ch != nullptr;
-        if (ch)
-        {
-          epgDataId = ch->epgDataId;
-          channelTvgId = ch->tvgId;
-        }
-      }
-    }
-    if (!foundInCache && !ambiguous)
-      tvgId = channelFound ? m_client.ResolveSeriesRuleTvgId(epgDataId, channelTvgId) : "";
-    // The pinned source is only meaningful for the tvg_id it was pinned with -- see
-    // dispatcharr::ResolveSeriesRuleSourceOnEdit().
-    if (foundOldRule)
-      epgSourceId = dispatcharr::ResolveSeriesRuleSourceOnEdit(oldTvgId, tvgId, oldEpgSourceId);
-    // Upsert semantics, same call AddTimer() uses to create one --
-    // confirmed against Dispatcharr's own source that re-POSTing with
-    // the same identity (title + tvg_id) edits mode/title_mode/
-    // description/etc. of the existing rule in place rather than
-    // creating a duplicate; there is no PATCH-by-id route since series
-    // rules have no id at all. If the title (or the channel, which
-    // changes tvgId) genuinely changed from what this rule was
-    // originally created with, this instead creates a *separate* rule
-    // under the new identity -- the old one is left behind untouched,
-    // not renamed. Not worked around here: Dispatcharr's own identity
-    // key is title+tvg_id+epg_source_id by design, and Kodi's own series
-    // timer dialog doesn't meaningfully support "rename this rule" as a
-    // normal workflow to begin with.
-    //
-    // dispatcharr::ResolveSeriesRuleMatchTitle() (TimerIdentity.h) is the
-    // actual EPG-title match pattern Kodi's own "Search guide for" field
-    // represents, not GetTitle() ("Name", a separate, cosmetic label) --
-    // see that function's own comment for the real bug this fixes:
-    // editing "Search guide for" alone used to be silently dropped, and
-    // editing "Name" alone silently changed the match rule instead.
-    const std::string newTitle = dispatcharr::ResolveSeriesRuleMatchTitle(timer.GetEPGSearchString(), timer.GetTitle());
-    // Refused before the create, not after: an edit that changes the identity of a rule with no title would create
-    // the replacement and then have to delete the original, and that delete removes every upcoming recording on the
-    // channel (see IsSeriesRuleSafeToDeleteFromKodi()). An edit that keeps the identity is an in-place upsert and
-    // goes through.
-    if (ambiguous)
-    {
-      // See kAmbiguousSeriesRuleIndex: which of the two rules sharing this ClientIndex Kodi means is unknown, and the
-      // channel-derived fallback would upsert a rule with its mode and description reset.
-      LogAmbiguousSeriesRuleIndex("editing");
-      ok = false;
-      error = "two series rules share this timer's index in Kodi";
-    }
-    else if (foundOldRule &&
-             dispatcharr::ShouldReplaceSeriesRuleOnEdit(oldTitle, oldTvgId, oldEpgSourceId, newTitle, tvgId,
-                                                        epgSourceId) &&
-             !dispatcharr::IsSeriesRuleSafeToDeleteFromKodi(oldTitle))
-    {
-      kodi::Log(ADDON_LOG_WARNING,
-                "pvr.dispatcharr-unofficial: not editing a series rule that has no title in a way that changes its "
-                "identity: the old rule could not be deleted afterwards without removing other recordings");
-      kodi::QueueNotification(QUEUE_WARNING, "",
-                              "This series rule has no title (it matches on the description), so its search text or "
-                              "channel cannot be changed: the old rule could not be removed without other "
-                              "recordings. Its description can be edited in Dispatcharr.");
-      ok = false;
-      error = "a series rule with no title cannot be re-keyed without removing other recordings";
-    }
-    else
-    {
-      ok = m_client.CreateSeriesRule(static_cast<int>(timer.GetClientChannelUid()), tvgId, newTitle,
-                                     timer.GetPreventDuplicateEpisodes() != 0, titleMode, description, descriptionMode,
-                                     untaggedIsNew, epgSourceId, error);
-    }
-    // A new search pattern or channel is a new identity, which Dispatcharr stores as
-    // a second rule beside the original. Replace rather than duplicate: create
-    // first, delete the old one only once that succeeded, so a failed create never
-    // costs the user their rule. The delete purges the old rule's future recordings,
-    // which is what replacing it means; the new rule's own (a different tvg_id or
-    // title, so not matched by that purge) are untouched, and Dispatcharr does not
-    // evaluate a rule at create time, so there are none yet to lose.
-    const bool replaceOld =
-        ok && foundOldRule &&
-        dispatcharr::ShouldReplaceSeriesRuleOnEdit(oldTitle, oldTvgId, oldEpgSourceId, newTitle, tvgId, epgSourceId);
-    bool oldDeleteTakesSibling = false;
-    if (replaceOld)
-    {
-      std::lock_guard<std::mutex> lock(m_dataMutex);
-      oldDeleteTakesSibling =
-          dispatcharr::SeriesRuleDeleteTakesSibling(m_cachedTimerRules, oldTitle, oldTvgId, oldEpgSourceId);
-    }
-    if (replaceOld && oldDeleteTakesSibling)
-    {
-      // The delete of the old rule would remove the other rule with the same title and tvg_id as well, and
-      // purge its recordings: an unscoped delete takes a pinned rule (found by the 2026-10-04 eighth hardening
-      // sweep), a scoped one the unpinned rule (confirmed live 2026-11-12; SeriesRuleDeleteTakesSibling()).
-      // Leave the old rule and say so.
-      kodi::Log(ADDON_LOG_WARNING,
-                "pvr.dispatcharr-unofficial: not deleting the old series rule: another rule has the same title "
-                "and tvg_id, and the delete would remove it too");
-      kodi::QueueNotification(QUEUE_WARNING, "",
-                              "The edited series rule was saved, but the old one was left in place: another rule "
-                              "has the same title and channel, and Dispatcharr can only delete the two together.");
-    }
-    else if (replaceOld)
-    {
-      std::string deleteError;
-      if (m_client.DeleteSeriesRule(oldTitle, oldTvgId, oldEpgSourceId, deleteError))
-      {
-        kodi::Log(ADDON_LOG_INFO,
-                  "pvr.dispatcharr-unofficial: series rule edit changed its identity; replaced the old rule");
-      }
-      else
-      {
-        // The edit itself went through (the new rule exists), so this is not a
-        // failure of the user's action -- but they now have two rules.
-        kodi::Log(ADDON_LOG_ERROR,
-                  "pvr.dispatcharr-unofficial: created the edited series rule but could not delete the old one: %s",
-                  deleteError.c_str());
-        kodi::QueueNotification(QUEUE_WARNING, "",
-                                "The edited series rule was saved, but the old one could not be removed -- delete it "
-                                "manually.");
-      }
-    }
-  }
+    early = UpdateSeriesTimer(timer, identity, error, ok);
   else if (isRecurring)
-  {
-    int ruleId = identity.id;
-    // Needed below to look up this rule's own cached name/end_date -- see
-    // ResolveRecurringRuleNameForUpdate()'s and
-    // ShouldExtendRecurringRuleEndDateOnUpdate()'s own call sites further
-    // down for why.
-    EnsureTimerRulesLoaded();
-    std::string cachedName;
-    time_t cachedEndDate = 0;
-    bool cachedWasEnabled = false;
-    bool foundCached = false;
-    // The whole cached rule too: it is the baseline an edit is diffed against, see
-    // dispatcharr::ComputeRecurringRuleEditPatch().
-    RecurringRule cachedRule;
-    RecurringRuleFields baselineRule;
-    bool haveBaselineRule = false;
-    // What GetTimers() showed Kodi as this rule's start and end -- see ResolveRecurringRuleTimesOnEdit().
-    std::optional<time_t> reportedStart, reportedEnd;
-    {
-      std::lock_guard<std::mutex> lock(m_dataMutex);
-      for (const auto& cached : m_cachedRecurringRules)
-      {
-        if (cached.id == ruleId)
-        {
-          cachedName = StripManagedRuleMarker(cached.name);
-          cachedEndDate = cached.endDate;
-          cachedWasEnabled = cached.enabled;
-          cachedRule = cached;
-          foundCached = true;
-          break;
-        }
-      }
-      // The baseline is what the dialog was filled from, not the cache -- see
-      // m_reportedRecurringRules. Falls back to the cache only for a rule GetTimers()
-      // never reported (it cannot be editable then, but be safe).
-      if (auto reported = m_reportedRecurringRules.Find(ruleId, timer.GetSeriesLink()))
-      {
-        baselineRule = reported->fields;
-        reportedStart = reported->start;
-        reportedEnd = reported->end;
-        haveBaselineRule = true;
-      }
-      else if (foundCached)
-      {
-        baselineRule = EditableFieldsOf(cachedRule);
-        haveBaselineRule = true;
-      }
-    }
-    // Re-read from the server rather than trusting the cache for the end date: the
-    // open-ended-rule and First Day extension decisions below both turn on it, and
-    // the cache can be minutes old. A failed read leaves the cached value in use;
-    // a 404 means the rule is gone, which no edit can fix.
-    long freshStatus = 0;
-    RecurringRule freshRule;
-    std::string freshError;
-    bool haveFresh = m_client.GetRecurringRuleById(ruleId, freshRule, freshError, &freshStatus);
-    const bool ruleGone = !haveFresh && freshStatus == 404;
-    if (ruleGone)
-    {
-      error = "this recurring rule no longer exists on Dispatcharr";
-      kodi::Log(ADDON_LOG_ERROR, "pvr.dispatcharr-unofficial: UpdateTimer: recurring rule %d is gone: %s", ruleId,
-                freshError.c_str());
-    }
-    if (haveFresh)
-    {
-      cachedEndDate = freshRule.endDate;
-      cachedWasEnabled = freshRule.enabled;
-    }
-    // The two end-date decisions below need a known end date; the fresh read
-    // supplies one just as well as the cache (added 2026-10-03: they used to be
-    // skipped on a cache miss even when the fresh read had succeeded, so a First
-    // Day moved past the end date 400'd, and a re-enable left a stale end date).
-    const bool haveRuleEndDate = foundCached || haveFresh;
-    std::vector<int> daysOfWeek;
-    int startSeconds = 0, endSeconds = 0;
-    time_t startDate = 0;
-    if (ruleGone)
-    {
-      ok = false;
-    }
-    else if (!ComputeRecurringRuleFields(timer, daysOfWeek, startSeconds, endSeconds, startDate, error))
-    {
-      ok = false;
-    }
-    else
-    {
-      // This is also how Kodi's "enable/disable" timer action reaches a
-      // recurring rule -- GetTimerTypes() declares
-      // PVR_TIMER_TYPE_SUPPORTS_ENABLE_DISABLE for this type specifically
-      // so that action is offered at all, and Kodi implements it by
-      // calling UpdateTimer() with everything else unchanged and just
-      // GetState() flipped, not a separate dedicated call.
-      bool enabled = timer.GetState() != PVR_TIMER_STATE_DISABLED;
-      // Fix for a real, confirmed bug found via a project-wide review,
-      // not itself independently reproduced: timer.GetTitle() can itself
-      // be the synthesized "Recurring recording <id>" placeholder
-      // GetTimers() falls back to when this rule's own `name` is empty
-      // -- UpdateRecurringRule()'s single PATCH always sends whatever
-      // `name` it's given (no separate "don't touch name" option the way
-      // one-time recordings have via RenameRecording()), so an edit that
-      // doesn't actually rename anything (e.g. a bare enable/disable
-      // toggle) would otherwise send that placeholder straight back as
-      // the rule's own new, permanent name. See
-      // ResolveRecurringRuleNameForUpdate()'s own comment (TimerIdentity.h)
-      // -- the same fix ShouldRenameOnTimerEdit() already applies to a
-      // one-time recording's own analogous placeholder, just reached
-      // here as the value to send rather than a separate action to skip.
-      // Applied unconditionally, not just when foundCached -- a rare
-      // cache miss (m_cachedRecurringRules stale/empty) still shouldn't
-      // bypass this guard entirely; falling back to an empty cachedName
-      // in that case is the same "preserve an empty name" outcome the
-      // common (empty-name) case already produces, at the cost of
-      // clearing a real name that happened to coincidentally equal this
-      // exact placeholder text -- the same narrow tradeoff
-      // ShouldRenameOnTimerEdit() already accepts for its own analogous
-      // placeholder.
-      std::string nameToSend =
-          ResolveRecurringRuleNameForUpdate(timer.GetTitle(), foundCached ? cachedName : "", ruleId);
-
-      // Fix for a real, confirmed bug found via a project-wide review
-      // (a 19th-pass audit), not itself independently reproduced: moving
-      // this rule's own First Day forward to reach or pass its own
-      // currently-cached end_date -- entirely possible via Kodi's own
-      // First Day picker, which offers dates up to a year out, against a
-      // renewed rule's own end_date sitting at most
-      // kRecurringRuleWindowDays out -- fails the PATCH below outright,
-      // since an ordinary edit omits end_date and relies on the server falling back to
-      // the existing one. See ComputeRecurringRuleEndDateForStartDateChange()'s
-      // own comment (RecurringRuleRenewal.h) for why. Extending first,
-      // before the PATCH that would otherwise 400, not after (unlike
-      // ShouldExtendRecurringRuleEndDateOnUpdate() below, which restores
-      // an already-stale end_date once the main edit has already
-      // succeeded) -- best-effort: if this fails, UpdateRecurringRule()
-      // below is left to fail on its own and report that instead.
-      if (haveRuleEndDate)
-      {
-        time_t requiredEndDate =
-            ComputeRecurringRuleEndDateForStartDateChange(startDate, cachedEndDate, kRecurringRuleWindowDays);
-        if (requiredEndDate > 0)
-        {
-          std::string extendError;
-          if (m_client.ExtendRecurringRuleEndDate(ruleId, requiredEndDate, extendError))
-            cachedEndDate = requiredEndDate;
-          else
-            kodi::Log(ADDON_LOG_ERROR,
-                      "pvr.dispatcharr-unofficial: failed to extend recurring rule %d's end_date ahead of a First "
-                      "Day edit: %s",
-                      ruleId, extendError.c_str());
-        }
-      }
-
-      // Only what the user changed: diffed against the cached rule, which is what
-      // Kodi's dialog was filled from. A save that changes nothing sends nothing --
-      // and so doesn't make the server drop and regenerate every future occurrence.
-      // See RecurringRuleEdit.h.
-      RecurringRuleFields editedFields;
-      editedFields.channelId = static_cast<int>(timer.GetClientChannelUid());
-      editedFields.name = nameToSend;
-      editedFields.daysOfWeek = daysOfWeek;
-      editedFields.startTimeOfDaySeconds = startSeconds;
-      editedFields.endTimeOfDaySeconds = endSeconds;
-      editedFields.startDate = startDate;
-      editedFields.enabled = enabled;
-      // The PATCH itself: dispatcharr::BuildRecurringRuleEditPatch() (RecurringRuleEdit.h, tested). Names are compared
-      // and sent as Kodi knows them, so the baseline's ownership marker comes off first; times Kodi handed back
-      // exactly as shown are not an edit, whatever re-deriving them would give (the skipped spring-forward hour); and a
-      // rule with no end date at all cannot be saved without being given one.
-      RecurringRuleEditRequest editRequest;
-      if (haveBaselineRule)
-      {
-        RecurringRuleFields b = baselineRule;
-        b.name = StripManagedRuleMarker(baselineRule.name);
-        editRequest.baseline = b;
-      }
-      editRequest.edited = editedFields;
-      editRequest.timerStart = timer.GetStartTime();
-      editRequest.timerEnd = timer.GetEndTime();
-      editRequest.reportedStart = reportedStart;
-      editRequest.reportedEnd = reportedEnd;
-      editRequest.ownedRule =
-          IsManagedRuleName(haveFresh ? freshRule.name : (haveBaselineRule ? baselineRule.name : ""));
-      editRequest.hasEndDateField = haveRuleEndDate;
-      editRequest.currentEndDate = cachedEndDate;
-      editRequest.now = time(nullptr);
-      editRequest.windowDays = kRecurringRuleWindowDays;
-      const RecurringRuleEditPlan editPlan = BuildRecurringRuleEditPatch(editRequest);
-      const RecurringRuleEditPatch& patch = editPlan.patch;
-      if (editPlan.gaveOpenEndedRuleAnEndDate)
-        kodi::Log(ADDON_LOG_INFO,
-                  "pvr.dispatcharr-unofficial: recurring rule %d has no end_date; giving it a %d-day rolling window "
-                  "so it can be edited",
-                  ruleId, kRecurringRuleWindowDays);
-      if (patch.IsEmpty())
-      {
-        kodi::Log(ADDON_LOG_DEBUG,
-                  "pvr.dispatcharr-unofficial: UpdateTimer: recurring rule %d unchanged, nothing to send", ruleId);
-        ok = true;
-      }
-      else
-      {
-        ok = m_client.UpdateRecurringRule(ruleId, patch, error);
-        // Once an open-ended rule has an end date, the checks below see it.
-        if (ok && patch.endDate)
-          cachedEndDate = *patch.endDate;
-      }
-
-      // Fix for a real, confirmed gap found via a project-wide review,
-      // not itself independently reproduced: UpdateRecurringRule()'s own
-      // PATCH deliberately omits end_date (see its own comment), so a
-      // rule left disabled long enough for its existing end_date to
-      // fall into the past, then re-enabled from here, would otherwise
-      // stay enabled with an end_date already in the past forever --
-      // ShouldRenewRecurringRule()'s own periodic renewal loop now
-      // correctly refuses to touch an already-expired end_date (a
-      // separate, deliberate fix), since it can't tell that case apart
-      // from a rule a user created directly with a genuine, intentionally
-      // -finite end_date. This explicit edit is exactly the moment a
-      // stale end_date can safely be restored -- the user's own action
-      // is the signal, not a background guess. Requires a genuine
-      // disabled -> enabled transition (`cachedWasEnabled`), not just the
-      // post-edit `enabled` value alone -- see
-      // ShouldExtendRecurringRuleEndDateOnUpdate()'s own comment for the
-      // real, confirmed gap this closes (found via a project-wide review
-      // in a later pass than the one that added this call): checking
-      // only the post-edit state fired on any edit of an already-enabled
-      // rule, not just an explicit re-enable, silently resurrecting a
-      // deliberately-finite, already-expired, still-enabled rule the
-      // "don't resurrect an expired rule" fix elsewhere in this file
-      // exists to leave alone. Best-effort: a failure here doesn't fail
-      // the whole edit, since the rule's core fields (days/times/
-      // enabled/etc.) already updated successfully above -- just logged,
-      // since the periodic renewal loop can't retry this one on its own
-      // (that's the entire reason this exists).
-      if (ok && haveRuleEndDate &&
-          ShouldExtendRecurringRuleEndDateOnUpdate(cachedWasEnabled, enabled, cachedEndDate, time(nullptr),
-                                                   kRecurringRuleWindowDays))
-      {
-        time_t newEndDate = time(nullptr) + static_cast<time_t>(kRecurringRuleWindowDays) * 86400;
-        std::string extendError;
-        if (!m_client.ExtendRecurringRuleEndDate(ruleId, newEndDate, extendError))
-        {
-          kodi::Log(ADDON_LOG_ERROR,
-                    "pvr.dispatcharr-unofficial: failed to restore recurring rule %d's end_date on edit: %s", ruleId,
-                    extendError.c_str());
-        }
-      }
-    }
-  }
+    early = UpdateRecurringTimer(timer, identity, error, ok);
   else
-  {
-    int id = identity.id;
-    // Fix for a real, confirmed bug: this used to branch on
-    // timer.GetState() == PVR_TIMER_STATE_RECORDING -- Kodi's own
-    // *cached* copy of this timer, which only changes when this addon's
-    // own GetTimers() runs (the recording-refresh thread, every
-    // recording_refresh_minutes, up to 5 minutes by default -- Kodi
-    // itself never flips a timer to RECORDING on its own). A scheduled
-    // recording that had genuinely already started, but within that
-    // stale window, still read as SCHEDULED to Kodi -- so an edit fell
-    // through to the plain-PATCH branch below instead of the dedicated
-    // extend endpoint, and per ExtendRecording()'s own comment, that
-    // bare PATCH revokes the running Celery task instead of extending
-    // it: exactly the failure this dedicated-endpoint routing exists to
-    // avoid, just reached via stale Kodi state instead of never routing
-    // there at all. Fetching the recording's own live isInProgress
-    // fresh (rather than trusting timer.GetState()) fixes this the same
-    // way the extend branch already had to, one step earlier: it needed
-    // rec.endTime anyway (Kodi doesn't send the pre-edit value), so this
-    // adds no new network round trip to the common case, and a failed
-    // lookup now refuses rather than risking a PATCH against unknown
-    // state.
-    Recording rec;
-    if (!FindRecordingById(id, rec))
-    {
-      kodi::Log(ADDON_LOG_ERROR, "pvr.dispatcharr-unofficial: failed to update timer: recording %d not found", id);
-      // Triggered here too (added 2026-09-27, a 51st-pass audit, fixing a
-      // real gap the 49th-pass "trigger unconditionally" fix below left
-      // open, found via a project-wide review, not itself independently
-      // reproduced): this return happens before ever reaching that
-      // trigger. FindRecordingById() is a live GET (GetRecordingById()),
-      // not a cache lookup -- corrected 2026-09-27, a 52nd-pass audit,
-      // fixing a real inaccuracy in this comment's own original wording,
-      // found via a project-wide review, confirmed against
-      // DispatcharrClient::GetRecordingById()'s own real current source,
-      // not itself independently reproduced -- so this can fail for any
-      // reason (a transient network error, a 5xx, an auth failure), not
-      // only a confirmed-gone 404. Triggering here is harmless for a
-      // transient failure too (corrected 2026-09-27, a 53rd-pass audit,
-      // fixing a real, confirmed false claim in this comment's own prior
-      // wording, found via a project-wide review, confirmed by tracing
-      // this function to its own end: this early return -- like the
-      // no-op-edit one right after it -- never reaches the shared tail
-      // below at all, that comment's own "neither can reach this shared
-      // tail" already says so) -- a plain wasted refresh, nothing more --
-      // but most usefully closes the case where the recording is
-      // genuinely gone server-side (deleted by another install, or
-      // Dispatcharr's own
-      // cleanup, since the timer was last listed), which otherwise left
-      // the stale timer sitting in Kodi's Timers list until some
-      // unrelated refresh happened to occur.
-      InvalidateAndTriggerTimerAndRecordingUpdate();
-      return PVR_ERROR_SERVER_ERROR;
-    }
-    // Pure classification core in dispatcharr::ClassifyOneTimeTimerEdit()
-    // (RecordingVisibility.h) -- an inline, order-sensitive 4-way
-    // decision that two separate earlier passes (20 and 21) each added a
-    // new case to, each time inserting it at a specific point in what
-    // used to be an if/else-if chain here to get the ordering right
-    // relative to the others. Extracted (a 22nd-pass audit) so that
-    // ordering is locked in by a test instead of resting on each future
-    // change getting it right again by inspection.
-    switch (dispatcharr::ClassifyOneTimeTimerEdit(rec.isInProgress, rec.isUpcoming, rec.endTime, time(nullptr)))
-    {
-    case dispatcharr::OneTimeTimerEditAction::Extend:
-    {
-      // Editing an already-recording timer's end time is Kodi's native
-      // "extend this recording" UX (its player OSD's "Record for longer"
-      // action opens exactly this same timer-edit dialog) -- routed to
-      // the dedicated extend endpoint, NOT UpdateOneTimeRecording()'s
-      // generic PATCH: see ExtendRecording()'s own comment for why a bare
-      // PATCH here would actually revoke the running Celery task instead
-      // of extending it. Dispatcharr's endpoint takes a relative
-      // extra_minutes, not the absolute end time Kodi hands back here, so
-      // the current end time has to be fetched fresh first -- Kodi
-      // doesn't send the pre-edit value, and this addon's own last-polled
-      // copy could be stale.
-      //
-      // The delta-to-minutes conversion and non-positive-delta rejection
-      // itself lives in dispatcharr::ComputeRecordingExtendMinutes()
-      // (TimerIdentity.h) so it's unit-testable standalone -- see that
-      // function's own comment.
-      int extraMinutes = 0;
-      bool wantsExtend = dispatcharr::ComputeRecordingExtendMinutes(rec.endTime, timer.GetEndTime(), extraMinutes);
-      bool titleChanged = dispatcharr::ShouldRenameOnTimerEdit(timer.GetTitle(), rec.title, id);
-      if (!wantsExtend && !titleChanged)
-      {
-        kodi::Log(ADDON_LOG_ERROR,
-                  "pvr.dispatcharr-unofficial: failed to update timer: new end time is not later than the current one");
-        // Deliberately returns with no trigger (noted 2026-09-27, a
-        // 51st-pass audit): unlike the "recording not found" return just
-        // above, this is a pure client-side validation rejection -- no
-        // PATCH or any other server call was ever attempted, so there's
-        // nothing server-side a refresh could possibly pick up here.
-        return PVR_ERROR_INVALID_PARAMETERS;
-      }
-      ok = true;
-      if (wantsExtend)
-        ok = m_client.ExtendRecording(id, extraMinutes, error);
-      // RenameRecording() only ever writes custom_properties.program.title
-      // via a dedicated metadata endpoint (see its own comment) -- unrelated
-      // to the recording's actual schedule/status, so it's just as safe to
-      // call on a still-in-progress recording as it already was in the
-      // not-yet-started case below. Fix for two real, confirmed bugs (the
-      // same class as an earlier fix's own "editing a one-time timer's
-      // title silently did nothing" note, just reached from this case
-      // instead): a title-only edit on an in-progress recording used to
-      // always fail outright (no genuine end-time change meant wantsExtend
-      // was false, treated as an error regardless of whether the title
-      // itself changed) -- and even a title+time edit together silently
-      // dropped the title, since this case never called RenameRecording()
-      // at all before.
-      if (ok && titleChanged)
-        ok = m_client.RenameRecording(id, timer.GetTitle(), error);
-      break;
-    }
-    case dispatcharr::OneTimeTimerEditAction::RenameOnly:
-      // A missed occurrence (still `isUpcoming` to this addon forever,
-      // see IsMissedOccurrence()'s own comment) or an already-finished
-      // recording (a stale-cache window IsAlreadyFinishedRecording()
-      // already documents, RecordingVisibility.h) -- either way,
-      // there's nothing left to reschedule: a start/end-time PATCH via
-      // UpdateOneTimeRecording() would resend an end_time Dispatcharr's
-      // own validation rejects outright (`end_time < now`, confirmed
-      // live -- see UpdateOneTimeRecording()'s own comment), which used
-      // to fail even a harmless title-only edit, since RenameRecording()
-      // was never reached once that PATCH failed first. Only a rename
-      // applies; any other field Kodi's dialog might have changed
-      // (start/end time) is silently ignored rather than attempting a
-      // PATCH that would just be rejected anyway.
-      ok = true;
-      if (dispatcharr::ShouldRenameOnTimerEdit(timer.GetTitle(), rec.title, id))
-        ok = m_client.RenameRecording(id, timer.GetTitle(), error);
-      break;
-    case dispatcharr::OneTimeTimerEditAction::Reschedule:
-      // A recurring rule's own occurrence can't be moved from here -- see
-      // IsRecurringOccurrenceReschedule() (RecordingVisibility.h): Dispatcharr
-      // recreates the original slot within the hour and reverts the edit on
-      // the next rule-level change. Refused before any server call, so nothing
-      // to refresh.
-      if (dispatcharr::IsRecurringOccurrenceReschedule(rec.recurringRuleId, rec.startTime, rec.endTime,
-                                                       timer.GetStartTime(), timer.GetEndTime()))
-      {
-        kodi::Log(ADDON_LOG_ERROR,
-                  "pvr.dispatcharr-unofficial: refusing to move recurring-rule occurrence %d: Dispatcharr would "
-                  "recreate its original slot and revert the change -- edit the recurring rule instead",
-                  id);
-        kodi::QueueNotification(QUEUE_ERROR, "",
-                                "This recording belongs to a recurring rule, so its time can't be changed on its "
-                                "own -- edit the recurring rule instead.");
-        return PVR_ERROR_REJECTED;
-      }
-      // One-time (manual or EPG-based) recording, not yet started.
-      // UpdateOneTimeRecording() itself deliberately doesn't touch title/
-      // custom_properties -- see its own comment for why (a real crash risk
-      // on a bare partial PATCH, and this mirrors CreateOneTimeRecording()'s
-      // own choice not to stomp Dispatcharr's auto-enrichment). A title
-      // change is instead sent separately, via the same dedicated
-      // update-metadata/ endpoint RenameRecording() (the Extend case
-      // above) already uses for a completed/in-progress recording -- and
-      // only when the title actually changed, so an edit that only touches
-      // start/end time doesn't send a stale title and prematurely mark
-      // user_edited, which would block Dispatcharr's own EPG-based
-      // auto-enrichment from ever filling the title in. Real reported bug:
-      // editing a one-time timer's title from Kodi's own Timers-list edit
-      // dialog silently did nothing before this.
-      ok = m_client.UpdateOneTimeRecording(
-          id, timer.GetStartTime(), timer.GetEndTime(),
-          dispatcharr::ChannelToSendOnOneTimeEdit(static_cast<int>(timer.GetClientChannelUid()), rec.channelId), error);
-      if (ok && dispatcharr::ShouldRenameOnTimerEdit(timer.GetTitle(), rec.title, id))
-        ok = m_client.RenameRecording(id, timer.GetTitle(), error);
-      break;
-    }
-  }
+    early = UpdateOneTimeTimer(timer, identity, error, ok);
+  if (early)
+    return *early;
 
   // Triggered unconditionally past this point, even on failure below
   // (fixed 2026-09-27, a 49th-pass audit, fixing a real, confirmed bug
@@ -6579,6 +6618,199 @@ catch (...)
   return PVR_ERROR_FAILED;
 }
 
+std::optional<PVR_ERROR> PVRDispatcharr::DeleteSeriesTimer(const kodi::addon::PVRTimer& timer, std::string& error,
+                                                           bool& ok)
+{
+  // Series rules have no numeric id in Dispatcharr's API -- they're
+  // deleted by title + tvg_id, the same identity AddTimer() used to
+  // create them (see CreateSeriesRule() above). Prefer the rule's own
+  // originally-stored identity (looked up in the cache by this exact
+  // ClientIndex, via dispatcharr::FindSeriesRuleIndexByClientIndex() --
+  // TimerIdentity.h) over re-deriving tvgId from the channel's own
+  // *current* state: a real, confirmed bug this fixes -- a channel's
+  // EPG mapping drifting after the rule was created (or a rule
+  // predating ResolveSeriesRuleTvgId() itself, see docs/RECORDINGS.md)
+  // meant the re-derived tvgId no longer matched what Dispatcharr
+  // actually stored, so the DELETE silently matched nothing and the
+  // rule was never removed. If the rule isn't found in the cache at
+  // all (e.g. already deleted server-side since GetTimers() last cached
+  // it) nothing is deleted: the old channel-derived fallback sent no EPG
+  // source and so removed every source's copy of the title and tvg_id.
+  EnsureTimerRulesLoaded();
+  // Only the two lookups below (cache scan, channel scan) need
+  // m_dataMutex -- copy out plain fields and release the lock before
+  // any network call (ResolveSeriesRuleTvgId()'s GET, DeleteSeriesRule()'s
+  // DELETE) runs. See AddTimer()'s own comment for the real,
+  // Kodi-UI-visible stall this avoids.
+  std::string title, tvgId;
+  // See UpdateTimer()'s own identical field for why this is echoed
+  // from the cache rather than left at its "unpinned" sentinel: a
+  // real, confirmed data-loss bug (docs/OPEN_ITEMS.md) -- Dispatcharr's
+  // own delete only restricts by epg_source_id when the request itself
+  // supplies one, so omitting it here matched and removed *every* EPG
+  // source's own copy of a rule sharing title+tvgId, not just the one
+  // pinned copy the user meant to delete.
+  int epgSourceId = 0;
+  bool foundInCache = false;
+  bool siblingTaken = false;
+  bool ambiguous = false;
+  {
+    std::lock_guard<std::mutex> lock(m_dataMutex);
+    int ruleIdx = dispatcharr::FindSeriesRuleIndexByClientIndex(m_cachedTimerRules, timer.GetClientIndex());
+    ambiguous = ruleIdx == dispatcharr::kAmbiguousSeriesRuleIndex;
+    if (ruleIdx >= 0)
+    {
+      const TimerRule& cached = m_cachedTimerRules[static_cast<std::size_t>(ruleIdx)];
+      title = cached.title;
+      tvgId = cached.tvgId;
+      epgSourceId = cached.epgSourceId;
+      foundInCache = true;
+      siblingTaken = dispatcharr::SeriesRuleDeleteTakesSibling(m_cachedTimerRules, title, tvgId, epgSourceId);
+    }
+  }
+  if (ambiguous)
+  {
+    LogAmbiguousSeriesRuleIndex("deleting");
+    ok = false;
+    error = "two series rules share this timer's index in Kodi";
+  }
+  else if (!foundInCache)
+  {
+    // Not deleted by guessing: a rule that is not in the freshly loaded cache is either already
+    // gone or the load failed, and the old fallback (re-deriving title and tvg_id from Kodi's
+    // own copy and sending no EPG source) deleted every source's copy of a rule sharing that
+    // title and tvg_id -- the data-loss path the cached branch above closed (found by the
+    // 2026-10-04 sixth hardening sweep). Kodi drops a rule the server no longer lists at its
+    // next timer refresh.
+    kodi::Log(ADDON_LOG_WARNING,
+              "pvr.dispatcharr-unofficial: not deleting a series rule that is not in the loaded rule list "
+              "(already deleted, or the list could not be loaded)");
+    ok = false;
+    error = "the series rule was not found on the server";
+  }
+  else if (!dispatcharr::IsSeriesRuleSafeToDeleteFromKodi(title))
+  {
+    // See IsSeriesRuleSafeToDeleteFromKodi(): the server's delete of a rule with no title also removes every
+    // upcoming recording on the rule's channel (all of them, for a channel-less rule), whichever rule or timer
+    // made them, and this addon cannot narrow that. Dispatcharr's own Remove does the same and more, so the
+    // notification does not send the user there; editing the description to match nothing stops the rule.
+    kodi::Log(ADDON_LOG_WARNING,
+              "pvr.dispatcharr-unofficial: not deleting a series rule that has no title: Dispatcharr's delete "
+              "would also remove every upcoming recording on its channel");
+    kodi::QueueNotification(QUEUE_WARNING, "",
+                            "This series rule has no title (it matches on the description). Dispatcharr deletes "
+                            "such a rule with every upcoming recording on its channel, from Kodi or its own "
+                            "interface, so it was left in place. To stop it, edit its description in Dispatcharr "
+                            "to match nothing.");
+    ok = false;
+    error = "a series rule with no title cannot be deleted without removing other recordings";
+  }
+  else if (siblingTaken)
+  {
+    // See SeriesRuleDeleteTakesSibling(): Dispatcharr's delete of this rule would also remove the other rule
+    // with the same title and tvg_id (a pinned one for this unscoped delete, the unpinned one for this scoped
+    // delete) and purge its recordings. Dispatcharr's own interface deletes through the same endpoint with the
+    // rule's source, so it removes both as well: the notification says so rather than send the user there to lose
+    // the other rule (found by the branch's review, read in its frontend at v0.33.0).
+    kodi::Log(ADDON_LOG_WARNING,
+              "pvr.dispatcharr-unofficial: not deleting a series rule whose title and tvg_id are shared with "
+              "another rule (one pinned to an EPG source, one not): Dispatcharr's delete would remove both");
+    kodi::QueueNotification(QUEUE_WARNING, "",
+                            "Another series rule has the same title and channel, and Dispatcharr can only delete "
+                            "the two together (from Kodi or its own interface). To remove one, delete both in "
+                            "Dispatcharr and record the other again.");
+    ok = false;
+    error = "another series rule shares this rule's title and channel; Dispatcharr can only delete them together";
+  }
+  else
+  {
+    ok = m_client.DeleteSeriesRule(title, tvgId, epgSourceId, error);
+  }
+  return std::nullopt;
+}
+
+std::optional<PVR_ERROR> PVRDispatcharr::DeleteRecurringTimer(const dispatcharr::DecodedTimerIdentity& identity,
+                                                              std::string& error, bool& ok)
+{
+  // Deleting the rule also purges its future materialized recordings
+  // server-side (confirmed against Dispatcharr's source:
+  // RecurringRecordingRuleViewSet.perform_destroy calls
+  // purge_recurring_rule_impl), so the
+  // InvalidateAndTriggerRecordingUpdate() below (fires for anything
+  // other than a series rule) correctly reflects those disappearing
+  // too, not just the rule itself.
+  int ruleId = identity.id;
+  ok = m_client.DeleteRecurringRule(ruleId, error);
+  return std::nullopt;
+}
+
+std::optional<PVR_ERROR> PVRDispatcharr::DeleteOneTimeTimer(bool forceDelete,
+                                                            const dispatcharr::DecodedTimerIdentity& identity,
+                                                            std::string& error, bool& ok)
+{
+  int id = identity.id;
+  // Confirmed against Kodi's own source (xbmc/pvr/timers/PVRTimers.cpp):
+  // forceDelete is specifically how Kodi tells the addon "this timer is
+  // still actively recording" -- both its dedicated "Stop Recording"
+  // action and "Delete" on a timer it already knows is recording pass
+  // it as true. That must route to Dispatcharr's dedicated stop
+  // endpoint ("stop a recording early while retaining the partial
+  // content for playback"), NOT the delete endpoint (removes the file
+  // entirely) -- confirmed by testing: routing it to delete wiped out
+  // an actively-recording file the user only meant to stop.
+  //
+  // forceDelete itself comes from Kodi's own *cached* copy of this
+  // timer's state (see UpdateTimer()'s own comment on the identical
+  // staleness this fixes there) -- only refreshed by this addon's own
+  // GetTimers(), up to recording_refresh_minutes stale. A recording
+  // that genuinely started within that window still reads as
+  // "scheduled" to Kodi, so it can pass forceDelete=false here even
+  // though the server-side recording is actually in progress. The
+  // decision itself lives in dispatcharr::ShouldStopInsteadOfDelete()
+  // (RecordingVisibility.h) so it's unit-testable standalone -- see
+  // that function's own comment, including the real data-loss risk
+  // this fixes.
+  Recording rec;
+  long lookupHttpStatus = 0;
+  bool lookupOk = FindRecordingById(id, rec, &lookupHttpStatus);
+  // A second real, confirmed data-loss risk found via a project-wide
+  // review, checked before ShouldStopInsteadOfDelete() below -- see
+  // dispatcharr::IsAlreadyFinishedRecording()'s own comment
+  // (RecordingVisibility.h): a recording short enough to both start
+  // and finish inside one recording_refresh_minutes interval can still
+  // show as a SCHEDULED timer to Kodi's own stale cache even though
+  // it already completed normally server-side. Neither stopping
+  // (nothing left recording) nor deleting (real, wanted content, not
+  // an empty timer) is correct there -- Kodi's own next refresh
+  // naturally drops the now-stale Timers entry once this addon's own
+  // cache catches up.
+  //
+  // The whole decision, including a lookup that failed, is
+  // dispatcharr::DecideDeleteTimerAction() -- see its comment for why an
+  // unverifiable recording is refused rather than guessed at.
+  switch (
+      dispatcharr::DecideDeleteTimerAction(forceDelete, lookupOk, lookupHttpStatus, rec.isInProgress, rec.isUpcoming))
+  {
+  case dispatcharr::DeleteTimerAction::kAlreadyDone:
+    ok = true;
+    break;
+  case dispatcharr::DeleteTimerAction::kStop:
+    ok = m_client.StopRecording(id, error);
+    break;
+  case dispatcharr::DeleteTimerAction::kDelete:
+    ok = m_client.DeleteRecording(id, error);
+    break;
+  case dispatcharr::DeleteTimerAction::kRefuseUnverified:
+    ok = false;
+    error = "couldn't check whether this recording is in progress";
+    kodi::QueueNotification(QUEUE_WARNING, "",
+                            "Couldn't check this recording's state on Dispatcharr, so it was not deleted. Try "
+                            "again in a moment.");
+    break;
+  }
+  return std::nullopt;
+}
+
 PVR_ERROR PVRDispatcharr::DeleteTimer(const kodi::addon::PVRTimer& timer, bool forceDelete)
 try
 {
@@ -6594,189 +6826,16 @@ try
   bool isRecurring = identity.kind == dispatcharr::TimerIdentityKind::RecurringRule;
   std::string error;
   bool ok;
+  // One method per timer kind; a value is an early answer, std::nullopt goes on to the common tail below.
+  std::optional<PVR_ERROR> early;
   if (isSeries)
-  {
-    // Series rules have no numeric id in Dispatcharr's API -- they're
-    // deleted by title + tvg_id, the same identity AddTimer() used to
-    // create them (see CreateSeriesRule() above). Prefer the rule's own
-    // originally-stored identity (looked up in the cache by this exact
-    // ClientIndex, via dispatcharr::FindSeriesRuleIndexByClientIndex() --
-    // TimerIdentity.h) over re-deriving tvgId from the channel's own
-    // *current* state: a real, confirmed bug this fixes -- a channel's
-    // EPG mapping drifting after the rule was created (or a rule
-    // predating ResolveSeriesRuleTvgId() itself, see docs/RECORDINGS.md)
-    // meant the re-derived tvgId no longer matched what Dispatcharr
-    // actually stored, so the DELETE silently matched nothing and the
-    // rule was never removed. If the rule isn't found in the cache at
-    // all (e.g. already deleted server-side since GetTimers() last cached
-    // it) nothing is deleted: the old channel-derived fallback sent no EPG
-    // source and so removed every source's copy of the title and tvg_id.
-    EnsureTimerRulesLoaded();
-    // Only the two lookups below (cache scan, channel scan) need
-    // m_dataMutex -- copy out plain fields and release the lock before
-    // any network call (ResolveSeriesRuleTvgId()'s GET, DeleteSeriesRule()'s
-    // DELETE) runs. See AddTimer()'s own comment for the real,
-    // Kodi-UI-visible stall this avoids.
-    std::string title, tvgId;
-    // See UpdateTimer()'s own identical field for why this is echoed
-    // from the cache rather than left at its "unpinned" sentinel: a
-    // real, confirmed data-loss bug (docs/OPEN_ITEMS.md) -- Dispatcharr's
-    // own delete only restricts by epg_source_id when the request itself
-    // supplies one, so omitting it here matched and removed *every* EPG
-    // source's own copy of a rule sharing title+tvgId, not just the one
-    // pinned copy the user meant to delete.
-    int epgSourceId = 0;
-    bool foundInCache = false;
-    bool siblingTaken = false;
-    bool ambiguous = false;
-    {
-      std::lock_guard<std::mutex> lock(m_dataMutex);
-      int ruleIdx = dispatcharr::FindSeriesRuleIndexByClientIndex(m_cachedTimerRules, timer.GetClientIndex());
-      ambiguous = ruleIdx == dispatcharr::kAmbiguousSeriesRuleIndex;
-      if (ruleIdx >= 0)
-      {
-        const TimerRule& cached = m_cachedTimerRules[static_cast<std::size_t>(ruleIdx)];
-        title = cached.title;
-        tvgId = cached.tvgId;
-        epgSourceId = cached.epgSourceId;
-        foundInCache = true;
-        siblingTaken = dispatcharr::SeriesRuleDeleteTakesSibling(m_cachedTimerRules, title, tvgId, epgSourceId);
-      }
-    }
-    if (ambiguous)
-    {
-      LogAmbiguousSeriesRuleIndex("deleting");
-      ok = false;
-      error = "two series rules share this timer's index in Kodi";
-    }
-    else if (!foundInCache)
-    {
-      // Not deleted by guessing: a rule that is not in the freshly loaded cache is either already
-      // gone or the load failed, and the old fallback (re-deriving title and tvg_id from Kodi's
-      // own copy and sending no EPG source) deleted every source's copy of a rule sharing that
-      // title and tvg_id -- the data-loss path the cached branch above closed (found by the
-      // 2026-10-04 sixth hardening sweep). Kodi drops a rule the server no longer lists at its
-      // next timer refresh.
-      kodi::Log(ADDON_LOG_WARNING,
-                "pvr.dispatcharr-unofficial: not deleting a series rule that is not in the loaded rule list "
-                "(already deleted, or the list could not be loaded)");
-      ok = false;
-      error = "the series rule was not found on the server";
-    }
-    else if (!dispatcharr::IsSeriesRuleSafeToDeleteFromKodi(title))
-    {
-      // See IsSeriesRuleSafeToDeleteFromKodi(): the server's delete of a rule with no title also removes every
-      // upcoming recording on the rule's channel (all of them, for a channel-less rule), whichever rule or timer
-      // made them, and this addon cannot narrow that. Dispatcharr's own Remove does the same and more, so the
-      // notification does not send the user there; editing the description to match nothing stops the rule.
-      kodi::Log(ADDON_LOG_WARNING,
-                "pvr.dispatcharr-unofficial: not deleting a series rule that has no title: Dispatcharr's delete "
-                "would also remove every upcoming recording on its channel");
-      kodi::QueueNotification(QUEUE_WARNING, "",
-                              "This series rule has no title (it matches on the description). Dispatcharr deletes "
-                              "such a rule with every upcoming recording on its channel, from Kodi or its own "
-                              "interface, so it was left in place. To stop it, edit its description in Dispatcharr "
-                              "to match nothing.");
-      ok = false;
-      error = "a series rule with no title cannot be deleted without removing other recordings";
-    }
-    else if (siblingTaken)
-    {
-      // See SeriesRuleDeleteTakesSibling(): Dispatcharr's delete of this rule would also remove the other rule
-      // with the same title and tvg_id (a pinned one for this unscoped delete, the unpinned one for this scoped
-      // delete) and purge its recordings. Dispatcharr's own interface deletes through the same endpoint with the
-      // rule's source, so it removes both as well: the notification says so rather than send the user there to lose
-      // the other rule (found by the branch's review, read in its frontend at v0.33.0).
-      kodi::Log(ADDON_LOG_WARNING,
-                "pvr.dispatcharr-unofficial: not deleting a series rule whose title and tvg_id are shared with "
-                "another rule (one pinned to an EPG source, one not): Dispatcharr's delete would remove both");
-      kodi::QueueNotification(QUEUE_WARNING, "",
-                              "Another series rule has the same title and channel, and Dispatcharr can only delete "
-                              "the two together (from Kodi or its own interface). To remove one, delete both in "
-                              "Dispatcharr and record the other again.");
-      ok = false;
-      error = "another series rule shares this rule's title and channel; Dispatcharr can only delete them together";
-    }
-    else
-    {
-      ok = m_client.DeleteSeriesRule(title, tvgId, epgSourceId, error);
-    }
-  }
+    early = DeleteSeriesTimer(timer, error, ok);
   else if (isRecurring)
-  {
-    // Deleting the rule also purges its future materialized recordings
-    // server-side (confirmed against Dispatcharr's source:
-    // RecurringRecordingRuleViewSet.perform_destroy calls
-    // purge_recurring_rule_impl), so the
-    // InvalidateAndTriggerRecordingUpdate() below (fires for anything
-    // other than a series rule) correctly reflects those disappearing
-    // too, not just the rule itself.
-    int ruleId = identity.id;
-    ok = m_client.DeleteRecurringRule(ruleId, error);
-  }
+    early = DeleteRecurringTimer(identity, error, ok);
   else
-  {
-    int id = identity.id;
-    // Confirmed against Kodi's own source (xbmc/pvr/timers/PVRTimers.cpp):
-    // forceDelete is specifically how Kodi tells the addon "this timer is
-    // still actively recording" -- both its dedicated "Stop Recording"
-    // action and "Delete" on a timer it already knows is recording pass
-    // it as true. That must route to Dispatcharr's dedicated stop
-    // endpoint ("stop a recording early while retaining the partial
-    // content for playback"), NOT the delete endpoint (removes the file
-    // entirely) -- confirmed by testing: routing it to delete wiped out
-    // an actively-recording file the user only meant to stop.
-    //
-    // forceDelete itself comes from Kodi's own *cached* copy of this
-    // timer's state (see UpdateTimer()'s own comment on the identical
-    // staleness this fixes there) -- only refreshed by this addon's own
-    // GetTimers(), up to recording_refresh_minutes stale. A recording
-    // that genuinely started within that window still reads as
-    // "scheduled" to Kodi, so it can pass forceDelete=false here even
-    // though the server-side recording is actually in progress. The
-    // decision itself lives in dispatcharr::ShouldStopInsteadOfDelete()
-    // (RecordingVisibility.h) so it's unit-testable standalone -- see
-    // that function's own comment, including the real data-loss risk
-    // this fixes.
-    Recording rec;
-    long lookupHttpStatus = 0;
-    bool lookupOk = FindRecordingById(id, rec, &lookupHttpStatus);
-    // A second real, confirmed data-loss risk found via a project-wide
-    // review, checked before ShouldStopInsteadOfDelete() below -- see
-    // dispatcharr::IsAlreadyFinishedRecording()'s own comment
-    // (RecordingVisibility.h): a recording short enough to both start
-    // and finish inside one recording_refresh_minutes interval can still
-    // show as a SCHEDULED timer to Kodi's own stale cache even though
-    // it already completed normally server-side. Neither stopping
-    // (nothing left recording) nor deleting (real, wanted content, not
-    // an empty timer) is correct there -- Kodi's own next refresh
-    // naturally drops the now-stale Timers entry once this addon's own
-    // cache catches up.
-    //
-    // The whole decision, including a lookup that failed, is
-    // dispatcharr::DecideDeleteTimerAction() -- see its comment for why an
-    // unverifiable recording is refused rather than guessed at.
-    switch (
-        dispatcharr::DecideDeleteTimerAction(forceDelete, lookupOk, lookupHttpStatus, rec.isInProgress, rec.isUpcoming))
-    {
-    case dispatcharr::DeleteTimerAction::kAlreadyDone:
-      ok = true;
-      break;
-    case dispatcharr::DeleteTimerAction::kStop:
-      ok = m_client.StopRecording(id, error);
-      break;
-    case dispatcharr::DeleteTimerAction::kDelete:
-      ok = m_client.DeleteRecording(id, error);
-      break;
-    case dispatcharr::DeleteTimerAction::kRefuseUnverified:
-      ok = false;
-      error = "couldn't check whether this recording is in progress";
-      kodi::QueueNotification(QUEUE_WARNING, "",
-                              "Couldn't check this recording's state on Dispatcharr, so it was not deleted. Try "
-                              "again in a moment.");
-      break;
-    }
-  }
+    early = DeleteOneTimeTimer(forceDelete, identity, error, ok);
+  if (early)
+    return *early;
 
   // Triggered unconditionally, even on failure below -- see UpdateTimer()'s
   // own comment (added the same, 49th, pass) for the full reasoning: a
