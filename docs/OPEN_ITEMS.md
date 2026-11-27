@@ -115,6 +115,8 @@ own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparin
 
 ### Fix known, not yet done
 
+None open.
+
 ### Architectural / concurrency
 
 None open.
@@ -162,9 +164,9 @@ enough, since the check skips empty files), or add the recording id to a name th
 
 #### Dispatcharr 0.34 leaks two Redis connections per plugin action, so Server-side mode stops working after about 2,000 actions
 
-**Opened 2026-11-18, during the live check of the Celery item above (its "Checked live 2026-11-18"); measured against
-Dispatcharr 0.34.1, the cause read in its source and a server traceback, not confirmed in Celery's own code.** Partway
-through that check, with two viewers on one buffer, `run/` calls for every plugin (`timeshift_buffer` and a probe
+**Opened 2026-11-18, during the live check of `CLOSED_ITEMS.md`'s "Dispatcharr 0.34 runs plugin actions in Celery
+workers" (its "Checked live 2026-11-18"); measured against Dispatcharr 0.34.1, the cause read in its source and a server
+traceback, not confirmed in Celery's own code.** Partway through that check, with two viewers on one buffer, `run/` calls for every plugin (`timeshift_buffer` and a probe
 plugin alike) began failing with Django's bare HTML 500: at first now and then, and within about three minutes every
 time. Other API calls kept working, and a plugin import got a 502. The server's log has `OSError: [Errno 24] Too many
 open files` in the uwsgi workers, raised while kombu opened a new Redis connection inside
@@ -259,5 +261,3 @@ keeping its own connection cache, outside the shared cache that crashed: 0.15 ms
 risk for a gain that matters only over HTTPS or a WAN), coalescing the plugin's heartbeat writes (idle handling's
 incident history), splitting `timeshift_buffer/plugin.py` into several files (the loader allows it, but about 800 test
 monkeypatches target the one module and every Omega port would conflict) and trimming comment history wholesale.
-
-None open.
