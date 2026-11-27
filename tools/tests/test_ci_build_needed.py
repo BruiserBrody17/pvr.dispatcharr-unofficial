@@ -351,6 +351,7 @@ def test_a_path_the_plugin_packaging_does_not_read_does_not(path):
         "tests/test_time_util.cpp",
         "tests/CMakeLists.txt",  # the suite's own project, and its dependency pins
         "tests/glue/ci.sh",  # not compiled into the suite; kept in to keep the pattern simple
+        "tools/run_catch2_shards.py",  # runs the binary in three of the four jobs
     ],
 )
 def test_a_path_the_cpp_unit_jobs_read_triggers_them(path):
@@ -373,6 +374,8 @@ def test_a_path_the_cpp_unit_jobs_read_triggers_them(path):
         "CMakeLists.txt",  # the addon's project; the suite is tests/CMakeLists.txt alone
         "FindCURL.cmake",
         "testsuite/x.cpp",  # only starts like tests/
+        "tools/tests/test_run_catch2_shards.py",  # unit-tests-python runs it
+        "tools/run_catch2_shards.py.bak",
         "docs/src/x.md",
     ],
 )
