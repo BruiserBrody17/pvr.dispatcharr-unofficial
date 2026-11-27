@@ -1,8 +1,10 @@
 """tools/ci_build_needed.py: which pushes the compile-and-package CI jobs run for."""
 
 import importlib.util
+import json
 import re
 import subprocess
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -400,3 +402,175 @@ def test_the_job_groups_are_decided_separately():
 def test_main_prints_every_output_and_builds_everything_when_unclear(args, expected, capsys):
     assert gate.main(["ci_build_needed.py", *args]) == 0
     assert capsys.readouterr().out.strip() == expected
+
+
+# A branch push of a commit a pull-request run already passed (a port fast-forwarded after its pull request's run).
+
+_SHA = "c" * 40
+
+
+def _run(**overrides):
+    run = {"head_sha": _SHA, "event": "pull_request", "status": "completed", "conclusion": "success"}
+    run.update(overrides)
+    return run
+
+
+def test_a_passed_pull_request_run_of_the_commit_counts():
+    assert gate.passed_pull_request_run([_run()], _SHA)
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        _run(head_sha="d" * 40),
+        _run(event="push"),  # a push run diffed another base
+        _run(event="workflow_dispatch"),
+        _run(status="running", conclusion=""),
+        _run(conclusion="failure"),
+        _run(conclusion="cancelled"),
+        _run(conclusion="skipped"),
+        "not a run",
+    ],
+)
+def test_any_other_run_does_not(run):
+    assert not gate.passed_pull_request_run([run], _SHA)
+
+
+def test_no_runs_do_not():
+    assert not gate.passed_pull_request_run([], _SHA)
+
+
+def _env(**overrides):
+    env = {"CI_API_URL": "https://forge.example.invalid/api/v1", "CI_REPOSITORY": "o/r", "CI_TOKEN": "t"}
+    env.update(overrides)
+    return env
+
+
+@pytest.mark.parametrize(
+    "event,ref",
+    [
+        ("pull_request", "refs/merge/3"),  # a pull request's own run is never skipped
+        ("push", "refs/tags/0.14.0-Piers"),  # a tag builds everything as a last check
+        ("workflow_dispatch", "refs/heads/Piers"),
+    ],
+)
+def test_only_a_branch_push_asks(event, ref):
+    def fetch(*args):
+        raise AssertionError("asked the API")
+
+    assert not gate.already_tested(event, ref, _SHA, _env(), fetch)
+
+
+def test_a_branch_push_of_a_tested_commit_is_already_tested():
+    seen = []
+
+    def fetch(api_url, repository, sha, token):
+        seen.append((api_url, repository, sha, token))
+        return [_run()]
+
+    assert gate.already_tested("push", "refs/heads/Omega", _SHA, _env(), fetch)
+    assert seen == [("https://forge.example.invalid/api/v1", "o/r", _SHA, "t")]
+
+
+def test_an_unanswered_api_is_not_already_tested():
+    assert not gate.already_tested("push", "refs/heads/Omega", _SHA, _env(), lambda *args: None)
+
+
+class _Response:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, *args):
+        return self.body
+
+
+def test_fetch_asks_for_the_commit_with_the_token_in_a_header():
+    requests = []
+
+    def opener(request, timeout):
+        requests.append(request)
+        return _Response(json.dumps({"workflow_runs": [_run()]}).encode())
+
+    assert gate.fetch_runs("https://forge.example.invalid/api/v1/", "o/r", _SHA, "secret", opener) == [_run()]
+    (request,) = requests
+    assert request.full_url == "https://forge.example.invalid/api/v1/repos/o/r/actions/runs?head_sha=" + _SHA
+    assert request.get_header("Authorization") == "token secret"
+    assert "secret" not in request.full_url
+
+
+@pytest.mark.parametrize(
+    "api_url,repository,sha,token",
+    [
+        ("", "o/r", _SHA, "t"),
+        ("https://forge.example.invalid/api/v1", "", _SHA, "t"),
+        ("https://forge.example.invalid/api/v1", "o/r", _SHA, ""),  # a token the runner did not provide
+        ("https://forge.example.invalid/api/v1", "o/r", "c" * 7, "t"),  # only a full sha is matched by the API
+        ("https://forge.example.invalid/api/v1", "o/r", _SHA + "&x=1", "t"),
+    ],
+)
+def test_fetch_does_not_ask_without_what_it_needs(api_url, repository, sha, token):
+    def opener(*args, **kwargs):
+        raise AssertionError("asked the API")
+
+    assert gate.fetch_runs(api_url, repository, sha, token, opener) is None
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        urllib.error.HTTPError("u", 403, "Forbidden", {}, None),
+        urllib.error.URLError("no route"),
+        TimeoutError(),
+        b"not json",
+        b'["a list"]',
+        b'{"workflow_runs": "not a list"}',
+    ],
+)
+def test_fetch_gives_none_when_the_answer_cannot_be_used(outcome, capsys):
+    def opener(request, timeout):
+        if isinstance(outcome, Exception):
+            raise outcome
+        return _Response(outcome)
+
+    assert gate.fetch_runs("https://forge.example.invalid/api/v1", "o/r", _SHA, "secret", opener) is None
+    assert "secret" not in capsys.readouterr().err
+
+
+def test_main_skips_every_group_for_an_already_tested_push(monkeypatch, capsys):
+    monkeypatch.setattr(gate, "changed_files", lambda *args: ["src/XmlTvParser.cpp", "dispatcharr-plugin/x.py"])
+    monkeypatch.setattr(gate, "fetch_runs", lambda *args: [_run()])
+    monkeypatch.setattr(gate.os, "environ", _env())
+    assert gate.main(["ci_build_needed.py", "push", "refs/heads/Omega", "a" * 40, _SHA]) == 0
+    assert capsys.readouterr().out.split() == ["addon=false", "glue=false", "plugins=false", "unit=false"]
+
+
+def test_main_builds_by_paths_when_the_commit_was_not_tested(monkeypatch, capsys):
+    monkeypatch.setattr(gate, "changed_files", lambda *args: ["src/XmlTvParser.cpp"])
+    monkeypatch.setattr(gate, "fetch_runs", lambda *args: [_run(conclusion="failure")])
+    monkeypatch.setattr(gate.os, "environ", _env())
+    assert gate.main(["ci_build_needed.py", "push", "refs/heads/Omega", "a" * 40, _SHA]) == 0
+    assert capsys.readouterr().out.split() == ["addon=true", "glue=true", "plugins=false", "unit=true"]
+
+
+def test_main_does_not_ask_when_the_paths_are_unclear(monkeypatch, capsys):
+    # An unknown base builds everything; a tested commit does not change that.
+    monkeypatch.setattr(gate, "changed_files", lambda *args: None)
+    monkeypatch.setattr(gate, "fetch_runs", lambda *args: [_run()])
+    monkeypatch.setattr(gate.os, "environ", _env())
+    assert gate.main(["ci_build_needed.py", "push", "refs/heads/Omega", "0" * 40, _SHA]) == 0
+    assert capsys.readouterr().out.split() == ["addon=true", "glue=true", "plugins=true", "unit=true"]
+
+
+def test_the_workflow_hands_the_decide_step_what_the_api_check_needs():
+    workflow = (REPO_ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")
+    step = workflow[workflow.index("id: decide") :]
+    step = step[: step.index("\n\n")]
+    for name in ("CI_API_URL", "CI_REPOSITORY", "CI_TOKEN"):
+        assert re.search(r"^\s+%s: \$\{\{ github\.[a-z_]+ \}\}$" % name, step, re.M), name
+    assert re.search(r"^  actions: read$", workflow, re.M)
