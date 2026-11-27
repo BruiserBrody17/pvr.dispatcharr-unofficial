@@ -53,45 +53,6 @@ jobs:
         shell: bash
         run: python3 tools/ci_build_needed.py "$EVENT" "$REF" "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
 
-  # Listed first after `changes` on purpose: queued jobs were seen to start in the order they appear in this file, and
-  # this is the longest one, so starting it last made it the whole run's finish time while shorter jobs ran around it.
-  # The by-hand harness of tests/glue/ as a job (docs/CLOSED_ITEMS.md, "The glue harness now runs in CI"): the real
-  # DispatcharrClient.cpp and PVRDispatcharr.cpp compiled against Kodi's dev-kit headers with the Kodi runtime stubbed,
-  # driven against a fake Dispatcharr under ASan + UBSan (tests/glue/ci.sh lists the scenarios, about five minutes,
-  # four at a time).
-  # Only the dev-kit headers of the pinned Kodi commit are fetched (a sparse, blob-filtered fetch of a few MB), not the
-  # tree the build jobs compile. The TSan variant, the plugin integration run and the longer fault matrices stay by hand.
-  glue-harness:
-    needs: changes
-    if: needs.changes.outputs.glue != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Check out repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install build dependencies
-        run: sh tools/ci_apt_install.sh cmake build-essential libcurl4-openssl-dev python3
-
-      - name: Fetch Kodi's dev-kit headers (pinned commit)
-        run: |
-          git init -q kodi-source
-          git -C kodi-source remote add origin https://github.com/xbmc/xbmc
-          git -C kodi-source sparse-checkout set xbmc/addons/kodi-dev-kit/include
-          git -C kodi-source fetch -q --depth 1 --filter=blob:none origin "$KODI_COMMIT"
-          git -C kodi-source checkout -q FETCH_HEAD
-
-      - name: Fetch the header-only dependencies (nlohmann-json, pugixml)
-        run: cmake -S tests -B build-tests > /dev/null
-
-      - name: Build the harness (ASan + UBSan)
-        run: KODI_INCLUDE="$PWD/kodi-source/xbmc/addons/kodi-dev-kit/include" tests/glue/build.sh asan
-
-      - name: Run the scenarios
-        run: tests/glue/ci.sh
-
   # CLAUDE.md's formatting and lint rules. The tools' versions are pinned (tools/requirements-lint.txt), so a failure
   # means a real violation, not the runner's toolchain moving under an already-correct commit.
   lint:
@@ -291,6 +252,43 @@ jobs:
           done
           echo "ThreadSanitizer never started in 40 attempts"
           exit 1
+
+  # The by-hand harness of tests/glue/ as a job (docs/CLOSED_ITEMS.md, "The glue harness now runs in CI"): the real
+  # DispatcharrClient.cpp and PVRDispatcharr.cpp compiled against Kodi's dev-kit headers with the Kodi runtime stubbed,
+  # driven against a fake Dispatcharr under ASan + UBSan (tests/glue/ci.sh lists the scenarios, about five minutes,
+  # four at a time).
+  # Only the dev-kit headers of the pinned Kodi commit are fetched (a sparse, blob-filtered fetch of a few MB), not the
+  # tree the build jobs compile. The TSan variant, the plugin integration run and the longer fault matrices stay by hand.
+  glue-harness:
+    needs: changes
+    if: needs.changes.outputs.glue != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: sh tools/ci_apt_install.sh cmake build-essential libcurl4-openssl-dev python3
+
+      - name: Fetch Kodi's dev-kit headers (pinned commit)
+        run: |
+          git init -q kodi-source
+          git -C kodi-source remote add origin https://github.com/xbmc/xbmc
+          git -C kodi-source sparse-checkout set xbmc/addons/kodi-dev-kit/include
+          git -C kodi-source fetch -q --depth 1 --filter=blob:none origin "$KODI_COMMIT"
+          git -C kodi-source checkout -q FETCH_HEAD
+
+      - name: Fetch the header-only dependencies (nlohmann-json, pugixml)
+        run: cmake -S tests -B build-tests > /dev/null
+
+      - name: Build the harness (ASan + UBSan)
+        run: KODI_INCLUDE="$PWD/kodi-source/xbmc/addons/kodi-dev-kit/include" tests/glue/build.sh asan
+
+      - name: Run the scenarios
+        run: tests/glue/ci.sh
 
   # Linux only: macOS is built by hand, as CoreELEC is (a runner must be online to take a job, and that hardware is not
   # always reachable; docs/BUILDING.md, "Linux / macOS").
