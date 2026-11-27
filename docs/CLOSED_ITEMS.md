@@ -6,6 +6,56 @@
 
 ### Fixed
 
+#### Structural refactors in PVRDispatcharr and WebSocketClient
+
+**Opened 2026-11-22; behaviour-preserving, untested side.** All port to Omega by cherry-pick, but code motion must land
+on both branches close together. Done on 2026-11-26, all but the first item below: the recurring-rule edit's PATCH as
+`BuildRecurringRuleEditPatch()` (`RecurringRuleEdit.h`, table-tested); `InvalidateAndTriggerTimerAndRecordingUpdate()`
+for the ten unconditional "timers, then recordings" pairs, one invalidation under one lock (the two pairs that refresh
+the recordings only for a non-series timer stay two calls); `WriteSettingChecked` (`Piers` only, see below; unchanged, blocked, written or
+dropped) for the zone, the admin flag and the owner's username, where the API key's unconditional writes, the padding's
+decided ones and the owner host's (written even when writes were held after the function's own check) stay as they
+were; `ReadStateFile()` and `SaveStateFile()` for the three state files (the padding hand-off is a third);
+`StoreIfChanged()` for the seven connection settings, and one config snapshot at construction; `ApiKeyPersistScope` at
+the five recorded-stream entry points (not while an exception unwinds, as before; one
+difference, for the better: a persist that itself throws is logged by the scope, where it used to fail the call it
+followed); `ClassifyRealtimeUpdateMessage()`, one
+parse per realtime message; `ReadRestOfFrame()` for the four mid-frame reads; `SecondsIntoUtcDay()` for the floor-mod.
+`docs/TEST_COVERAGE.md` has the tests. Still open:
+- `UpdateTimer()` is about 700 lines with three unrelated bodies (series, recurring, one-time), and `AddTimer()`/
+  `DeleteTimer()` share the shape: one private method per timer kind, the override keeping identity decoding and the
+  common tail; a move-only commit.
+
+**Fixed 2026-11-26, the split too, behaviour-preserving.** `AddTimer()`, `UpdateTimer()` and `DeleteTimer()` each keep
+their identity decoding and common tail (the refresh triggers and the error answer), and call one private method per
+timer kind: `AddSeriesTimer()`, `AddRecurringTimer()`, `AddOneTimeTimer()`, `UpdateSeriesTimer()`,
+`UpdateRecurringTimer()`, `UpdateOneTimeTimer()`, `DeleteSeriesTimer()`, `DeleteRecurringTimer()` and
+`DeleteOneTimeTimer()`, each given only what its body reads. Each body moved verbatim, one indentation level out (two
+wrapped lines rejoined by `clang-format`); an early `return` in a body is the method's `std::optional<PVR_ERROR>`
+answer, which the override returns, and `std::nullopt` goes on to the common tail. Its own commit, kept apart from the
+other items' so that `git diff --color-moved --color-moved-ws=allow-indentation-change` shows nothing but the dispatch.
+Checked by the glue harness's 120 scenarios (the timer ones drive all three overrides against the fake).
+
+**Confirmed live 2026-11-26**, both changes together (this branch's CI build on Kodi 22.0 RC2, a real Dispatcharr
+0.34.1): with `recurring_rule_timezone` set to manual and `dispatcharr_is_admin` to false before the start, both were
+written back at startup (`WriteSettingChecked`, the "setting recurring_rule_timezone=" line) and the two state files
+loaded without a warning; a Record on a live channel (`AddOneTimeTimer()`) had the recording and its timer, in the
+recording state, listed 0.6 s later with the programme's title, and its Stop (`DeleteOneTimeTimer()`) cleared the timer
+in 1.1 s, both through the realtime events and `InvalidateAndTriggerTimerAndRecordingUpdate()`; a finished recording
+played and seeked through the five `ApiKeyPersistScope` entry points, with `settings.xml` unchanged (the key had not changed).
+A first Record about a minute and a half after Kodi started was listed only 69 s later: Kodi's own "cleanup of cached images"
+held its PVR manager from 49 s before the Record until then, and it asked for the lists as soon as it finished. Not
+checked live: the recurring-rule edit dialog (table tests and the glue `functional` scenario) and a regenerated API key
+(it would replace the key another client on the same account uses).
+
+**Ported to `Omega` 2026-11-26** with `git cherry-pick -x`, both commits, the second (the split) applying cleanly.
+By hand in the first: `WriteSettingChecked` is not ported, since this branch has no held-writes state
+(`SettingsWritesBlocked` is `Piers` only) and its four sites are already a plain compare, write and read-back, so
+they stay as they were; `ApiKeyPersistScope` sits at this branch's three recorded-stream entry points that persisted
+(the read, the length and the seek of an in-progress recording, which was the only seek that persisted here) and at
+`OpenRecordedStream()`, as on `Piers`; `GetRecordedStreamTimes()` and the stream registry are `Piers` only. Checked by
+this branch's unit tests and glue harness against its own Kodi headers; the live check above ran on Kodi 22.
+
 #### Structural refactors in DispatcharrClient
 
 **Opened 2026-11-22; behaviour-preserving, untested side.** Each is a targeted change; Omega's copy of the file
