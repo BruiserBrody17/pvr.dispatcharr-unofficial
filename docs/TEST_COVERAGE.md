@@ -3902,6 +3902,14 @@ to the zip's files, a bad command line building nothing, and CI and `docs/BUILDI
 `test_kodi_screenshot.py` (new): the script's client is the smoke test's, and an unreachable Kodi gives an error
 line and exit 1 (a traceback on the old script).
 
+2026-11-27: a fourth group, `unit`, gates the four Catch2 jobs (`unit-tests`, `unit-tests-32bit`,
+`unit-tests-sanitized`, `unit-tests-tsan`) on `src/`, `tests/` and the shared workflow and tool paths. Over a sample of
+120 runs about a third touched neither, and those spent most of their CI time compiling and running a suite that could
+not have changed; lint and `unit-tests-python`, which holds the cross-file checks, still run on every push.
+`test_ci_build_needed.py`: the paths that trigger the group and those that must not (the addon's metadata, root CMake
+files, plugins, `tools/` and docs), a new fourth answer in every output and decision case, and eight gated jobs in
+`build.yml` (four on `unit`), each failing on the old tool.
+
 ### `kodi_smoke_test.py`
 
 `tools/kodi_smoke_test.py` (added 2026-09-29, fixing several real,
