@@ -1,12 +1,14 @@
-"""Decides whether CI's compile-and-package jobs have anything to do: `addon` for build-unix and build-windows,
-`glue` for glue-harness, `plugins` for package-dispatcharr-plugins.
+"""Decides whether CI's compile-and-package jobs and C++ unit-test jobs have anything to do: `addon` for build-unix and
+build-windows, `glue` for glue-harness, `plugins` for package-dispatcharr-plugins, `unit` for the four Catch2 jobs
+(unit-tests, unit-tests-32bit, unit-tests-sanitized, unit-tests-tsan).
 
 A push that touches only docs, packaging, the changelog or tools that no build step runs cannot change what those jobs
-produce, and the Windows leg is the slowest. Lint and every unit-test job still run on every push: the
+produce or test, and the Windows leg is the slowest. Lint and unit-tests-python still run on every push: the
 cross-file checks under tools/tests (version sync, doc citations, pins) catch a "docs only" commit that was not.
 
-Prints `addon=<bool>`, `glue=<bool>` and `plugins=<bool>` (the form $GITHUB_OUTPUT wants). When in doubt it says true:
-a tag, a manual run, a base commit it cannot see (a force-push, a new branch) or a failing `git diff` all build.
+Prints `addon=<bool>`, `glue=<bool>`, `plugins=<bool>` and `unit=<bool>` (the form $GITHUB_OUTPUT wants). When in
+doubt it says true: a tag, a manual run, a base commit it cannot see (a force-push, a new branch) or a failing
+`git diff` all build.
 
 usage: ci_build_needed.py <event> <ref> <base-sha> <head-sha>
 """
@@ -15,7 +17,7 @@ import re
 import subprocess
 import sys
 
-# What every compile-and-package job reads: the workflow itself, the tools its steps call (this one, the zip tools and
+# What every gated job reads: the workflow itself, the tools its steps call (this one, the zip tools and
 # the apt install), and what decides the checkout's own bytes (.gitattributes: line endings on the Windows build;
 # .gitmodules).
 _ALWAYS = (
@@ -38,7 +40,17 @@ GLUE_RELEVANT = re.compile(r"^(src/|tests/glue/|tests/CMakeLists\.txt$|" + _ALWA
 # What package-dispatcharr-plugins reads: the plugin directories it zips, and the same workflow, tools and attributes.
 PLUGINS_RELEVANT = re.compile(r"^(dispatcharr-plugin/|" + _ALWAYS + ")")
 
-JOB_GROUPS = (("addon", ADDON_RELEVANT), ("glue", GLUE_RELEVANT), ("plugins", PLUGINS_RELEVANT))
+# What the four Catch2 jobs read: tests/CMakeLists.txt is a standalone project that compiles tests/*.cpp and the pure
+# modules of src/ and fetches its header-only dependencies itself; no test opens a file elsewhere in the repository.
+# All of tests/, glue included, to keep the list simple: a glue-only push rarely comes alone.
+UNIT_RELEVANT = re.compile(r"^(src/|tests/|" + _ALWAYS + ")")
+
+JOB_GROUPS = (
+    ("addon", ADDON_RELEVANT),
+    ("glue", GLUE_RELEVANT),
+    ("plugins", PLUGINS_RELEVANT),
+    ("unit", UNIT_RELEVANT),
+)
 
 
 def needs(relevant, changed_files):

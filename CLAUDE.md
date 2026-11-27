@@ -68,10 +68,10 @@ code stays manual/live-tested.
 Windows and Linux (macOS is built by hand, see `docs/BUILDING.md`) and packages the two plugins -- it does not build or
 test the CoreELEC package, and runs no addon against a real Dispatcharr or Kodi
 (its `glue-harness` job drives the real client code against a fake Dispatcharr).
-The compile-and-package jobs run only when something they read changed (`tools/ci_build_needed.py`, tested; one answer
-each for `build-unix`/`build-windows`, `glue-harness` and `package-dispatcharr-plugins`; a tag, a manual run or anything
-unclear builds everything); lint and every unit-test job run on every push, since the cross-file checks catch a
-docs-only commit that was not.
+The compile-and-package jobs and the four C++ unit-test jobs run only when something they read changed
+(`tools/ci_build_needed.py`, tested; one answer each for `build-unix`/`build-windows`, `glue-harness`,
+`package-dispatcharr-plugins` and the C++ unit jobs; a tag, a manual run or anything unclear builds everything); lint
+and `unit-tests-python` run on every push, since its cross-file checks catch a docs-only commit that was not.
 
 ## Conventions specific to this repo
 

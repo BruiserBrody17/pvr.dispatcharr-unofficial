@@ -24,16 +24,18 @@ env:
   KODI_COMMIT: 28ea2eac1eb7af8fdcbd2672d933ce87f594be79
 
 jobs:
-  # Whether the compile-and-package jobs below have anything to do, one answer per group: `addon` for build-unix and
-  # build-windows, `glue` for glue-harness, `plugins` for package-dispatcharr-plugins. A push that touches only docs,
-  # packaging or tools no build step runs skips them all, and lint and every unit-test job still run
-  # (tools/ci_build_needed.py holds the path lists and its tests; a tag, a manual run or anything unclear builds).
+  # Whether the compile-and-package and C++ unit-test jobs below have anything to do, one answer per group: `addon` for
+  # build-unix and build-windows, `glue` for glue-harness, `plugins` for package-dispatcharr-plugins, `unit` for the
+  # four Catch2 jobs. A push that touches only docs, packaging or tools no build step runs skips them all, and lint and
+  # unit-tests-python (the cross-file checks) still run (tools/ci_build_needed.py holds the path lists and its tests; a
+  # tag, a manual run or anything unclear builds).
   changes:
     runs-on: ubuntu-latest
     outputs:
       addon: ${{ steps.decide.outputs.addon }}
       glue: ${{ steps.decide.outputs.glue }}
       plugins: ${{ steps.decide.outputs.plugins }}
+      unit: ${{ steps.decide.outputs.unit }}
     steps:
       - name: Check out repo (full history, to diff against the previous head)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,6 +114,8 @@ jobs:
   # The Catch2 suite: the pure modules of src/, built without Kodi (tests/CMakeLists.txt says why it is a separate
   # CMake project).
   unit-tests:
+    needs: changes
+    if: needs.changes.outputs.unit != 'false'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repo
@@ -139,6 +143,8 @@ jobs:
   # time_t or long can produce fails as the overflow itself, not only when a test happens to check the wrong answer
   # (unit-tests-sanitized is 64-bit).
   unit-tests-32bit:
+    needs: changes
+    if: needs.changes.outputs.unit != 'false'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repo
@@ -183,6 +189,8 @@ jobs:
   # out float-cast-overflow and float-divide-by-zero, so both are named; -fno-sanitize-recover=all, not =undefined,
   # because the latter lets those two print and still exit 0.
   unit-tests-sanitized:
+    needs: changes
+    if: needs.changes.outputs.unit != 'false'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repo
@@ -213,6 +221,8 @@ jobs:
   # segfault before main on the CI runner's); a run that never gets as far as Catch2's summary is retried, and one that
   # never does in 40 attempts is a failure of this job, not a pass.
   unit-tests-tsan:
+    needs: changes
+    if: needs.changes.outputs.unit != 'false'
     runs-on: ubuntu-latest
     # A hung run holds the job until the runner's own limit otherwise (hours).
     timeout-minutes: 30

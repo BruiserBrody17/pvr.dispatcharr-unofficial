@@ -88,7 +88,7 @@ def test_a_path_the_glue_harness_reads_triggers_it(path):
 @pytest.mark.parametrize(
     "path",
     [
-        "tests/test_staleness.cpp",  # the Catch2 suite: unit-tests runs it on every push
+        "tests/test_staleness.cpp",  # the Catch2 suite: the `unit` group runs it
         "dispatcharr-plugin/timeshift_buffer/plugin.py",  # the fake stands in for the plugin
         "pvr.dispatcharr-unofficial/resources/settings.xml",
         "CMakeLists.txt",
@@ -129,7 +129,7 @@ def test_every_tool_a_gated_job_runs_is_on_that_jobs_trigger_list():
         gated += 1
         for tool in set(re.findall(r"tools/[A-Za-z0-9_]+\.(?:py|sh)", text)):
             assert gate.needs(groups[flag.group(1)], [tool]), (name, tool)
-    assert gated == 4
+    assert gated == 8
 
 
 def _fake_git(output=None, error=None):
@@ -201,7 +201,7 @@ def test_a_forced_push_over_an_unknown_base_builds_through_the_real_git(tmp_path
         capture_output=True,
         text=True,
     )
-    assert result.stdout.split() == ["addon=true", "glue=true", "plugins=true"]
+    assert result.stdout.split() == ["addon=true", "glue=true", "plugins=true", "unit=true"]
 
 
 def _git(cwd, *args):
@@ -249,16 +249,16 @@ def test_a_name_git_would_quote_still_builds_through_the_real_git(tmp_path, name
     assert _git(tmp_path, "diff", "--name-only", base, head).startswith('"')  # the case this pins
     assert gate.changed_files("push", "refs/heads/Piers", base, head, lambda args: _git_raw(tmp_path, args)) == [name]
     if name.startswith("dispatcharr-plugin/"):
-        assert _run_script(tmp_path, base, head) == ["addon=false", "glue=false", "plugins=true"]
+        assert _run_script(tmp_path, base, head) == ["addon=false", "glue=false", "plugins=true", "unit=false"]
     else:
-        assert _run_script(tmp_path, base, head) == ["addon=true", "glue=true", "plugins=false"]
+        assert _run_script(tmp_path, base, head) == ["addon=true", "glue=true", "plugins=false", "unit=true"]
 
 
 def test_a_name_that_is_not_utf8_builds_rather_than_crashing(tmp_path):
     # Quoted (`"src/\377.cpp"`) before the fix; now that git hands over raw names, a strict UTF-8 decode would raise
     # on it instead, and the step's pipefail would fail the run.
     base, head = _commit_one_file(tmp_path, "src/\udcff.cpp")  # surrogateescape: the file name is the byte 0xff
-    assert _run_script(tmp_path, base, head) == ["addon=true", "glue=true", "plugins=false"]
+    assert _run_script(tmp_path, base, head) == ["addon=true", "glue=true", "plugins=false", "unit=true"]
 
 
 def _commit_one_file(repo, name):
@@ -303,6 +303,7 @@ def test_the_decide_step_runs_with_pipefail_and_the_jobs_build_on_an_empty_answe
     assert workflow.count("needs.changes.outputs.addon != 'false'") == 2
     assert workflow.count("needs.changes.outputs.glue != 'false'") == 1
     assert workflow.count("needs.changes.outputs.plugins != 'false'") == 1
+    assert workflow.count("needs.changes.outputs.unit != 'false'") == 4
 
 
 @pytest.mark.parametrize(
@@ -340,23 +341,60 @@ def test_a_path_the_plugin_packaging_does_not_read_does_not(path):
     assert not gate.needs(gate.PLUGINS_RELEVANT, [path])
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        *_SHARED,
+        "src/TimeUtil.h",
+        "tests/test_time_util.cpp",
+        "tests/CMakeLists.txt",  # the suite's own project, and its dependency pins
+        "tests/glue/ci.sh",  # not compiled into the suite; kept in to keep the pattern simple
+    ],
+)
+def test_a_path_the_cpp_unit_jobs_read_triggers_them(path):
+    assert gate.needs(gate.UNIT_RELEVANT, ["docs/BUILDING.md", path])
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "docs/OPEN_ITEMS.md",
+        "CLAUDE.md",
+        "CHANGELOG.md",
+        # what the cross-file checks under tools/tests read; unit-tests-python runs them on every push
+        "pvr.dispatcharr-unofficial/addon.xml.in",
+        "pvr.dispatcharr-unofficial/resources/settings.xml",
+        "tools/tests/test_version_sync.py",
+        "tools/check_doc_refs.py",
+        "dispatcharr-plugin/timeshift_buffer/plugin.py",
+        "packaging/coreelec/pvr.dispatcharr-unofficial/package.mk",
+        "CMakeLists.txt",  # the addon's project; the suite is tests/CMakeLists.txt alone
+        "FindCURL.cmake",
+        "testsuite/x.cpp",  # only starts like tests/
+        "docs/src/x.md",
+    ],
+)
+def test_a_path_the_cpp_unit_jobs_do_not_read_does_not(path):
+    assert not gate.needs(gate.UNIT_RELEVANT, [path])
+
+
 def test_the_job_groups_are_decided_separately():
     def decided(files):
         run = _fake_git(files)
         return [gate.decide("push", "refs/heads/Omega", "a" * 40, "b" * 40, r, run) for _, r in gate.JOB_GROUPS]
 
-    assert decided("src/XmlTvParser.cpp\n") == [True, True, False]
-    assert decided("dispatcharr-plugin/timeshift_buffer/plugin.py\n") == [False, False, True]
-    assert decided("tests/glue/stream_driver.cpp\n") == [False, True, False]
-    assert decided("pvr.dispatcharr-unofficial/resources/settings.xml\n") == [True, False, False]
-    assert decided("tests/test_time_util.cpp\n") == [False, False, False]
+    assert decided("src/XmlTvParser.cpp\n") == [True, True, False, True]
+    assert decided("dispatcharr-plugin/timeshift_buffer/plugin.py\n") == [False, False, True, False]
+    assert decided("tests/glue/stream_driver.cpp\n") == [False, True, False, True]
+    assert decided("pvr.dispatcharr-unofficial/resources/settings.xml\n") == [True, False, False, False]
+    assert decided("tests/test_time_util.cpp\n") == [False, False, False, True]
 
 
 @pytest.mark.parametrize(
     "args,expected",
     [
-        (["push", "refs/tags/0.12.0", "a" * 40, "b" * 40], "addon=true\nglue=true\nplugins=true"),
-        (["push", "refs/heads/Omega", "0" * 40, "b" * 40], "addon=true\nglue=true\nplugins=true"),
+        (["push", "refs/tags/0.12.0", "a" * 40, "b" * 40], "addon=true\nglue=true\nplugins=true\nunit=true"),
+        (["push", "refs/heads/Omega", "0" * 40, "b" * 40], "addon=true\nglue=true\nplugins=true\nunit=true"),
     ],
 )
 def test_main_prints_every_output_and_builds_everything_when_unclear(args, expected, capsys):
