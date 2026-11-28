@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`72c2223`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`7bb584b`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -293,6 +293,8 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `fab8e5b` | `d2a10c8` (`git cherry-pick -x`, without [skip ci]; the `ci.sh` comment's figures by hand: 101 scenarios, 358 s at 4 and 102 s at 16 on `Omega`) | The glue scenarios run sixteen at a time, the five slowest first (`run_long`) |
 | `73a7444` | `c21a97d` (`git cherry-pick -x`, without [skip ci]; applied cleanly, fast-forwarded; the Kodi 21 Linux addon built through the harness from it) | The addon fetches nlohmann-json as the same pinned release archive as the test suite, instead of a clone |
 | `72c2223` | `055a278` (`git cherry-pick -x`; `OPEN_ITEMS.md`'s counts by hand, and the blank line before its "Nothing is left" paragraph) | An open item: what is left of CI's time after the 2026-11-27 speed sweep, measured |
+| `40cdcd8` | `3ca028e` (`git cherry-pick -x`, without [skip ci]; `build.yml`'s header and `stream_driver.cpp` kept as on `Omega`, whose glue harness has no `ip_cache_diverge`; glue at `-O0` built in 23 s and passed twice locally) | Every CI job and download has a time limit; the glue and TSan builds at `-O0`, the 32-bit suite at `-O1`, pytest on every core, ffmpeg only for plugin changes |
+| `7bb584b` | `8d84269` (`git cherry-pick -x`; the `ip_cache_diverge` sentence dropped and this branch's glue figures added in `TEST_COVERAGE.md`) | The docs for the CI download limits and lower `-O` levels |
 
 ## Dependencies that differ by Kodi release
 
