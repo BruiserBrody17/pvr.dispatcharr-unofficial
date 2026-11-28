@@ -310,6 +310,7 @@ pugixml) and for an older tag built by hand.
      "-DPACKAGE_ZIP=ON" `
      "-DPACKAGE_DIR=$pwd\dist" `
      "-DBUILD_DIR=$pwd\build\build"
+   $env:CL = "/MP"   # optional: compile on every core (CI does; same objects, about two minutes faster)
    cmake --build build --config Release --target package-pvr.dispatcharr-unofficial
    ```
    Don't pass a custom `-DCMAKE_PREFIX_PATH` here even if you're tempted to
