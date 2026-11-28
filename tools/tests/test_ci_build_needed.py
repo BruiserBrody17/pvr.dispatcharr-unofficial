@@ -658,3 +658,11 @@ def test_every_file_the_catch2_suite_reads_triggers_the_unit_jobs():
         "src/PVRDispatcharr.h",
         "src/addon.cpp",
     ]
+
+
+def test_glue_harness_is_listed_before_the_catch2_jobs():
+    # Jobs that become ready together start in the order build.yml lists them, and glue-harness is the longest Linux
+    # job: listed fifth it ended every full run at about +380 s, listed before the four Catch2 jobs at +323 s.
+    names = list(_jobs((REPO_ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8")))
+    catch2 = ["unit-tests", "unit-tests-32bit", "unit-tests-sanitized", "unit-tests-tsan"]
+    assert all(names.index("glue-harness") < names.index(job) for job in catch2), names
