@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`fab8e5b`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`73a7444`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -291,6 +291,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `07e567d` | `cc72c71` (`git cherry-pick -x`, without [skip ci]; applied cleanly, fast-forwarded) | CI's Catch2 suite runs as parallel shards of one binary instead of through ctest (`tools/run_catch2_shards.py`) |
 | `10ab4e9` | `09273de` (`git cherry-pick -x`, without [skip ci]; applied cleanly, fast-forwarded) | The test suite fetches nlohmann-json as its pinned release archive instead of a clone (the addon keeps its clone) |
 | `fab8e5b` | `d2a10c8` (`git cherry-pick -x`, without [skip ci]; the `ci.sh` comment's figures by hand: 101 scenarios, 358 s at 4 and 102 s at 16 on `Omega`) | The glue scenarios run sixteen at a time, the five slowest first (`run_long`) |
+| `73a7444` | `c21a97d` (`git cherry-pick -x`, without [skip ci]; applied cleanly, fast-forwarded; the Kodi 21 Linux addon built through the harness from it) | The addon fetches nlohmann-json as the same pinned release archive as the test suite, instead of a clone |
 
 ## Dependencies that differ by Kodi release
 
