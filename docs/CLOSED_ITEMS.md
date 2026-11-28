@@ -1162,6 +1162,15 @@ ASan + UBSan: 97/97 passed in 5 min 26 s, results in list order, and a copy with
 `FAIL` with its output, named the failure count and exited 1. The workflow's and README's duration notes now say
 about five minutes four at a time.
 
+**Followed up 2026-11-27.** At 120 scenarios the four-wide run took 400 s in CI, the longest step of any job, for ~50 s
+of CPU. Measured locally under ASan + UBSan against Kodi 22 headers: 401 s at 4, 232 s at 8, 174 s at 12 and 143 s at
+16, all 120 passing and the CPU time the same at each width. Five scenarios take 60-100 s each and two of them are
+listed near the end, so they ran on alone after the rest; `ci.sh` now marks them `run_long` and starts them first
+(results still print in list order). 16 wide that way: 106 s, the longest scenario being ~101 s; about 1.3 GB of
+memory (60-80 MB per harness, ~20 MB per fake); and a clean `-j8` ASan build of the unit suite beside it took 63 s
+against 62 s alone, with every scenario still passing. `JOBS` defaults to 16. A copy with an unknown scenario among
+them still printed it as `FAIL`, in list order, and exited 1.
+
 #### `tests/glue/build.sh` compiles its five non-`src/` objects one after another
 
 **Opened 2026-11-22, from the 2026-11-22 refactoring and optimization sweep; CI and by-hand build time, measured.**

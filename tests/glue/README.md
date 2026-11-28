@@ -8,8 +8,8 @@ plugin's `run/` endpoint and file server, completed recordings with `Range`, and
 recording). Every byte the fake serves encodes its own position, so the drivers verify each byte they read,
 across seeks, from several threads, under AddressSanitizer + UndefinedBehaviorSanitizer (or ThreadSanitizer).
 
-The scenarios in `ci.sh` (every stream path and the PVR surface, about five minutes under ASan + UBSan, four at a
-time; `JOBS=N` sets how many, `JOBS=1` runs them one by one) run in CI as
+The scenarios in `ci.sh` (every stream path and the PVR surface, about two minutes under ASan + UBSan, sixteen at a
+time, the slowest five first; `JOBS=N` sets how many, `JOBS=1` runs them one by one) run in CI as
 the `glue-harness` job, which fetches only the dev-kit headers of the pinned Kodi commit. The rest stays by hand: the
 TSan variant, `ip_chaos`, the plugin integration run and the longer fault matrices. The harness is not part of the
 Catch2 build. It is also for running after touching the stream paths, the auth code or the shared curl handles, and

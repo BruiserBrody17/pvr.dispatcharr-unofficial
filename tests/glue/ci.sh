@@ -4,9 +4,13 @@
 # Exits non-zero when any scenario reports a failure or a non-zero exit status, and names which. The scenarios not
 # listed (ip_chaos, the TSan variants, the plugin integration run, the longer fault matrices) stay by-hand; see README.md.
 HERE=$(cd "$(dirname "$0")" && pwd)
-# The scenarios are mostly waiting (19 minutes one at a time for under a minute of CPU), and each gets its own fake on
-# a port the OS assigns, so JOBS of them run at once (JOBS=1 is one at a time). Results print in list order.
-JOBS=${JOBS:-4}
+# The scenarios are mostly waiting (120 of them: ~26 minutes one at a time for under a minute of CPU), and each gets its
+# own fake on a port the OS assigns, so JOBS of them run at once (JOBS=1 is one at a time). Results print in list order.
+# 16 wide, with the run_long scenarios first: ~106 s against 401 s at 4 in list order, with the same ~50 s of CPU at
+# every width and ~1.3 GB of memory at 16 (2026-11-27). A clean -j8 ASan build beside it took 63 s against 62 s alone,
+# so the job sharing the runner loses next to nothing; a scenario that cannot take 16 at once should get its own fix,
+# not a lower JOBS.
+JOBS=${JOBS:-16}
 RES=$(mktemp -d); trap 'rm -rf "$RES"' EXIT
 n=0; shown=0
 scenario() {  # scenario <index> <label> <env assignments...> -- <run.sh args...>
@@ -25,10 +29,24 @@ scenario() {  # scenario <index> <label> <env assignments...> -- <run.sh args...
 show_finished() {  # prints the results that are complete, in list order, up to the first still running
   while [ -f "$RES/$((shown + 1))" ]; do shown=$((shown + 1)); cat "$RES/$shown"; done
 }
+# The list is only recorded here; `start_all` starts the run_long scenarios first, then the rest in list order. Five
+# scenarios take 60-100 s each, and started where they are listed (two of them near the end) they ran on after
+# everything else had finished: 16 wide, 143 s in list order, 106 s with them first (the floor is the longest, ~101 s).
+# Mark a new scenario run_long when it takes a minute or more.
+entries=(); first=()
 run() {  # run <label> <env assignments...> -- <run.sh args...>
-  while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; show_finished; done
-  n=$((n + 1))
-  scenario "$n" "$@" &
+  n=$((n + 1)); entries[n]=$(printf '%q ' "$@")
+}
+run_long() {  # run_long <same as run>: one of the slowest, started before the rest
+  run "$@"; first+=("$n")
+}
+start_all() {
+  local idx rest=() started=" ${first[*]} "
+  for idx in "${!entries[@]}"; do case "$started" in *" $idx "*) ;; *) rest+=("$idx") ;; esac; done
+  for idx in "${first[@]}" "${rest[@]}"; do
+    while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; show_finished; done
+    eval "scenario $idx ${entries[idx]}" &
+  done
 }
 run "live"                       TMO=30 T=120 -- live 1500
 run "live (chaos seeker)"        TMO=30 T=120 -- live_chaos
@@ -71,7 +89,7 @@ run "live (6 s API latency)"     TMO=30 T=300 -- live_slow_open
 run "live (recycled segment, then 404s)" TMO=30 T=120 -- live_segment_recycled
 run "live (a read in a gap)"     TMO=30 T=60 -- live_read_gap
 run "live (failed fetches handed back)" TMO=30 T=120 -- live_outage_handback
-run "live (which notice ends a lost stream)" TMO=30 T=180 -- live_lost_notice
+run_long "live (which notice ends a lost stream)" TMO=30 T=180 -- live_lost_notice
 run "rotated refresh tokens"     TMO=30 T=60 -- auth_refresh_rotated
 run "failed re-authentication, failed groups" TMO=30 T=60 -- auth_reauth_failed
 run "short-bounded stop behind a hung login" TMO=30 T=90 -- auth_flow_wait close
@@ -86,7 +104,7 @@ run "in-progress recording"      TMO=30 T=120 -- ip 6000
 run "in-progress (tail wait in one read)" TMO=30 T=120 -- ip_tail_bound
 run "in-progress, probe cascade" TMO=30 T=120 -- ip_cascade
 run "in-progress, cold open, server silent after the playlist" TMO=5 T=120 -- ip_cold_probe_stall hang
-run "in-progress, cold open while segment HEADs are slow" TMO=5 T=120 -- ip_cold_probe_stall slow
+run_long "in-progress, cold open while segment HEADs are slow" TMO=5 T=120 -- ip_cold_probe_stall slow
 run "in-progress, hung API"      TMO=30 T=300 -- ip_blackhole_close
 run "in-progress, 500 blip"      TMO=30 T=120 IP_EXPECT_RESUME=1 -- ip 9000 "2000:ip_seg_status=500;5500:ip_seg_status=0"
 run "two completed recordings, same file" TMO=30 T=120 -- rec_two_same
@@ -128,7 +146,7 @@ run "PVR: an exception inside an override" BIN=pvr_harness T=60 -- escaped_excep
 run "PVR: an exception in the constructor" BIN=pvr_harness T=60 -- escaped_exception_ctor
 run "PVR: settings delivered again after construction" BIN=pvr_harness T=60 -- settings_redelivery
 run "PVR: padding saved during construction, slow server" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 20000 reachable
-run "PVR: padding saved during construction, server not answering" BIN=pvr_harness T=150 TMO=5 -- padding_ctor 120000 hang
+run_long "PVR: padding saved during construction, server not answering" BIN=pvr_harness T=150 TMO=5 -- padding_ctor 120000 hang
 run "PVR: padding and server saved during construction" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 0 moved
 run "PVR: padding and server saved during a held construction" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 0 moved_held
 run "PVR: padding saved again right after construction" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 20000 early
@@ -136,7 +154,7 @@ run "PVR: padding changed during construction, never saved" BIN=pvr_harness T=60
 run "PVR: stale padding, no save during construction" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 10000 nosave
 run "PVR: no padding stored, no save during construction" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 10000 unset
 run "PVR: server and padding changed in one save" BIN=pvr_harness T=60 -- host_and_padding 0
-run "PVR: server and padding changed in one save, restart a minute later" BIN=pvr_harness T=150 -- host_and_padding 0 late
+run_long "PVR: server and padding changed in one save, restart a minute later" BIN=pvr_harness T=150 -- host_and_padding 0 late
 run "PVR: connection, healthy"    BIN=pvr_harness T=60 -- connection_state 4000 connected
 run "PVR: connection, rejected"   BIN=pvr_harness T=60 CTL="login_status=401" -- connection_state 4000 denied
 run "PVR: connection, throttled"  BIN=pvr_harness T=60 CTL="login_status=429" -- connection_state 4000 ""
@@ -148,11 +166,11 @@ run "PVR: connection, login answers without a token" BIN=pvr_harness T=60 CTL="l
 run "PVR: connection, account details without a level" BIN=pvr_harness T=60 CTL="me_no_level=1" -- connection_state 4000 connected
 run "PVR: connection, report dropped by Kodi, sent again on wake" BIN=pvr_harness T=60 -- connection_resend 10000
 run "PVR: view-only account, known at start" BIN=pvr_harness T=60 CTL="user_level=1" -- dvr_access 8000
-run "PVR: view-only account, learned late" BIN=pvr_harness T=150 CTL="user_level=1&api_down=1" -- dvr_access 120000 late
+run_long "PVR: view-only account, learned late" BIN=pvr_harness T=150 CTL="user_level=1&api_down=1" -- dvr_access 120000 late
 run "PVR: connection report scheduled during destroy" BIN=pvr_harness T=60 CTL="me_status=500" -- dtor_late_report
 run "PVR: connection, lost mid-session" BIN=pvr_harness T=120 -- connection_loss
 run "PVR: connection, five-second blip" BIN=pvr_harness T=60 -- connection_blip
-wait; show_finished
+start_all; wait; show_finished
 failed=$(cat "$RES"/[0-9]* | grep -c '^FAIL  ')
 if [ "$failed" -ne 0 ]; then
   echo "$failed glue scenario(s) failed"
