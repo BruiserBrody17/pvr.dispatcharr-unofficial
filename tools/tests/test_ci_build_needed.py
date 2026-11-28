@@ -125,7 +125,7 @@ def test_every_tool_a_gated_job_runs_is_on_that_jobs_trigger_list():
     groups = dict(gate.JOB_GROUPS)
     gated = 0
     for name, text in jobs.items():
-        flag = re.search(r"needs\.changes\.outputs\.([a-z]+) != 'false'", text)
+        flag = re.search(r"^    if: needs\.changes\.outputs\.([a-z]+) != 'false'", text, re.M)
         if not flag:
             continue
         gated += 1
@@ -304,7 +304,8 @@ def test_the_decide_step_runs_with_pipefail_and_the_jobs_build_on_an_empty_answe
     assert re.findall(r"outputs\.[a-z]+ == 'true'", workflow) == []
     assert workflow.count("needs.changes.outputs.addon != 'false'") == 2
     assert workflow.count("needs.changes.outputs.glue != 'false'") == 1
-    assert workflow.count("needs.changes.outputs.plugins != 'false'") == 1
+    # package-dispatcharr-plugins, and unit-tests-python's ffmpeg install and REQUIRE_FFMPEG
+    assert workflow.count("needs.changes.outputs.plugins != 'false'") == 3
     assert workflow.count("needs.changes.outputs.unit != 'false'") == 4
 
 
@@ -577,3 +578,24 @@ def test_the_workflow_hands_the_decide_step_what_the_api_check_needs():
     for name in ("CI_API_URL", "CI_REPOSITORY", "CI_TOKEN"):
         assert re.search(r"^\s+%s: \$\{\{ github\.[a-z_]+ \}\}$" % name, step, re.M), name
     assert re.search(r"^  actions: read$", workflow, re.M)
+
+
+def test_every_job_has_a_time_limit():
+    # Without one a stalled download holds the job until the runner's own limit (hours): three jobs once sat about 65
+    # minutes each in a stalled clone, holding one of the Linux runner's slots and every run queued behind it.
+    jobs = _jobs((REPO_ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8"))
+    assert len(jobs) >= 11
+    missing = [name for name, text in jobs.items() if not re.search(r"^    timeout-minutes: [0-9]+$", text, re.M)]
+    assert not missing, missing
+
+
+def test_the_python_job_requires_ffmpeg_exactly_when_it_installs_it():
+    # Installed without REQUIRE_FFMPEG, a broken ffmpeg would only skip the tests that guard the muxer fixes; required
+    # without being installed, every docs-only run would fail.
+    job = _jobs((REPO_ROOT / ".github" / "workflows" / "build.yml").read_text(encoding="utf-8"))["unit-tests-python"]
+    assert re.search(r"^    needs: changes$", job, re.M)
+    install = job[job.index("- name: Install ffmpeg") :]
+    install = install[: install.index("\n\n")]
+    condition = "needs.changes.outputs.plugins != 'false'"
+    assert re.search(r"^        if: %s$" % re.escape(condition), install, re.M)
+    assert re.search(r"^          REQUIRE_FFMPEG: \$\{\{ %s && '1' \|\| '' \}\}$" % re.escape(condition), job, re.M)
