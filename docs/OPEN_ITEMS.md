@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**34 open, 482 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**45 open, 482 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -21,6 +21,8 @@ confirmed. The open ones came from:
   addon or plugins): thirteen proposals and one data race in the glue harness's driver.
 - Eleven from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
   every finding checked against the code before it was filed, all LOW).
+- Eleven from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
+  0.34.1's source, every finding checked against the code before it was filed, all LOW).
 
 Nothing is left from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area: its low-risk
 items fixed the same day, the rest by 2026-11-26, and its one lead, the file server's HTTP/1.0, closed without a change
@@ -40,13 +42,13 @@ two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding'
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 2 |
-| Open: Fix known, not yet done | 8 |
+| Open: Fix known, not yet done | 14 |
 | Open: Architectural / concurrency | 0 |
-| Open: Design decision needed | 0 |
-| Open: Release, CI and manual testing | 2 |
-| Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
+| Open: Design decision needed | 1 |
+| Open: Release, CI and manual testing | 4 |
+| Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
 | Open: Known gaps, deliberately deferred | 2 |
-| Open: Tooling (tools/) | 2 |
+| Open: Tooling (tools/) | 3 |
 | Open: Refactoring and optimization | 13 |
 | Closed (in CLOSED_ITEMS.md): Fixed | 425 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 47 |
@@ -226,13 +228,113 @@ The code itself is right: 0 disagreements with 0.34.1's `parse_text_query` in 18
 Fix: four test rows (an eleven-phrase query, a `P01` control, the exact 30,000 ms boundary, and a US/Canada zone's
 offsets in summer and winter of a year after 2037).
 
+#### A deeply nested core-settings or current-user answer overflows the stack again
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable, plus a glue scenario.** The closed entry "Deeply nested
+`custom_properties` could overflow the stack on Android" (2026-10-19) removed every deep copy of a server subtree,
+because nlohmann parses and destroys any depth iteratively but its copy constructor recurses once per level. It left
+only the copy of a settings row's `value`, which only a Dispatcharr admin can write. `GetReusableAnswer()`, added when
+the core settings and the current user were first read once at startup, deep-copies the whole parsed answer into its
+`ReusableJson` memo and copies it out again on reuse, so the copy is back for `FindCoreSettingsRow()` and the three
+`/api/accounts/users/me/` readers, and for any nesting, not just a value Dispatcharr can store. A server or a MITM on a
+plain-HTTP setup that answers either endpoint with `[[[[...]]]]` crashes Kodi on every connect until the addon is
+disabled. Reproduced in a scratch glue scenario with a hostile fake: depth 200,000 gave an AddressSanitizer
+stack-overflow in nlohmann's copy constructor for both endpoints, and a plain -O1 build crashed at depth 20,000 on a
+1 MiB stack (about 40 KB of body), while the same body on the channel and recording lists ran clean. The 2026-10-19
+regression tests do not reach `GetReusableAnswer()`. Fix: move the parsed answer into the `shared_ptr` and give callers
+the pointer or a const reference, and bound the depth at parse time in `ParseJsonResponseBody()` with nlohmann's parser
+callback, discarding only a too-deep subtree (so one deep value does not empty a whole list, the 2026-10-19 entry's
+objection to a cap), since the DVR settings PATCH still copies and dumps a row's value. Test with `RunOnSmallStack`.
+
+#### A guide programme's icon reaches Kodi with any scheme
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable (`tests/test_xml_tv_parser.cpp`).** `XmlTvParser::Parse()` copies a
+programme's `<icon src>` unchanged into `iconPath`, which `GetEPGForChannel()` hands to Kodi as the guide entry's
+artwork, while a recording's `poster_url` is kept only when it is an `http(s)` address (the closed entry on the
+recording artwork fields). Dispatcharr 0.34.1 stores the XMLTV provider's value verbatim (`apps/epg/tasks.py`) and
+re-emits it in `/output/epg` with only HTML escaping (`apps/output/epg.py`), so a hostile or compromised EPG source, or a
+MITM on a plain-HTTP XMLTV feed upstream of Dispatcharr, chooses the path. Kodi wraps it as an image URL and opens it
+through its own file layer, which also serves `smb://`, `nfs://`, `ftp://`, `dav://`, `zip://`, `special://` and local
+paths, so showing the guide makes the Kodi machine connect to a host and protocol the provider chose. On Windows,
+`smb://` and UNC paths go through the system's SMB client, which can offer the logged-in user's NTLM credentials to the
+attacker's host. Confirmed: a scratch repro shows the real parser returning six such paths unchanged; the Dispatcharr
+side from its source; the Kodi side read from its source only (`PVRCachedImage.cpp`, `TextureCacheJob.cpp`,
+`FileFactory.cpp`), not run on a device. `plugin://` paths are not executed this way. Fix: keep `iconPath` only when it
+starts with `http://` or `https://`, as for posters.
+
+#### `recording_edl`'s sidecar scrub follows a symlinked scan root, and a directory swapped for a symlink mid-scrub
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; upper end; unit-testable.** `_resolve_scan_root()` refuses the recordings root and its
+ancestors by comparing normalized path text, never the real path, and the walks follow a scan root that is a symlink.
+`_scrub_orphaned_recording_sidecars()` lists the whole root before removing anything, and both removal passes remove
+by path name, so every parent component is resolved again at removal time. Someone who can write to the recordings
+library but has no Dispatcharr account (a shared NFS/SMB export, another container mounting it) can (a) replace a
+show's top-level directory with a symlink to elsewhere, including back to the recordings root itself, which gets past
+the "never the bare root" rule the README states; or (b) plant same-named directories or orphan sidecars plus decoys,
+and swap a directory for a symlink once the decoys start disappearing. The next "Scrub Orphaned EDL/Logo Files" an admin
+runs then removes empty directories and sidecars with no same-stem sibling wherever the link points, as Dispatcharr's
+user, which in the all-in-one image is also Postgres's (`/data/db` sits beside `/data/recordings`). Removal only; no
+read or code execution. Confirmed with four scratch repros (the symlinked root, the symlink to the bare root, and both
+swaps). The open entry "`recording_edl` 0.2.4's sidecar scrub can delete a new recording's EDL" is the same window
+without an attacker; listing again before removing narrows both but closes neither. Fix: resolve each scan root once
+with `os.path.realpath()` and apply the root and ancestor refusal to the result, then walk and remove through directory
+file descriptors (`O_DIRECTORY | O_NOFOLLOW` per component, `unlink`/`rmdir` with `dir_fd`), listing the open directory
+again just before removing from it. The `get_edl` check-then-open has the same shape (only lines that parse as numbers
+come back, so nothing leaks in practice); open what `realpath()` returned with `O_NOFOLLOW` in the same change. Then
+correct the README's scrub row.
+
+#### A DVR-manage account can point `get_edl` at another recording's EDL and write lines into the log
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable.** On 0.34.1 a recording's update serializer
+(`apps/channels/serializers.py`) strips only `file_path`, `_hls_dir`, `file_name`, `file_url` and `output_file_url`
+from a client's `custom_properties`, so a non-admin account with DVR manage access can still set `comskip.edl` on a
+recording it can edit. `_edl_path_for()` accepts any `*.edl` name without a separator or `..`, so (a) naming a sibling
+episode's EDL in the same directory makes an admin's Kodi skip, or in cut mode cut, by another recording's markers, and
+(b) a name with a newline in it is written raw into Dispatcharr's log by the `get_edl` warnings and echoed in the
+action's message, forging log lines. Confirmed with a scratch repro and the serializer source, not against a live
+server. The comment above `_MAX_EDL_BYTES` and the closed entry on `get_edl` reading whatever file `custom_properties`
+named say a DVR-manage account can also write the recording's file path; on 0.34.1 only the EDL name is writable (the
+confinement is still right for older servers). Fix: require the name to equal the recording file's stem plus `.edl`,
+which is all comskip writes; log names with `%r`; correct the comment.
+
+#### The response size caps bound the bytes read, not the memory the parse builds
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable.** `kMaxJsonResponseBytes` (128 MiB on 64-bit) and
+`kMaxXmlTvResponseBytes` (512 MiB) were sized against body size only. Measured in a scratch build: a 32 MiB JSON body of
+empty arrays parses to 548 MiB resident (17 times), and a 64 MiB guide of minimal entries peaks at 612 MiB (about 10
+times, pugixml's nodes plus a 352-byte `EpgEntry` each). At the caps that extrapolates to about 2.2 GiB and 4.8 GiB, more
+than many Kodi boxes have, repeatable at every refresh. `std::bad_alloc` is caught on both paths, but on 64-bit Linux and
+Android with overcommit the out-of-memory killer is likely to act first (not run). It needs the server or a MITM on a
+plain-HTTP setup to send the full bytes, since compressed answers are not accepted. Fix: cap what is built, not only
+what is read: stop the XMLTV loop at an entry count, and/or lower the 64-bit caps to a small multiple of the largest
+real answer measured; for JSON the depth callback above can also count elements.
+
+#### The API key setting is shown in clear text
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; the look is live-only, the settings cross-file test could pin it.** `api_key` in
+`resources/settings.xml` is an edit control without `<hidden>true</hidden>`, while `password` is masked. On 0.34.1 an
+API key authenticates the whole API for its user, is stored in plain text on the server and stays valid until
+regenerated (`apps/accounts/authentication.py`, `api_views.py`), and Server-side timeshift needs an admin account, so the
+key on that settings page (Expert level) and in any screenshot of it is an admin credential that does not expire.
+Confirmed by reading the file. Fix: add `<hidden>true</hidden>`; the cost is that a pasted key can no longer be checked
+by eye.
+
 ### Architectural / concurrency
 
 None open.
 
 ### Design decision needed
 
-None open.
+#### The file server's access token travels in the query string
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; design trade-off; the change would be on the untested side.** `timeshift_buffer`'s
+per-buffer token is strong (`secrets.token_urlsafe(24)`, compared with `secrets.compare_digest()`) and the plugin writes
+`token=REDACTED` in its own logs, but it rides as `?token=` on every request (`_check_access_token()`), and the addon's
+leg to the file server is always plain HTTP, even with HTTPS on (`docs/TIMESHIFT.md`). A reverse proxy's access log in
+front of the port, or a MITM on the LAN, therefore sees it, which gives read-only access to that one channel's segments
+for the life of the buffer; there is no path escape and buffer A's token does not open buffer B. Confirmed from the code
+and a scratch run of the server. Decide whether to move the token to a request header (the addon controls both ends, so
+it is a coordinated plugin and addon change, verified live) or keep the query string and say so in the README.
 
 ### Release, CI and manual testing
 
@@ -267,6 +369,30 @@ results, FAIL details included, are never shown. If `mktemp` fails, every write 
 whatever failed. Confirmed on a copy with a stub `run.sh`: one shell killed gave exit 0 with 47 of 120 results printed;
 a missing `TMPDIR` with every scenario failing gave exit 0. Fix: `RES=$(mktemp -d) || exit 1`; after `wait`, fail unless
 the number of result files equals the number started, and print every result that exists.
+
+#### The Kodi repository checks nothing per zip, so its index alone decides what Kodi installs
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; the tool side is unit-testable, Kodi's behaviour is live-only.** All three `<dir>`
+entries in the repository addon's `addon.xml.in` set `<hashes>false</hashes>`, and the index's `.sha256` comes from the
+same site as the index, so it catches corruption, not tampering. Read in the Kodi 22 source (`addons/Repository.cpp`,
+`AddonInstaller.cpp`, `AddonInfoBuilder.cpp`): with hashes off a downloaded zip gets no digest check, a zip's URL is the
+datadir joined with the index's `<path>`, and the only containment check is a string prefix against the datadir, which
+a `..` in the path gets past once libcurl collapses it. So whoever can push the `gh-pages` branch, or serve the
+`github.io` name after an account rename, can publish a higher version whose path points at any zip, including a new
+repository addon, and Kodi's default auto-update installs it; and a swapped release asset alone goes unnoticed because
+no hash is published. Today `gh-pages` write and release write are the same GitHub permission, so this adds no new
+attacker. The `..` step is from reading the source, not run. Fix (hardening): `<hashes>sha256</hashes>` with a
+`.sha256` per zip written by `build_kodi_repo.py` (catches a swapped asset, not a `gh-pages` writer), refuse `..` in any
+path it writes, and protect `gh-pages` on GitHub (no force-push, restricted pushers).
+
+#### Unchecked: whether the forge honours the workflow's read-only `permissions:` block
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; needs a check on the forge; from reading the workflow.** `build.yml` sets `contents:
+read` and `actions: read` for every job, which makes the job token read-only on GitHub. Whether the primary forge's
+Actions honours a workflow `permissions:` block depends on its version; if it does not, the token the `changes` step
+gets as `CI_TOKEN` is write-capable for runs of this repository's own branches. The exposure is small (that step runs
+only standard-library Python and git, and every checkout sets `persist-credentials: false`), but worth one look at the
+token's real scope, for example by having a throwaway branch's run try a harmless write with it.
 
 ### Upstream (Dispatcharr) or documentation accuracy
 
@@ -366,6 +492,20 @@ makes of either, was not checked. Not this addon's bug: the addon and `timeshift
 server nobody else uses (the setting is server-wide), set Default Output Format to HLS, record a
 short programme, and check the file.
 
+#### `SECURITY.md` and the plugin docs understate what the plugins expose
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; documentation only.** `SECURITY.md`'s scope says the two plugins are "exposed over
+Dispatcharr's own plugin `run/` HTTP API" and frames the attacker as a caller with API access. `timeshift_buffer` also
+listens on its own published port (9192 by default), reachable with no Dispatcharr account, and `recording_edl`'s real
+exposure is the recordings library it walks (see the scrub entry under "Fix known"). Also, on 0.34.1 any Standard
+(non-admin) user can read both plugins' saved settings through `GET /api/plugins/plugins/` (the plugin views' read
+permission, `apps/plugins/api_views.py`); nothing secret is stored there today (storage path, port, internal URL, test
+channel and recording), while running, configuring and importing a plugin are admin-only, as the READMEs say. And the
+`timeshift_buffer` README does not say that the addon's leg to the file server stays plain HTTP when the addon's HTTPS
+setting is on. Confirmed from the Dispatcharr 0.34.1 source and the docs. Fix: name the file server port and the
+filesystem in `SECURITY.md`'s scope, note in `docs/TIMESHIFT.md` that plugin settings are readable by Standard users
+(so a credential must never go in one, such as in `internal_base_url`), and add the plain-HTTP note to the README.
+
 ### Known gaps, deliberately deferred
 
 #### Wake-on-LAN for a Dispatcharr host that sleeps
@@ -414,6 +554,17 @@ names for `[skip ci]`); a pull request based on another feature branch diffed on
 only. Neither happens in today's workflow (a fork's pull request is squashed to a new commit, and there are no stacked
 pull requests). Fix: also require the run's pull request to target the pushed branch and come from this repository
 (`pull_requests[].base.ref` and the head repository, where the forge returns them), and otherwise not skip.
+
+#### `build_kodi_repo.py` and the release gate accept plain-HTTP repository URLs
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable.** `fill_template()` accepts `https?://` for the site and download URLs,
+and `check_release_zip.py` does not look at the repository addon's URLs, so a `--site-url http://...` left over from a
+local test produces a repository zip whose index, checksum and datadir are plain HTTP, and the gate passes it. With
+hashes off (the Kodi repository entry under "Release, CI and manual testing") a MITM on a user's network could then
+install native code; Kodi only logs a warning. Confirmed: built with `http://` site and download URLs on
+`example.invalid`, the zip's `addon.xml` held 11 plain-HTTP URLs and the gate printed "1 zip(s) clean". Fix: require
+`https://` in `fill_template()` unless an explicit flag for local tests is passed, and have the gate fail a repository
+zip that names an `http://` URL.
 
 ### Refactoring and optimization
 
