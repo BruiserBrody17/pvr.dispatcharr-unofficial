@@ -4017,6 +4017,10 @@ and the ffmpeg install and `REQUIRE_FFMPEG` share one condition (both fail on th
 `ip_cache_diverge` (`stream_driver.cpp`) waits up to 20 s more for B to pass A: B's lead is a few hundred bytes, and
 at `-O0` on a loaded runner it once trailed by one more segment at the fixed 7 s mark.
 
+2026-11-28: `test_run_catch2_shards.py`'s hung-shard test runs with a 0.5 s timeout and a 1.5 s bound. At 2 s with a
+10 s bound it cost 2 s of every `pytest tools/tests` and still passed with each shard waited out in turn (6 s);
+it now fails that way, checked by making the tool wait for each shard's own full timeout.
+
 ### `kodi_smoke_test.py`
 
 `tools/kodi_smoke_test.py` (added 2026-09-29, fixing several real,
