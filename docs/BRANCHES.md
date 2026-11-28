@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`bc20529`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`cd8c86c`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -300,6 +300,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `057d0a7` | `f8bc17e` (`git cherry-pick -x`, without [skip ci]; applied cleanly, `TEST_COVERAGE.md`'s replay counts swapped for this branch; fast-forwarded) | The `unit` group skips the files the Catch2 suite never reads, with a test that computes what it reads |
 | `cb9095d` | `2174d23` (`git cherry-pick -x`, without [skip ci]; applied cleanly, fast-forwarded; its run ended at +317 s) | `glue-harness` listed before the four Catch2 jobs, so it starts first |
 | `bc20529` | `d9dcc3c` (`git cherry-pick -x`; `OPEN_ITEMS.md` kept this branch's wording and counts, the closed entry's gate figure is this branch's 14 of 71) | The CI open item closed, and a test that keeps `glue-harness` listed first |
+| `cd8c86c` | `c8dc4cb` (`git cherry-pick -x`; by hand: `OPEN_ITEMS.md`'s counts, and the entries' mentions of the warm hold and the recorded-stream times lookup, which `Omega` does not have) | The 2026-11-28 refactoring and optimization sweep filed |
 
 ## Dependencies that differ by Kodi release
 
