@@ -6,7 +6,9 @@ check", all closed 2026-10-02):
 
 - every `uses:` in .github/workflows is `@<40-hex commit SHA>` (a trailing
   `# vX.Y.Z` comment says which release it is; both are moved together by hand);
-- every FetchContent `GIT_TAG` in the two CMakeLists.txt is a 40-hex commit SHA;
+- every FetchContent `GIT_TAG` in the two CMakeLists.txt is a 40-hex commit SHA, and every declaration is pinned
+  either that way or by a `URL` with a SHA256 `URL_HASH` (the test suite's nlohmann-json, 2026-11-27, is the release
+  archive of the same version the addon clones);
 - the Kodi tree the build jobs compile against is a full commit SHA (`KODI_COMMIT`), and no job clones it by branch
   (docs/OPEN_ITEMS.md, "Kodi is cloned from a moving branch in the release builds", closed 2026-10-06);
 - the Windows prebuilt archives are fetched with a SHA256 pinned next to each
@@ -73,6 +75,38 @@ def test_every_fetchcontent_git_tag_is_a_commit_sha():
                 unpinned.append(f"{cmake_file.relative_to(REPO_ROOT)}:{lineno}: {match.group(1)}")
     assert seen, "found no GIT_TAG lines -- the check would pass vacuously"
     assert not unpinned, "GIT_TAG not a commit SHA:\n" + "\n".join(unpinned)
+
+
+_DECLARE = re.compile(r"FetchContent_Declare\(\s*(\w+)(.*?)\)", re.DOTALL)
+
+
+def _declarations(cmake_file):
+    return {name: body for name, body in _DECLARE.findall(cmake_file.read_text(encoding="utf-8"))}
+
+
+def test_every_fetchcontent_declaration_is_pinned_by_a_commit_or_a_hash():
+    unpinned = []
+    for cmake_file in CMAKE_FILES:
+        declarations = _declarations(cmake_file)
+        assert declarations, f"no FetchContent_Declare in {cmake_file} -- the check would pass vacuously"
+        for name, body in declarations.items():
+            by_commit = re.search(r"\bGIT_TAG\s+[0-9a-f]{40}\b", body)
+            by_hash = re.search(r"\bURL\s+https://\S+", body) and re.search(r"\bURL_HASH\s+SHA256=[0-9a-f]{64}\b", body)
+            if not (by_commit or by_hash) or (by_commit and by_hash):
+                unpinned.append(f"{cmake_file.relative_to(REPO_ROOT)}: {name}")
+    assert not unpinned, "FetchContent declarations without exactly one immutable pin:\n" + "\n".join(unpinned)
+
+
+def test_the_test_suites_json_archive_is_the_version_the_addon_clones():
+    addon = _declarations(CMAKE_FILES[0])["json"]
+    suite = _declarations(CMAKE_FILES[1])["json"]
+    addon_version = re.search(r"GIT_TAG\s+[0-9a-f]{40}\s+#\s*(v[\d.]+)", addon)
+    suite_version = re.search(
+        r"URL\s+https://github\.com/nlohmann/json/releases/download/(v[\d.]+)/json\.tar\.xz", suite
+    )
+    assert addon_version and suite_version, "the json declarations changed shape; update this check"
+    # The archive's hash was taken for this version: moving one without the other fails here, not at configure time.
+    assert suite_version.group(1) == addon_version.group(1)
 
 
 def test_windows_archives_are_hash_pinned_and_buildmd_matches():
