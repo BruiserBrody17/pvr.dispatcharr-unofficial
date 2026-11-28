@@ -3955,6 +3955,10 @@ setting `REQUIRE_FFMPEG`, only when the `plugins` group changed. `test_ci_build_
 and the ffmpeg install and `REQUIRE_FFMPEG` share one condition (both fail on the old workflow). The CI figures are
 Kodi 22's branch's; on this one the glue harness builds in 23 s at `-O0` locally and its scenarios passed twice.
 
+2026-11-28: `test_run_catch2_shards.py`'s hung-shard test runs with a 0.5 s timeout and a 1.5 s bound. At 2 s with a
+10 s bound it cost 2 s of every `pytest tools/tests` and still passed with each shard waited out in turn (6 s);
+it now fails that way, checked by making the tool wait for each shard's own full timeout.
+
 ### `kodi_smoke_test.py`
 
 `tools/kodi_smoke_test.py` (added 2026-09-29, fixing several real,
