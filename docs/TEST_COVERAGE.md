@@ -3941,6 +3941,20 @@ against a fake binary: every shard runs once with the same seed; a failing shard
 output with the seed to replay; hung shards are killed at one deadline, not one each in turn; a binary that cannot start
 raises; and the three jobs call the tool while TSan does not. `test_ci_build_needed.py`: the tool is in the `unit` group.
 
+2026-11-28: CI's downloads have limits, and its test-only builds use lower optimisation levels. From a second sweep
+of 600 runs: the slow runs were bursts queued on the Linux runner, made worse by stalls nothing bounded (three jobs
+about 65 minutes each in a stalled json clone, two 14-minute Kodi checkouts, apt installs up to 34 minutes). Every job
+now has `timeout-minutes`, a git transfer under 1 KB/s for 60 s is abandoned (`GIT_HTTP_LOW_SPEED_*` for the whole
+workflow, three tries on each Kodi fetch), `tools/ci_apt_install.sh` gives a silent connection 30 s, and the json
+archive download has an `INACTIVITY_TIMEOUT` in both CMake files. The glue harness's ASan build and the TSan suite are
+built at `-O0` and the 32-bit UBSan suite at `-O1` instead of Release's `-O3` (CI build steps 82-94 -> 43 s,
+95-102 -> 56 s, 125-137 -> 95 s); the pre-fix `FindEpgEntryIndexCoveringRecording()` still misses the exact 80% overlap
+on x87 at every level from `-O0` to `-O3`, so the 32-bit job keeps catching the bug it first found. `unit-tests-python`
+runs pytest with pytest-xdist (`-n auto`; 28 -> 11 s for 1700 tests locally, three runs alike) and installs ffmpeg,
+setting `REQUIRE_FFMPEG`, only when the `plugins` group changed. `test_ci_build_needed.py`: every job has a time limit,
+and the ffmpeg install and `REQUIRE_FFMPEG` share one condition (both fail on the old workflow). The CI figures are
+Kodi 22's branch's; on this one the glue harness builds in 23 s at `-O0` locally and its scenarios passed twice.
+
 ### `kodi_smoke_test.py`
 
 `tools/kodi_smoke_test.py` (added 2026-09-29, fixing several real,

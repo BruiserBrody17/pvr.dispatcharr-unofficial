@@ -279,3 +279,14 @@ another ~100 s, 31 s of it a pause inside Kodi's own add-on helper setup. On the
 35-156 s with the mirror), `unit-tests-sanitized` and `unit-tests-tsan` (~140 s each, mostly compiling). Not worth it
 there (measured or reasoned in the sweep): reordering jobs (the forge starts them in the order they became ready),
 merging jobs, a compiler cache or precompiled headers.
+
+**A second sweep, 2026-11-28 (600 runs),** found that the slow runs were bursts of runs queued on the Linux runner
+(the worst 115-186 minutes, all while it ran one job at a time), made worse by downloads nothing bounded. Done the same
+day (`TEST_COVERAGE.md`, the 2026-11-28 entry under `tools/tests/`): time limits on every job and download, the glue
+and TSan builds at `-O0`, the 32-bit suite at `-O1`, pytest on every core and ffmpeg only for plugin changes. The first full run after it took 6.7 minutes (about 7.8 before), with 777 s of Linux work against about 900; `glue-harness`, still waiting for one of two slots, ended it. Still open, each measured but not done: `CL=/MP` (above); a sparse Kodi checkout in
+both build jobs (2,086 of 10,362 files; a local Linux build's `.so` hashed identical; 15-25 s on Windows); pugixml as a
+hash-pinned release archive like json (5-20 s of the Windows configure; changes how the shipped source is fetched, so
+it needs json's byte-identity check); a job image with the apt packages baked in (about 100 s of Linux work a run and
+the mirror's stalls, but it fixes the toolchain that builds the Linux zip); and narrowing the `unit` gate to skip
+changes only to `PVRDispatcharr*`, `DispatcharrClient*`, `addon.cpp` or `tests/glue/`, which the Catch2 build never
+compiles (about one code push in five; needs a test that keeps them out of it).
