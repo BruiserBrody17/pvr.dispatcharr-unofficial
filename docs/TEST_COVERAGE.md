@@ -4021,6 +4021,15 @@ at `-O0` on a loaded runner it once trailed by one more segment at the fixed 7 s
 10 s bound it cost 2 s of every `pytest tools/tests` and still passed with each shard waited out in turn (6 s);
 it now fails that way, checked by making the tool wait for each shard's own full timeout.
 
+2026-11-28: the `unit` group leaves out the five files the Catch2 suite never compiles or includes, directly or
+through another header (`DispatcharrClient.cpp`/`.h`, `PVRDispatcharr.cpp`/`.h`, `addon.cpp`), and `tests/glue/`.
+Replayed over every commit since 2026-10-20, 14 of the 74 that ran the four jobs on this branch (14 of 71 on Kodi
+21's) changed only those, about 640 s of Linux work each. `test_ci_build_needed.py`: those paths skip the group and
+names that only start like them do not; and a new test computes what the suite reads (`tests/CMakeLists.txt`, the
+sources it names and every file they include, transitively), requires each to trigger the group and the unread rest of
+`src/` and `tests/` to be exactly those five and the glue harness. It failed both ways it should, checked by a test
+including `PVRDispatcharr.h` and by `tests/CMakeLists.txt` naming `DispatcharrClient.cpp`.
+
 ### `kodi_smoke_test.py`
 
 `tools/kodi_smoke_test.py` (added 2026-09-29, fixing several real,

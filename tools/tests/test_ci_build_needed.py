@@ -17,7 +17,7 @@ _spec.loader.exec_module(gate)
 
 # Read by both the platform builds and the glue harness, or by every compile-and-package job.
 _SHARED = [
-    "src/DispatcharrClient.cpp",
+    "src/XmlTvParser.cpp",  # in the addon, the glue harness and the Catch2 suite
     ".github/workflows/build.yml",
     "tools/normalize_zip.py",
     "tools/check_release_zip.py",
@@ -351,8 +351,9 @@ def test_a_path_the_plugin_packaging_does_not_read_does_not(path):
         "src/TimeUtil.h",
         "tests/test_time_util.cpp",
         "tests/CMakeLists.txt",  # the suite's own project, and its dependency pins
-        "tests/glue/ci.sh",  # not compiled into the suite; kept in to keep the pattern simple
         "tools/run_catch2_shards.py",  # runs the binary in three of the four jobs
+        "src/DispatcharrClientX.h",  # only starts like an unread file
+        "src/PVRDispatcharr.cpp.orig",
     ],
 )
 def test_a_path_the_cpp_unit_jobs_read_triggers_them(path):
@@ -378,6 +379,14 @@ def test_a_path_the_cpp_unit_jobs_read_triggers_them(path):
         "tools/tests/test_run_catch2_shards.py",  # unit-tests-python runs it
         "tools/run_catch2_shards.py.bak",
         "docs/src/x.md",
+        # src/ and tests/ files the suite never compiles or includes (the test below checks they stay that way)
+        "src/DispatcharrClient.cpp",
+        "src/DispatcharrClient.h",
+        "src/PVRDispatcharr.cpp",
+        "src/PVRDispatcharr.h",
+        "src/addon.cpp",
+        "tests/glue/ci.sh",
+        "tests/glue/stream_driver.cpp",
     ],
 )
 def test_a_path_the_cpp_unit_jobs_do_not_read_does_not(path):
@@ -391,7 +400,8 @@ def test_the_job_groups_are_decided_separately():
 
     assert decided("src/XmlTvParser.cpp\n") == [True, True, False, True]
     assert decided("dispatcharr-plugin/timeshift_buffer/plugin.py\n") == [False, False, True, False]
-    assert decided("tests/glue/stream_driver.cpp\n") == [False, True, False, True]
+    assert decided("tests/glue/stream_driver.cpp\n") == [False, True, False, False]
+    assert decided("src/PVRDispatcharr.cpp\n") == [True, True, False, False]
     assert decided("pvr.dispatcharr-unofficial/resources/settings.xml\n") == [True, False, False, False]
     assert decided("tests/test_time_util.cpp\n") == [False, False, False, True]
 
@@ -599,3 +609,52 @@ def test_the_python_job_requires_ffmpeg_exactly_when_it_installs_it():
     condition = "needs.changes.outputs.plugins != 'false'"
     assert re.search(r"^        if: %s$" % re.escape(condition), install, re.M)
     assert re.search(r"^          REQUIRE_FFMPEG: \$\{\{ %s && '1' \|\| '' \}\}$" % re.escape(condition), job, re.M)
+
+
+def _files_the_catch2_suite_reads():
+    """tests/CMakeLists.txt, the sources it names and every file they include, transitively ("..." and <...> includes
+    that resolve beside the including file, in src/ or in tests/)."""
+    cmake = REPO_ROOT / "tests" / "CMakeLists.txt"
+    text = re.sub(r"#[^\n]*", "", cmake.read_text(encoding="utf-8"))
+    named = re.findall(r"\$\{DISPATCHARR_SRC_DIR\}/([A-Za-z0-9_]+\.(?:cpp|h))", text)
+    named = [REPO_ROOT / "src" / n for n in named]
+    named += [REPO_ROOT / "tests" / n for n in re.findall(r"(?<![/\w])(test_[A-Za-z0-9_]+\.cpp)", text)]
+    assert len(named) > 40, "found too few sources in tests/CMakeLists.txt; has its shape changed?"
+    seen, todo = {cmake}, list(named)
+    while todo:
+        f = todo.pop()
+        if f in seen:
+            continue
+        assert f.is_file(), f"tests/CMakeLists.txt names {f.relative_to(REPO_ROOT)}, which does not exist"
+        seen.add(f)
+        for inc in re.findall(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]', f.read_text(encoding="utf-8"), re.M):
+            for base in (f.parent, REPO_ROOT / "src", REPO_ROOT / "tests"):
+                if (base / inc).is_file():
+                    todo.append((base / inc).resolve())
+                    break
+    return {str(f.relative_to(REPO_ROOT)) for f in seen}
+
+
+def test_every_file_the_catch2_suite_reads_triggers_the_unit_jobs():
+    # The `unit` group leaves out the src/ and tests/ files the suite never reads. A test that starts including
+    # PVRDispatcharr.h, or a new source line in tests/CMakeLists.txt, would make one of them part of the suite while a
+    # push changing only it still skipped the four jobs: this fails first.
+    reads = _files_the_catch2_suite_reads()
+    tracked = (
+        subprocess.run(["git", "-C", str(REPO_ROOT), "ls-files", "-z", "src", "tests"], capture_output=True, check=True)
+        .stdout.decode("utf-8", errors="surrogateescape")
+        .split("\0")
+    )
+    tracked = [f for f in tracked if f]
+    assert "src/TimeUtil.h" in reads and "tests/test_time_util.cpp" in reads
+    missed = sorted(f for f in reads if not gate.needs(gate.UNIT_RELEVANT, [f]))
+    assert not missed, f"the Catch2 suite reads these, but a push changing only them skips its jobs: {missed}"
+    # And the narrowing is exactly what the gate's comment says: nothing else in src/ or tests/ goes unread.
+    unread = sorted(f for f in tracked if f not in reads and not f.startswith("tests/glue/"))
+    assert unread == [
+        "src/DispatcharrClient.cpp",
+        "src/DispatcharrClient.h",
+        "src/PVRDispatcharr.cpp",
+        "src/PVRDispatcharr.h",
+        "src/addon.cpp",
+    ]
