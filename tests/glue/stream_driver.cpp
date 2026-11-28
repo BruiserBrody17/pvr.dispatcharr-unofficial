@@ -2675,8 +2675,18 @@ static void ip_cache_diverge(DispatcharrClient& cl)
     poll(b);
     sleep_ms(100);
   }
-  const int64_t lenA = cl.GetRecordedStreamLength(a.sid);
-  const int64_t lenB = cl.GetRecordedStreamLength(b.sid);
+  int64_t lenA = cl.GetRecordedStreamLength(a.sid);
+  int64_t lenB = cl.GetRecordedStreamLength(b.sid);
+  // B's lead is K's size less the one segment it usually trails A by (a few hundred bytes), so a B that refreshed a
+  // moment before the newest segment trails by two and looks behind: once, on a loaded CI runner with the harness at
+  // -O0 (2026-11-28). Then give it up to 20 s more to catch up; one that never does still fails below.
+  for (const long deadline = ms() + 20000; lenB <= lenA && ms() < deadline;)
+  {
+    poll(b);
+    sleep_ms(100);
+    lenA = cl.GetRecordedStreamLength(a.sid);
+    lenB = cl.GetRecordedStreamLength(b.sid);
+  }
   INFO("A length %lld, B length %lld, seg_size(K)=%lld", (long long)lenA, (long long)lenB, (long long)seg_size(k));
   if (lenB <= lenA)
     FAIL("B (%lld) should have gone past A (%lld): the scenario no longer sets up the divergence", (long long)lenB,

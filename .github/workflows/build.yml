@@ -30,6 +30,11 @@ env:
   # the 22.0 final tag once that is verified, run the workflow, and update docs/BUILDING.md's step 1 if the checkout
   # changes shape; tools/tests/test_dependency_pins.py checks it stays a full commit SHA.
   KODI_COMMIT: 28ea2eac1eb7af8fdcbd2672d933ce87f594be79
+  # A git transfer slower than 1 KB/s for 60 s is abandoned rather than left to hang: before 2026-11-28 three jobs sat
+  # silent for about 65 minutes each in a stalled clone, and two Kodi checkouts took 14 minutes. Every git here reads
+  # it (actions/checkout, the Kodi fetches, and the clones CMake's FetchContent runs for Catch2 and pugixml).
+  GIT_HTTP_LOW_SPEED_LIMIT: "1000"
+  GIT_HTTP_LOW_SPEED_TIME: "60"
 
 jobs:
   # Whether the compile-and-package and C++ unit-test jobs below have anything to do, one answer per group: `addon` for
@@ -40,6 +45,7 @@ jobs:
   # builds).
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       addon: ${{ steps.decide.outputs.addon }}
       glue: ${{ steps.decide.outputs.glue }}
@@ -71,6 +77,7 @@ jobs:
   # means a real violation, not the runner's toolchain moving under an already-correct commit.
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       # persist-credentials: false on every checkout here: the default writes the job's token into .git/config, where
       # any code the job runs could read it, and no job pushes.
@@ -98,9 +105,13 @@ jobs:
       - name: doc reference check (baselined -- fails only on new dangling refs)
         run: python3 tools/check_doc_refs.py
 
-  # The plugins' pure logic and action dispatch (Redis and Django monkeypatched) and tools/tests.
+  # The plugins' pure logic and action dispatch (Redis and Django monkeypatched) and tools/tests. Not gated: its
+  # cross-file checks (version sync, settings ids, doc references) catch a docs-only push that was not. It waits for
+  # `changes` only to know whether to install ffmpeg.
   unit-tests-python:
+    needs: changes
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -113,15 +124,19 @@ jobs:
 
       # ffmpeg (and its ffprobe) runs the timeshift_buffer tests that guard the hls-muxer continuity fix and the
       # stream mapping. They skip without it, so REQUIRE_FFMPEG makes them fail instead if the install stops working.
+      # Only when something under dispatcharr-plugin/ (or the workflow) changed: the install was 16-32 s of every
+      # run, most of them docs-only, where those tests have nothing new to check.
       - name: Install ffmpeg
+        if: needs.changes.outputs.plugins != 'false'
         run: |
           sh tools/ci_apt_install.sh --no-install-recommends ffmpeg
           ffmpeg -version | head -1
 
+      # -n auto: one pytest-xdist worker per core (1700 tests, 28 s serial, 11 s on 8 cores, 2026-11-28).
       - name: Run pytest
         env:
-          REQUIRE_FFMPEG: "1"
-        run: pytest -rs
+          REQUIRE_FFMPEG: ${{ needs.changes.outputs.plugins != 'false' && '1' || '' }}
+        run: pytest -rs -n auto
 
   # The Catch2 suite: the pure modules of src/, built without Kodi (tests/CMakeLists.txt says why it is a separate
   # CMake project).
@@ -129,6 +144,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.unit != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -155,11 +171,13 @@ jobs:
   # regression in the pure modules (the date parsers, the time-zone table, the size arithmetic) was invisible until
   # the 32-bit Android and ARM builds this project ships were tried by hand. With UBSan, so an overflow that only a 32-bit
   # time_t or long can produce fails as the overflow itself, not only when a test happens to check the wrong answer
-  # (unit-tests-sanitized is 64-bit).
+  # (unit-tests-sanitized is 64-bit). At -O1, not Release's -O3: the type widths it is here for do not depend on the
+  # level, unit-tests is the optimised build, and -O3 under UBSan was the slowest build of the four (125-137 s).
   unit-tests-32bit:
     needs: changes
     if: needs.changes.outputs.unit != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -179,7 +197,7 @@ jobs:
 
       - name: Configure
         run: >
-          cmake -S tests -B build-tests-32 -DCMAKE_BUILD_TYPE=Release
+          cmake -S tests -B build-tests-32 -DCMAKE_BUILD_TYPE=Release "-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DNDEBUG"
           "-DCMAKE_CXX_FLAGS=-m32 -fsanitize=undefined,float-cast-overflow,float-divide-by-zero -fno-sanitize-recover=all -I/tmp/curl32/root/usr/include/i386-linux-gnu"
           "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=undefined,float-cast-overflow,float-divide-by-zero"
           -DCURL_INCLUDE_DIR=/tmp/curl32/root/usr/include
@@ -206,6 +224,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.unit != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -249,10 +268,12 @@ jobs:
       - name: Install build dependencies
         run: sh tools/ci_apt_install.sh cmake build-essential libcurl4-openssl-dev
 
+      # -O0: the build was most of this job, and it compiles in about two thirds of the CPU time at -O1 (2026-11-28,
+      # 345 -> 222 CPU-s); the instrumented run is a few seconds slower.
       - name: Configure (ThreadSanitizer)
         run: |
           cmake -S tests -B build-tests-tsan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_POSITION_INDEPENDENT_CODE=OFF \
-            -DCMAKE_CXX_FLAGS="-O1 -g -fsanitize=thread -fno-pie -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-O0 -g -fsanitize=thread -fno-pie -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread -no-pie"
 
       - name: Build
@@ -302,7 +323,12 @@ jobs:
           git init -q kodi-source
           git -C kodi-source remote add origin https://github.com/xbmc/xbmc
           git -C kodi-source sparse-checkout set xbmc/addons/kodi-dev-kit/include
-          git -C kodi-source fetch -q --depth 1 --filter=blob:none origin "$KODI_COMMIT"
+          # Tried three times: the low-speed limit above turns a stalled transfer into a failure, worth one retry.
+          for attempt in 1 2 3; do
+            git -C kodi-source fetch -q --depth 1 --filter=blob:none origin "$KODI_COMMIT" && break
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "Kodi fetch failed (attempt $attempt of 3), retrying"; sleep 10
+          done
           git -C kodi-source checkout -q FETCH_HEAD
 
       - name: Fetch the header-only dependencies (nlohmann-json, pugixml)
@@ -320,6 +346,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.addon != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Check out addon source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -333,7 +360,12 @@ jobs:
         run: |
           git init -q kodi-source
           git -C kodi-source remote add origin https://github.com/xbmc/xbmc
-          git -C kodi-source fetch -q --depth 1 origin "$KODI_COMMIT"
+          # Tried three times: the low-speed limit above turns a stalled transfer into a failure, worth one retry.
+          for attempt in 1 2 3; do
+            git -C kodi-source fetch -q --depth 1 origin "$KODI_COMMIT" && break
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "Kodi fetch failed (attempt $attempt of 3), retrying"; sleep 10
+          done
           git -C kodi-source checkout -q FETCH_HEAD
 
       - name: Install build dependencies (Linux)
@@ -396,6 +428,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.plugins != 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Check out repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -426,6 +459,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.addon != 'false' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       # Before any clone: nlohmann-json's clone, whose deep test-report names under this addon's build directory passed
       # Windows' 260-character MAX_PATH ("Filename too long"; docs/BUILDING.md), is an archive without them since
@@ -447,8 +481,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           git -C kodi-source remote add origin https://github.com/xbmc/xbmc
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          git -C kodi-source fetch -q --depth 1 origin $env:KODI_COMMIT
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          for ($attempt = 1; ; $attempt++) {
+            git -C kodi-source fetch -q --depth 1 origin $env:KODI_COMMIT
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -ge 3) { exit 1 }
+            Write-Host "Kodi fetch failed (attempt $attempt of 3), retrying"
+            Start-Sleep -Seconds 10
+          }
           git -C kodi-source checkout -q FETCH_HEAD
           if ($LASTEXITCODE -ne 0) { exit 1 }
 

@@ -20,8 +20,10 @@ DEPS=$ROOT/build-tests/_deps
 PVR_API=$(sed -n 's/^#define ADDON_INSTANCE_VERSION_PVR  *"\([0-9]*\)\..*/\1/p' "$KI/kodi/versions.h")
 [ "${PVR_API:-0}" -ge 9 ] || { echo "$KI has PVR API ${PVR_API:-?}.x (Kodi 21 or older); Piers needs Kodi 22's (9.x): set KODI_INCLUDE"; exit 1; }
 [ -d "$DEPS/json-src" ] || { echo "run: cmake -S tests -B build-tests   (fetches nlohmann-json and pugixml)"; exit 1; }
+# asan at -O0: CI's glue-harness job builds it, and -O1 took about twice as long (2026-11-28: 52 -> 24 s on 8 cores,
+# PVRDispatcharr.cpp alone 38 -> 17 s) with the scenarios' results unchanged.
 case $V in
-  asan) FLAGS=(-O1 -g "-fsanitize=address,undefined" -fno-omit-frame-pointer) ;;
+  asan) FLAGS=(-O0 -g "-fsanitize=address,undefined" -fno-omit-frame-pointer) ;;
   tsan) FLAGS=(-O1 -g -fsanitize=thread -fno-pie -no-pie -fno-omit-frame-pointer) ;;
   plain) FLAGS=(-O1 -g) ;;
   *) echo "variant must be asan, tsan or plain"; exit 1 ;;
