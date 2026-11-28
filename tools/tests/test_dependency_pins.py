@@ -7,8 +7,8 @@ check", all closed 2026-10-02):
 - every `uses:` in .github/workflows is `@<40-hex commit SHA>` (a trailing
   `# vX.Y.Z` comment says which release it is; both are moved together by hand);
 - every FetchContent `GIT_TAG` in the two CMakeLists.txt is a 40-hex commit SHA, and every declaration is pinned
-  either that way or by a `URL` with a SHA256 `URL_HASH` (the test suite's nlohmann-json, 2026-11-27, is the release
-  archive of the same version the addon clones);
+  either that way or by a `URL` with a SHA256 `URL_HASH` (nlohmann-json, since 2026-11-27/28, in both files, which
+  must name the same archive and hash);
 - the Kodi tree the build jobs compile against is a full commit SHA (`KODI_COMMIT`), and no job clones it by branch
   (docs/OPEN_ITEMS.md, "Kodi is cloned from a moving branch in the release builds", closed 2026-10-06);
 - the Windows prebuilt archives are fetched with a SHA256 pinned next to each
@@ -97,16 +97,16 @@ def test_every_fetchcontent_declaration_is_pinned_by_a_commit_or_a_hash():
     assert not unpinned, "FetchContent declarations without exactly one immutable pin:\n" + "\n".join(unpinned)
 
 
-def test_the_test_suites_json_archive_is_the_version_the_addon_clones():
-    addon = _declarations(CMAKE_FILES[0])["json"]
-    suite = _declarations(CMAKE_FILES[1])["json"]
-    addon_version = re.search(r"GIT_TAG\s+[0-9a-f]{40}\s+#\s*(v[\d.]+)", addon)
-    suite_version = re.search(
-        r"URL\s+https://github\.com/nlohmann/json/releases/download/(v[\d.]+)/json\.tar\.xz", suite
-    )
-    assert addon_version and suite_version, "the json declarations changed shape; update this check"
-    # The archive's hash was taken for this version: moving one without the other fails here, not at configure time.
-    assert suite_version.group(1) == addon_version.group(1)
+def test_the_addon_and_the_test_suite_fetch_the_same_json_archive():
+    pins = []
+    for cmake_file in CMAKE_FILES:
+        body = _declarations(cmake_file)["json"]
+        url = re.search(r"\bURL\s+(\S+)", body)
+        digest = re.search(r"\bURL_HASH\s+(SHA256=[0-9a-f]{64})\b", body)
+        assert url and digest, f"{cmake_file.relative_to(REPO_ROOT)}: json is not a hash-pinned archive"
+        pins.append((url.group(1), digest.group(1)))
+    # Moving one copy without the other would test the addon against a different json than it ships with.
+    assert pins[0] == pins[1], pins
 
 
 def test_windows_archives_are_hash_pinned_and_buildmd_matches():

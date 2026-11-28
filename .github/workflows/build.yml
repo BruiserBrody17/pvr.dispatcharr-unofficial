@@ -426,8 +426,9 @@ jobs:
     if: needs.changes.outputs.addon != 'false' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-latest
     steps:
-      # Before any clone, including FetchContent's of nlohmann-json, whose deep test-report names under this addon's
-      # build directory pass Windows' 260-character MAX_PATH ("Filename too long"; docs/BUILDING.md).
+      # Before any clone: nlohmann-json's clone, whose deep test-report names under this addon's build directory passed
+      # Windows' 260-character MAX_PATH ("Filename too long"; docs/BUILDING.md), is an archive without them since
+      # 2026-11-28, and this stays for the clones that remain.
       - name: Enable git long paths (Windows MAX_PATH workaround)
         run: git config --system core.longpaths true
 

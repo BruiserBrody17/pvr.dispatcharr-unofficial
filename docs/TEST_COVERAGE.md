@@ -3771,6 +3771,10 @@ clone (`tests/CMakeLists.txt`; the 314 MB repository took ~21 s of every configu
 `FetchContent_Declare` in the two CMakeLists.txt has exactly one immutable pin, a commit `GIT_TAG` or a `URL` with a
 SHA256, and the archive's version is the one the addon's `GIT_TAG` names. Checked on altered copies: a dropped or short
 hash, both pins at once and a moved version each fail the check meant for them.
+2026-11-28: the addon's own `CMakeLists.txt` fetches the same archive (about 20 s off each platform build, and the
+Windows build no longer clones the test files whose long names once passed `MAX_PATH`); fetched, hash-checked and
+built with the system, Android and CoreELEC toolchains' CMake for both Kodi versions. The version check became: both
+files' json declarations name the same URL and hash, so the test suite cannot drift from what the addon ships with.
 
 `tools/tests/test_items_counts.py` (added 2026-11-20): `docs/OPEN_ITEMS.md`'s "Status at a glance" headline and
 per-section table against the `####` entries actually under each section of `OPEN_ITEMS.md` and `CLOSED_ITEMS.md`.

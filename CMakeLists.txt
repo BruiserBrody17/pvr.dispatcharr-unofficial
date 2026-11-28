@@ -38,10 +38,18 @@ include(FetchContent)
 
 # Header-only JSON library (vendored at configure time, not committed to
 # this repo, to avoid bundling/redistributing third-party source).
+#
+# The release's own source archive, not a clone (2026-11-28): the json repository is 314 MB with its test data, about
+# 21 s of every configure, and those test files' long names are what broke the Windows build past MAX_PATH
+# (docs/BUILDING.md). It is the v3.11.3 tag (commit 9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03) less upstream's CI and
+# test helpers, which a non-top-level build never reads; include/, single_include/ and CMakeLists.txt are byte-identical
+# to that commit. The hash pins it as the SHA pinned the clone. Fetched, hash-checked and built with the system,
+# Android (Kodi 21 and 22) and CoreELEC (Kodi 21 and 22) toolchains' CMake, 3.26 to 4.4.
 FetchContent_Declare(
   json
-  GIT_REPOSITORY https://github.com/nlohmann/json.git
-  GIT_TAG        9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03 # v3.11.3
+  URL      https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
+  URL_HASH SHA256=d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_MakeAvailable(json)
 

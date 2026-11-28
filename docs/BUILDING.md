@@ -178,6 +178,10 @@ this project's own `kodi-win-work` example workspace was only 7
 characters under the limit for this exact file even before accounting
 for the rename, so treat this as something to fix once globally on any
 Windows build machine, not just a CI-specific patch.
+Since 2026-11-28 nlohmann-json comes from its release archive, which
+leaves out those test files, so that clone no longer exists; the
+setting stays, as cheap insurance for the clones that remain (Kodi,
+pugixml) and for an older tag built by hand.
 
 1. Clone Kodi and this addon exactly as in steps 1-2 above (Omega branch,
    this repo checked out under `addons/pvr.dispatcharr-unofficial`), and register the
