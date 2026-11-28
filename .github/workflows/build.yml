@@ -278,8 +278,8 @@ jobs:
 
   # The by-hand harness of tests/glue/ as a job (docs/CLOSED_ITEMS.md, "The glue harness now runs in CI"): the real
   # DispatcharrClient.cpp and PVRDispatcharr.cpp compiled against Kodi's dev-kit headers with the Kodi runtime stubbed,
-  # driven against a fake Dispatcharr under ASan + UBSan (tests/glue/ci.sh lists the scenarios, about five minutes,
-  # four at a time).
+  # driven against a fake Dispatcharr under ASan + UBSan (tests/glue/ci.sh lists the scenarios, about two minutes,
+  # sixteen at a time).
   # Only the dev-kit headers of the pinned Kodi commit are fetched (a sparse, blob-filtered fetch of a few MB), not the
   # tree the build jobs compile. The TSan variant, the plugin integration run and the longer fault matrices stay by hand.
   glue-harness:
