@@ -51,9 +51,12 @@ PLUGINS_RELEVANT = re.compile(r"^(dispatcharr-plugin/|" + _ALWAYS + ")")
 
 # What the four Catch2 jobs read: tests/CMakeLists.txt is a standalone project that compiles tests/*.cpp and the pure
 # modules of src/ and fetches its header-only dependencies itself; no test opens a file elsewhere in the repository.
-# All of tests/, glue included, to keep the list simple: a glue-only push rarely comes alone. Plus the shard runner
-# three of the jobs run the binary through.
-UNIT_RELEVANT = re.compile(r"^(src/|tests/|tools/run_catch2_shards\.py$|" + _ALWAYS + ")")
+# Plus the shard runner three of the jobs run the binary through. Less the files the suite never compiles or includes,
+# directly or through another header: the two Kodi-facing classes, the addon's entry point and the glue harness (14 of
+# the 74 commits since 2026-10-20 that ran the four jobs changed only those; test_ci_build_needed.py computes what the
+# suite reads from tests/CMakeLists.txt and the includes, and fails if one of these becomes part of it).
+UNIT_UNREAD = r"src/(DispatcharrClient|PVRDispatcharr)\.(cpp|h)$|src/addon\.cpp$|tests/glue/"
+UNIT_RELEVANT = re.compile(r"^(?!" + UNIT_UNREAD + r")(src/|tests/|tools/run_catch2_shards\.py$|" + _ALWAYS + ")")
 
 JOB_GROUPS = (
     ("addon", ADDON_RELEVANT),

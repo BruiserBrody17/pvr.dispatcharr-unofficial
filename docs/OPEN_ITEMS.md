@@ -286,7 +286,10 @@ day (`TEST_COVERAGE.md`, the 2026-11-28 entry under `tools/tests/`): time limits
 and TSan builds at `-O0`, the 32-bit suite at `-O1`, pytest on every core and ffmpeg only for plugin changes. The first full run after it took 6.7 minutes (about 7.8 before), with 777 s of Linux work against about 900; `glue-harness`, still waiting for one of two slots, ended it. With three Linux jobs at a time a run still took 6.7 minutes, now ended by `build-windows`: each Linux job slowed beside two others (`unit-tests-tsan` 103 -> 179 s), so their work grew to about 990 s. `CL=/MP` then took the Windows build step from 284 to 143 s (job about 390 -> 224 s; the DLL differed only in its link timestamp), and a run to 6.3 minutes, ended by `glue-harness` again, which starts last because it becomes ready after the unit jobs. Still open, each measured but not done: a sparse Kodi checkout in
 both build jobs (2,086 of 10,362 files; a local Linux build's `.so` hashed identical; 15-25 s on Windows); pugixml as a
 hash-pinned release archive like json (5-20 s of the Windows configure; changes how the shipped source is fetched, so
-it needs json's byte-identity check); a job image with the apt packages baked in (about 100 s of Linux work a run and
-the mirror's stalls, but it fixes the toolchain that builds the Linux zip); and narrowing the `unit` gate to skip
-changes only to `PVRDispatcharr*`, `DispatcharrClient*`, `addon.cpp` or `tests/glue/`, which the Catch2 build never
-compiles (about one code push in five; needs a test that keeps them out of it).
+it needs json's byte-identity check); and a job image with the apt packages baked in. That one was looked at again the same day and left: the
+compiler is already fixed (the runner keeps the image it first pulled, so every job builds with the same GCC 13.3.0;
+only cmake, the libcurl headers and the 32-bit and ffmpeg packages come from the mirror), the apt steps take about 7 s
+each at the median (about 80 s of Linux work a full run, 25-30 s of its length on three slots), and the long stalls it
+would have removed are now cut short by apt's 30 s timeout. It is worth doing if mirror stalls come back despite that,
+at the cost of a Dockerfile, an image built on the runner and a `container:` line on seven jobs. The `unit` gate was
+narrowed the same day (`TEST_COVERAGE.md`).
