@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**9 open, 472 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**23 open, 472 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -17,6 +17,8 @@ confirmed. The open ones came from:
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
+- Fourteen from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
+  addon or plugins): thirteen proposals and one data race in the glue harness's driver.
 
 Nothing is left from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s
 code (its entries all fixed and ported here by 2026-11-26, and its one lead, the file server's HTTP/1.0, closed without
@@ -38,14 +40,14 @@ either.
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 2 |
-| Open: Fix known, not yet done | 0 |
+| Open: Fix known, not yet done | 1 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 0 |
 | Open: Release, CI and manual testing | 0 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 0 |
+| Open: Refactoring and optimization | 13 |
 | Closed (in CLOSED_ITEMS.md): Fixed | 416 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
@@ -117,7 +119,15 @@ own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparin
 
 ### Fix known, not yet done
 
-None open.
+#### The glue stream driver reads the first available byte offset without the client's state lock
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; LOW, test harness only.** The chaos
+seeker in `tests/glue/stream_driver.cpp` calls `cl.FirstAvailableLiveByteOffset()`, which walks
+`m_liveTimeshiftStream.segments` and is documented as needing `m_liveStateMutex` held, a private member no outside
+caller can take. A manifest refresh on another thread appends to and prunes that list, so the call is a data race in
+the harness (not in the addon, whose two callers hold the lock). Not run under the glue harness's TSan build. Fix: make
+the method private and give the driver a locked accessor (see the DispatcharrClient tidy entry under "Refactoring and
+optimization").
 
 ### Architectural / concurrency
 
@@ -256,11 +266,187 @@ None open.
 Proposals, not bugs, from the 2026-11-22 refactoring and optimization sweep: five read-only reviews by area
 (DispatcharrClient; PVRDispatcharr and WebSocketClient; the other `src/` modules and the Catch2 suite;
 `timeshift_buffer`; `recording_edl`, `tools/`, the glue harness's scaffolding, CI and the addon metadata), each
-proposal checked against the code before it was filed. None open: the entries are all fixed, and the one lead (the
-file server's HTTP/1.0) was closed without a change after a capture (`CLOSED_ITEMS.md`). Measurements are from
+proposal checked against the code before it was filed. None of its entries is open: all were fixed, and the one lead
+(the file server's HTTP/1.0) was closed without a change after a capture (`CLOSED_ITEMS.md`). Measurements are from
 out-of-tree builds on one Linux machine. Considered and rejected there: a pool of reused curl handles for short requests (a free list of easy handles each
 keeping its own connection cache, outside the shared cache that crashed: 0.15 ms saved per request on loopback, medium
 risk for a gain that matters only over HTTPS or a WAN), coalescing the plugin's heartbeat writes (idle handling's
 incident history), splitting `timeshift_buffer/plugin.py` into several files (the loader allows it, but about 800 test
 monkeypatches target the one module and every Omega port would conflict) and trimming comment history wholesale.
 
+The entries below are from the 2026-11-28 refactoring and optimization sweep: five more read-only reviews over the same
+areas (CI left out, after the two CI speed sweeps), told not to repeat the 2026-11-22 sweep, each proposal checked
+against the code before it was filed. None is a bug. Measurements are from out-of-tree builds and micro-benchmarks on
+one x86 Linux machine (g++ -O2, Python 3.12); nothing was measured on an ARM box. "Untested side" means the code is
+outside the unit-tested boundary (`CLAUDE.md`), so the change needs the reviewer, a live check and a go-ahead.
+
+#### The addon re-parses an unchanged live manifest on every poll
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; optimization, measured; untested side.**
+In Server-side mode `RefreshLiveManifest()` downloads the route's whole manifest, parses it into a JSON DOM, scans every
+entry twice under `m_liveStateMutex` (`ParseNewLiveManifestSegments()`, `OldestLiveManifestSequence()`) and frees it,
+two to three times a second, paused included. The plugin answers byte-identically until its playlist changes (the
+segment JSON is cached per `_SegmentList`; the rest is the sequence, totals and `ended`), so with 2 s segments about
+five polls in six apply nothing new. Parse, scans and free per poll: 0.13 ms at 60 segments, 3.6 ms at 1,800 (the
+defaults' full buffer, 253 KiB), 16.4 ms at 7,200 (the cap, 1 MiB); about 11 ms of CPU a second at the defaults. A
+compare of two equal 253 KiB bodies is about 32 us. Proposal: keep the last successfully applied route body in
+`LiveTimeshiftStreamState` (cleared with it), and when a fetched body equals it, do the keep-alive stamps as now and
+return without parsing; store it only after a successful apply, so an error answer is always parsed; split
+`FetchLiveManifestRoute()` into the transfer and the wrap. It rests on a re-apply of the same manifest being a no-op
+(same base URL, port and route; only higher sequences appended; `ended` and the oldest sequence only move one way;
+`PruneRolledOffLiveSegments()` idempotent), which the review should try to break. The plugin can still send a new body
+with no playlist change, when its re-stat of the newest segment finds a new size; a byte compare stays correct then.
+Tests: a Catch2 case for the extracted "same body as last applied" decision, and a glue scenario (unchanged manifest for
+several polls, then a new segment, the read carries on).
+
+#### The live manifest carries two per-segment fields no client reads, in non-compact JSON
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; wire size, measured; tested side.** Each
+entry of `timeshift_buffer`'s manifest carries `byte_offset` and `time_offset_ms` (`_manifest_offsets()`), but the
+addon reads only `sequence`, `filename`, `byte_size` and `duration_ms` plus the top-level `ended`
+(`LiveManifestParser.cpp`), on both branches; the glue fake does not emit them and neither the plugin's README nor
+`TIMESHIFT.md` documents them. Dropping them (keeping `total_bytes`/`total_duration_ms`) and serializing with
+`separators=(",", ":")`: 259 KiB to 151 KiB at 1,800 segments, 1,042 to 605 KiB at 7,200 (compact alone is 8%). The
+plugin's `json.dumps` per playlist change goes from 1.97 to 1.17 ms, and the addon parses about 42% less per poll. A
+wire change, of two undocumented fields; it could ride in the unreleased 0.8.20. Work: five test sites assert the
+offsets, `TEST_COVERAGE.md` cites `_manifest_offsets` twice, the `_get_live_manifest` docstring's byte-addressable
+paragraphs, the manifest cache's size comment (re-measure) and `CHANGELOG.md`.
+
+#### The plugin re-encodes the whole manifest body on every poll
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; optimization, measured; tested side.**
+`_encode_manifest_answer()` keeps the list's JSON as a `str`, so every poll builds `head + encoded + "}"` and then
+`.encode("utf-8")`s 259 KiB to 1 MB. Since the 0.8.20 manifest cache that is most of a warm poll's in-process time.
+Keeping `_SegmentList.encoded` as bytes and joining bytes: 174 to 7 us at 1,800 segments, 862 to 29 us at 7,200, with a
+byte-identical body. A few lines; best in the same change as the entry above.
+
+#### An unchanged live manifest is still sent in full
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; design decision, computed (not
+captured).** The 2026-11-24 manifest-cache entry (`CLOSED_ITEMS.md`) left an ETag/304 answer out because both sides
+would change, without a rate. At the roughly three polls a second the 2026-11-26 capture counted at the live edge, a
+full default buffer's body is about 6.4 Mbit/s of JSON per viewer, 25.6 at the cap (3.7 and 14.9 after the field drop
+above); the capture itself ran two minutes in, with a body of about 9 KiB. Two shapes: `If-None-Match` and a 304 with
+no body after the same side effects (heartbeat, stream-switch follow), which needs no version negotiation since an old
+peer ignores the header; or a `since=<sequence>` query answered with only newer entries plus an explicit oldest
+sequence (the client must then read that field, not compute it from a filtered list, or it prunes the whole buffer).
+Harmless on a wired LAN; it matters for a client on Wi-Fi or a WAN with a long buffer. Both sides and both branches
+change, with live checks; the parse skip above takes most of the addon's CPU share first.
+
+#### The XMLTV parse leaves each channel's programme vector with spare capacity
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; memory, measured; tested side.**
+`XmlTvParser::Parse()` appends each programme to its channel's `std::vector<EpgEntry>` (352 bytes an entry on 64-bit),
+which grows by doubling, and `EnsureEpgLoaded()` swaps the result in whole, so the spare capacity stays for the guide's
+lifetime: 63,104 slots for 45,103 entries in a synthetic guide. Counting programmes per channel first and reserving
+exactly: retained 35.0 to 28.9 MB (45k entries) and 265 to 210 MB (327k), peak lower by 6 and 55 MB, parse 4% slower; a
+`shrink_to_fit` call after the loop gives the same retained size but no peak gain. Trap, confirmed: reserving every
+counted channel up front creates an empty key for a channel whose programmes are all skipped, which the existing "Skips
+a programme with an unparseable start/stop time" case catches; keep the counts in a side map and reserve on a channel's
+first insert. Test: capacity equals size for every channel after a parse with valid and skipped programmes.
+
+#### `EpgEntry` is 352 bytes, most of it inline strings few programmes use
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; memory, measured; optional.** After the
+entry above the structs are about half of a large guide's memory. Step 1: drop `channelXmltvId`, which duplicates the
+map key (rejected on 2026-11-22 without a number: 10 MB at 327k entries, 1.4 MB at 45k), 352 to 320 bytes. Step 2:
+move `iconPath`, `cast`, `director` and `writer` to a side struct allocated only when one is set, 320 to 200 bytes.
+327k entries: 210 to 200 to 176 MB. Data-dependent: the synthetic guide had icons on 30% of entries and no
+credits, so a guide with credits on most would gain little. Touches the parser, one consumer block in
+`PVRDispatcharr.cpp` (untested side) and about 50 test references; worth it only for large guides on memory-constrained
+devices.
+
+#### Dead and duplicated code left after earlier changes
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; dead code, each checked with a grep of
+`src/`, `tests/glue/` and `tools/`; tested side.**
+- `ReceiveTextMessage()`'s masked-frame branch (reading the mask key, `UnmaskPayload()`) cannot run:
+  `IsValidServerFrame()` refuses every masked frame first. Delete the branch and the `maskKey` local; `UnmaskPayload()`
+  is then used only by its own three tests (delete it or keep it; `CLOSED_ITEMS.md` cites it).
+- `WriteCallback()` (`CurlCallbacks`), the unbounded sink: every caller moved to `BoundedWriteCallback()`, only two test
+  cases use it, and removing it removes the one way back to an unbounded body. Comments and docs that cite it need
+  rewording (`check_doc_refs.py` lists them).
+- `FormatChannelNumberKey()` (`ChannelNumber`): tests only; a comment in `test_channel_renumbering.cpp` still says
+  `GetEPGForChannel()` uses it.
+- `PortableTimeGmSaturating()` (`TimeUtil.h`), a one-line alias of `SaturatingTimeGm()`; `LowerAscii()`
+  (`SeriesRuleTextMatch.cpp`), a private copy of `StringUtil`'s `ToLower()`.
+- `tools/build_kodi_repo.py`'s `asset_platform`: no caller anywhere.
+
+About 60 lines of source and 25 of tests.
+
+#### Two drift guards are missing from the cross-file checks
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; tests only.**
+`test_settings_ids_sync.py` checks that every `settings.xml` label has a `strings.po` entry, but not the reverse; both
+sweeps checked for unused ids by hand (109 defined, 109 used today; `src/` uses no localized string ids, which the test
+should say). `test_version_sync.py` pins each plugin's `plugin.json` `version` to its `Plugin` class, but not `name`,
+`description`, `author` or `help_url`, which are duplicated by hand and match today; `plugin.json` is the import preview
+a user sees before trusting the plugin. Read the class body with `ast.literal_eval`, as the version check avoids
+importing the plugin.
+
+#### The live open probes the file server it has just heard from
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; one round trip; untested side.**
+`OpenLiveTimeshiftStream()` sends a HEAD (`ProbeTimeshiftFileServer()`) after the first manifest to check the file
+server's port is reachable, but with plugin 0.8.19 or later that manifest normally came from the file server's own
+route, so the port has just answered. The comment above the probe still says the manifest "came back through
+Dispatcharr's own port". Skip the probe when the route answered during this open, keep it on the action fallback, and
+correct the comment. One HEAD and one connection fewer per Server-side channel open.
+
+#### DispatcharrClient: finish the curl RAII conversion and narrow its public surface
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; structural; untested side.**
+- `CurlEasyHandle` and `CurlHeaderList` are used only by `Head()` and `SendTimeshiftHeartbeat()`. Seven one-shot sites
+  on `Piers` still pair init and cleanup by hand (`Request()`, `GetXmlTvGuide()`, the warm hold,
+  `FetchRawInProgressPlaylist()`, `ProbeSegmentByteSize()`, `OpenRecordingStream()`, `FetchLiveManifestRoute()`; six
+  here, with no warm hold), and the in-progress read frees its header list on two separate paths. Use the holders there
+  and `CurlHeaderList` at the three persistent-handle reads.
+- The bounded-fetch failure text ("ran out of memory" / "exceeded the N MiB limit" / curl's error) is written out three
+  times: a pure `DescribeBoundedFetchFailure` function beside `BoundedStringSink`, with a Catch2 case. The messages must
+  stay word for word (grep `docs/`).
+- `InvalidateAccessTokenIfCurrent()`, `LiveTimeshiftAccessToken()` and `SendTimeshiftHeartbeat()` (and `Piers`'
+  warm-hold release) are public with no caller outside the class; `FirstAvailableLiveByteOffset()` is public but needs
+  the private `m_liveStateMutex` (the glue driver's unlocked call, under "Fix known").
+
+About 25 lines fewer and no early return that can leak a handle or a list.
+
+#### PVRDispatcharr: the per-kind timer methods keep an early-return shape most cannot use
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; structural; untested side.** A follow-up to
+the 2026-11-26 move-only `UpdateTimer` split.
+- Eight of the nine per-kind methods return `std::optional<PVR_ERROR>` but always `std::nullopt`; only
+  `UpdateOneTimeTimer()` answers early. They can return `bool` (today's `ok`), and `AddTimer()`/`DeleteTimer()` lose an
+  unreachable `if (early)` and the uninitialised `bool ok;` each override declares.
+- Carried over from the 2026-11-22 sweep's split: the channel lookup plus `ResolveSeriesRuleTvgId()` is written twice,
+  `ShouldReplaceSeriesRuleOnEdit()` is evaluated twice with the same arguments in `UpdateSeriesTimer()`, and three
+  locals copy fields of a rule that is itself copied whole.
+- Optional: the series-rule edit and delete decision ladders (`UpdateSeriesTimer()`, `DeleteSeriesTimer()`) compose
+  tested predicates inline; `DecideSeriesRuleDelete`/`PlanSeriesRuleEdit` functions in `TimerIdentity.h`, beside
+  `DecideDeleteTimerAction()`, would give the order Catch2 tables. The glue `functional` scenarios already cover the
+  cases, and each refusal's notification text must map over exactly.
+
+About 25 lines; no speed change.
+
+#### `GetStreamTimes()` builds the live buffer's times from four separately locked calls
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; consistency; untested side; low value.**
+`IsLiveTimeshiftStreamOpen()`, `GetLiveTimeshiftStreamWallClockAnchor()`, `GetLiveTimeshiftStreamBeginMs()` and
+`GetLiveTimeshiftStreamDurationMs()` each lock on their own, the last after polling the manifest, so `PTSBegin` can lag
+one poll behind `PTSEnd`, and a stream closing between the calls gives a real anchor with zero begin and end and
+`NO_ERROR`. One `GetLiveTimeshiftStreamTimes` call that polls once and fills all three under one lock, like
+`Piers`' recorded-stream times lookup. No symptom found; needs a Server-side seek-bar live check.
+
+#### Small leftovers to fold into a later change, not worth a change alone
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; low value.**
+- `recording_edl`'s `_prune_empty_directories()` walks with `rglob("*")` and descends into dotted staging directories,
+  and `_count_ts_segments()` stats every file: a `scandir` walk that prunes dot directories is about 10x faster
+  (0.63 to 0.07 s for a 3,000-recording tree with two 10,000-segment staging dirs; 40,000 segments 0.35 to 0.02 s), but
+  linear and sub-second on local disk, on the destructive path, and it needs a version bump. Edge to pin: a symlink to
+  an empty directory is an `rmdir` error today and would be skipped silently with `follow_symlinks=False`.
+- `ci_build_needed.decide()` has no production caller; `main()` inlines the same expression, so ten test assertions go
+  through a copy. A shared `group_needed` helper (keeping "unclear builds everything" pinned).
+- `timeshift_buffer`'s `attach` and `drop_viewer` closures are the last viewer-list mutations not extracted as pure
+  functions; trap: clear the stop mark before `_apply_heartbeat()`.
+- `tests/glue/README.md` says the fake's knobs are documented at the top of `fake_dispatcharr.py`; the header covers 3
+  of 63, and 12 are by-hand fault inputs no script uses. Reword the sentence or add a one-line-per-knob table.
