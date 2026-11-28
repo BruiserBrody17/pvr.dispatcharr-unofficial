@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`8f1143f`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`057d0a7`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -297,6 +297,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `7bb584b` | `8d84269` (`git cherry-pick -x`; the `ip_cache_diverge` sentence dropped and this branch's glue figures added in `TEST_COVERAGE.md`) | The docs for the CI download limits and lower `-O` levels |
 | `7759f7f` | `074c649` (`git cherry-pick -x`, without [skip ci]; applied cleanly, fast-forwarded; `build-windows` 193 s in its CI run) | `CL=/MP` in the Windows build step, and the hung-shard test at 0.5 s with a bound that catches per-shard deadlines |
 | `8f1143f` | `7625918` (`git cherry-pick -x`; applied cleanly) | The docs for `CL=/MP` and the three-slot runner's timings |
+| `057d0a7` | `f8bc17e` (`git cherry-pick -x`, without [skip ci]; applied cleanly, `TEST_COVERAGE.md`'s replay counts swapped for this branch; fast-forwarded) | The `unit` group skips the files the Catch2 suite never reads, with a test that computes what it reads |
 
 ## Dependencies that differ by Kodi release
 
