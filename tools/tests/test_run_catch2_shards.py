@@ -71,10 +71,12 @@ def test_a_failing_shard_fails_the_run_and_prints_its_whole_output(tmp_path):
 
 def test_hung_shards_are_killed_at_one_deadline_and_fail_the_run(tmp_path):
     started = time.monotonic()
-    rc, text = _run(_fake(tmp_path, hang=[1, 2, 3]), timeout=2)
+    rc, text = _run(_fake(tmp_path, hang=[1, 2, 3]), timeout=0.5)
     assert rc == 1
-    assert all(f"shard {i} failed (killed after 2 s)" in text for i in (1, 2, 3))
-    assert time.monotonic() - started < 10  # not 2 s per hung shard in turn
+    assert all(f"shard {i} failed (killed after 0.5 s)" in text for i in (1, 2, 3))
+    # One deadline for all three: in turn they would take at least 1.5 s (with 2 s and a 10 s bound, as this test had,
+    # killing them one after another still passed).
+    assert time.monotonic() - started < 1.5
 
 
 def test_a_binary_that_cannot_start_fails_loudly(tmp_path):

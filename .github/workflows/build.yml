@@ -552,8 +552,13 @@ jobs:
           # and having both declare a target of the same name is a hard configure error.
           Remove-Item "$prebuilt/curl.txt", "$prebuilt/openssl.txt", "$prebuilt/zlib.txt"
 
+      # CL=/MP: MSVC compiles the files of each cl.exe call side by side, one per core, instead of one at a time (the
+      # addon's 48 sources took about 190 s); the objects are the same either way. Read from the environment by every
+      # cl.exe this step starts, so the addon's own build files stay untouched.
       - name: Build addon (CMake, MSVC)
         shell: pwsh
+        env:
+          CL: /MP
         run: |
           # The job runs directly on a machine that keeps its temp directory between runs, and CPack leaves its zip
           # there (see "Collect built zip"): clear what an earlier build left, or the collect step below could pick a
