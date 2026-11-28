@@ -3827,6 +3827,12 @@ file, if the files the workflows install are not exactly `tools/requirements-lin
 `dispatcharr-plugin/requirements-dev.txt`, or if a line in either is not `name==version`. The lint tools' versions had
 been written into `build.yml` alone, and a dev workspace pinned its own copy by hand; the file is now the one place
 (checked by putting the old inline pin back: two of the three tests failed).
+2026-11-27: the test suite's nlohmann-json is the v3.11.3 release's `json.tar.xz` with a SHA256 `URL_HASH` instead of a
+clone (`tests/CMakeLists.txt`; the 314 MB repository took ~21 s of every configure, five CI jobs, the archive 0.6 s; its
+`include/`, `single_include/` and `CMakeLists.txt` are byte-identical to the pinned commit). Two new checks: every
+`FetchContent_Declare` in the two CMakeLists.txt has exactly one immutable pin, a commit `GIT_TAG` or a `URL` with a
+SHA256, and the archive's version is the one the addon's `GIT_TAG` names. Checked on altered copies: a dropped or short
+hash, both pins at once and a moved version each fail the check meant for them.
 
 `tools/tests/test_items_counts.py` (added 2026-11-20): `docs/OPEN_ITEMS.md`'s "Status at a glance" headline and
 per-section table against the `####` entries actually under each section of `OPEN_ITEMS.md` and `CLOSED_ITEMS.md`.

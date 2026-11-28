@@ -42,10 +42,16 @@ FetchContent_Declare(
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(pugixml)
 
+# The release's own source archive, not a clone: the json repository is 314 MB with its test data, and cloning it was
+# ~21 s of every configure here (five CI jobs; 2026-11-27), the archive 0.6 s. It is the v3.11.3 tag (commit 9cca280,
+# the main CMakeLists.txt's GIT_TAG) less the upstream CI and test helpers, which a non-top-level build never reads:
+# include/, single_include/ and CMakeLists.txt are byte-identical to that commit. The hash pins it as the SHA pins a
+# clone (tools/tests/test_dependency_pins.py checks both).
 FetchContent_Declare(
   json
-  GIT_REPOSITORY https://github.com/nlohmann/json.git
-  GIT_TAG        9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03 # v3.11.3
+  URL      https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz
+  URL_HASH SHA256=d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 FetchContent_MakeAvailable(json)
 
