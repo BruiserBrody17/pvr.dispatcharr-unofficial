@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**23 open, 472 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**33 open, 472 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -19,6 +19,9 @@ confirmed. The open ones came from:
   giving two overlapping recordings of one programme the same file.
 - Fourteen from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
   addon or plugins): thirteen proposals and one data race in the glue harness's driver.
+- Ten from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
+  every finding checked against the code before it was filed, all LOW; its PVR and Kodi 22 warm-up findings are `Piers`
+  only, and the HEAD change is filed here as the missing 0.34 notes).
 
 Nothing is left from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s
 code (its entries all fixed and ported here by 2026-11-26, and its one lead, the file server's HTTP/1.0, closed without
@@ -40,13 +43,13 @@ either.
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 2 |
-| Open: Fix known, not yet done | 1 |
+| Open: Fix known, not yet done | 7 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 0 |
-| Open: Release, CI and manual testing | 0 |
-| Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
+| Open: Release, CI and manual testing | 1 |
+| Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
 | Open: Known gaps, deliberately deferred | 2 |
-| Open: Tooling (tools/) | 0 |
+| Open: Tooling (tools/) | 2 |
 | Open: Refactoring and optimization | 13 |
 | Closed (in CLOSED_ITEMS.md): Fixed | 416 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
@@ -129,6 +132,86 @@ the harness (not in the addon, whose two callers hold the lock). Not run under t
 the method private and give the driver a locked accessor (see the DispatcharrClient tidy entry under "Refactoring and
 optimization").
 
+#### A 429 from Dispatcharr's failed-API-key limit ends a recording read, and a refused key can trip the limit
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; the classification is unit-testable, the pacing
+needs a glue scenario.** Since 0.33.0 Dispatcharr counts each refused `X-API-Key` against the client IP
+(`apps/accounts/authentication.py` and `throttling.py`, `api_key_auth` at 10/minute, read in the 0.34.1 source). Once
+ten are on record within a minute, every request from that IP that carries an `X-API-Key` answers 429 until the window
+clears, a valid key included, since the limit is checked before the key is looked up; each failure also writes a
+`login_failed` system event. The addon does not know about it. (a) `IsTransientReadFailure()` does not count 429, and
+`ClassifyRecordingReadResponse()`/`ClassifyInProgressSegmentResponse()` class it as permanent, so a recording or
+in-progress read from an affected IP ends with "This recording can't be read from Dispatcharr any more" after about 3 s,
+though the limit lifts within a minute. (b) When the stored key is refused and `ObtainApiKey()` cannot recover it
+because the account's login is refused too (the account deactivated, or the password and key changed together), each
+read sends the stale key once, gets 401 and answers -1, and Kodi retries at once (about 7.8 a second, measured live
+earlier): ten failures in under 2 s, locking out every API-key client behind the same source IP, such as other Kodi
+boxes behind one router. A scratch glue scenario sent 74 refused requests in 3 s; the lockout itself is from the source,
+since the glue fake does not implement the limit. Fix: treat 429 on the `X-API-Key` paths as transient within the
+existing in-call budget; after a 401 whose key recovery failed, do not send the same key again for a short cooldown;
+record the limit in `API_NOTES.md`.
+
+#### `recording_edl` 0.2.4's sidecar scrub can delete a new recording's EDL
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; unit-testable.** 0.2.4 made
+`_scrub_orphaned_recording_sidecars()` list each directory once and judge every sidecar from that listing (the closed
+entry "`recording_edl`'s orphaned-sidecar scrub re-lists the directory for every sidecar"), but it now removes the
+orphans only after walking the whole root and re-checks nothing but `path.is_file()`; 0.2.3 listed the sidecar's
+directory again just before each removal. When a deleted recording left `S01E05.edl` and a new recording of the same
+episode reuses the name, the walk can list the directory before the new `.mkv` exists (it appears only at the
+post-recording remux), and if the remux and comskip finish before the removal pass, the new recording's fresh EDL is
+deleted: mark mode loses its markers, and cut mode can fail with `edl_not_found`. It needs a stale same-named sidecar
+and a walk slower than a comskip run (0.07-0.1 s on a local disk), so realistically a slow network share. Confirmed with
+a scratch repro: 0.2.4 removes the live recording's EDL, 0.2.3 does not. Fix: list a directory again and re-apply
+`_orphaned_sidecar_names()` just before removing its orphans, which keeps the scan linear.
+
+#### `timeshift_buffer`'s file server drops the connection on an over-long file name
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; unit-testable (the `served` fixture in
+`tests/test_http_handler.py`).** For a request carrying the buffer's valid token and a path component too long for the
+file system (`/<uuid>/<300 characters>`, or the same under a segment path), `_resolve_and_authorize()` calls
+`target.is_file()`, which raises `OSError` (ENAMETOOLONG). Nothing catches it, so the handler's `handle_error()` logs a
+full traceback at error level and the client gets no response instead of a 404. Without a valid token the request is
+refused before that line, so this is log noise and a missing 404 for an authenticated viewer only. Found by a fuzzer
+driving the real handler over a loopback socket, under Python 3.12 (Dispatcharr 0.34.1 ships 3.13, not checked). Fix:
+check `_is_servable_name(target.name)` before `target.is_file()`, and answer 404 on an `OSError` there.
+
+#### `timeshift_buffer` leaves a new ffmpeg untracked when the state write after its spawn fails
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; unit-testable; from reading the code, not
+reproduced.** `_start_buffer_locked()` re-checks the start locks after spawning ffmpeg and stops it if the check raises
+or the locks are gone (its comment says a failing check is treated that way because the state write would most likely
+fail too), but the `_set_buffer_state()` call after it is unguarded: a Redis error there propagates out of the action
+with ffmpeg still running, holding its upstream connection, and no Redis state for it. Bounded: the owner file exists,
+so the next `start_buffer` for that channel reaps it, or the orphan scrub does after 300 s if a reaper is alive; until
+then it writes segments that nothing sweeps. No test makes the write raise on this path. Fix: wrap the write like the
+check above it, stopping ffmpeg and re-raising.
+
+#### `timeshift_buffer`'s stream-switch restart thread never closes its database connection
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; the effect is live-only, the call can be pinned
+by a unit test; from reading the code.** The thread `_start_stream_switch_restart()` starts reads the database (the
+account's stream limit, the redirect check and a `User` lookup on the way to `_start_ffmpeg()`) and never calls
+`_close_thread_db_connections()`, which the file server's request threads were given for exactly this reason. On 0.34.1,
+whose Celery workers use Django's standard PostgreSQL backend, each restart leaves one idle Postgres connection until
+the finished thread's connection is garbage collected: one per stream switch, so small. Fix:
+`_close_thread_db_connections()` in a `finally` in the thread's `run()`.
+
+#### Four behaviours in the series-rule, staleness and time zone helpers are not pinned by a test
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW, test coverage only; no bug.** Mutation testing of
+the pure-logic code changed since the 2026-11-21 sweep (71 mutants, each run against the whole Catch2 suite: 60 killed,
+7 of the 11 survivors equivalent) left four changes no test notices. In `SeriesRuleTextMatch.cpp`: accepting only
+one-digit placeholder keys (no test has more than ten quoted phrases, so the eleventh phrase onward could stop expanding
+unnoticed), and dropping the leading-zero rule (a `P01` after a phrase would then be declined, though the server
+evaluates it). In `Staleness.h`: `ChooseInProgressRefreshInterval()`'s 30,000 ms near-the-end threshold changed from `<`
+to `<=` (`TEST_COVERAGE.md` says both sides of the threshold are pinned, but the boundary itself is not). In
+`TimeZoneUtil.cpp`: `NthWeekdayOfMonth()` broken for years after 2037 (`WeekdayOfCivilDate()` is pinned past 2038, but
+no `ComputeKnownZoneOffsetMinutes()` case uses a later date, the path the shared-helpers refactor moved off `timegm()`).
+The code itself is right: 0 disagreements with 0.34.1's `parse_text_query` in 180,000 random pairs of up to 22 phrases.
+Fix: four test rows (an eleven-phrase query, a `P01` control, the exact 30,000 ms boundary, and a US/Canada zone's
+offsets in summer and winter of a year after 2037).
+
 ### Architectural / concurrency
 
 None open.
@@ -139,7 +222,16 @@ None open.
 
 ### Release, CI and manual testing
 
-None open.
+#### The glue CI script reports "all glue scenarios passed" when a scenario left no result
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; CI logic, a pytest with a stub `run.sh` could pin
+it.** `tests/glue/ci.sh` counts `FAIL` lines in the result files that exist and never compares their number with the
+scenarios started, and `RES=$(mktemp -d)` is unchecked. A scenario whose background shell dies before its `mv` (killed,
+or a full temp directory) leaves no file: the script exits 0, and `show_finished` stops printing at the gap, so later
+results, FAIL details included, are never shown. If `mktemp` fails, every write goes to `/N.tmp` and the script exits 0
+whatever failed. Confirmed on a copy with a stub `run.sh`: one shell killed gave exit 0 with 47 of 120 results printed;
+a missing `TMPDIR` with every scenario failing gave exit 0. Fix: `RES=$(mktemp -d) || exit 1`; after `wait`, fail unless
+the number of result files equals the number started, and print every result that exists.
 
 ### Upstream (Dispatcharr) or documentation accuracy
 
@@ -237,6 +329,16 @@ makes of either, was not checked. Not this addon's bug: the addon and `timeshift
 server nobody else uses (the setting is server-wide), set Default Output Format to HLS, record a
 short programme, and check the file.
 
+#### `API_NOTES.md` has no section for Dispatcharr 0.34
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW, documentation.** `API_NOTES.md` has sections for
+0.32.0 and 0.33.0 but none for 0.34, though the README says the addon is verified against 0.34.1. One change found by
+the sweep belongs there: since 0.34.0 the live proxy answers HEAD with 200 and the output container's Content-Type,
+without registering a client or opening upstream (`stream_ts()` in `apps/proxy/live_proxy/views.py` in 0.34.1; it used
+to answer 405). Kodi 21 sends one GET and is not affected; on `Piers` it decides whether Kodi 22's first-play warm-up is
+still needed (filed there). The API-key limit in the 429 entry under "Fix known" belongs there too. Fix: add the
+section.
+
 ### Known gaps, deliberately deferred
 
 #### Wake-on-LAN for a Dispatcharr host that sleeps
@@ -259,7 +361,31 @@ handling in `OnAddonSettingChanged()` are the work. Not started.
 
 ### Tooling (tools/)
 
-None open.
+#### The release gate does not check which Kodi an addon zip was built against, or its resource files
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; unit-testable.** `check_release_zip.py`'s
+`_addon_contents()` checks only the id, version and library kind of each addon zip. A hand-built zip (macOS, either
+Android ABI, CoreELEC) built against the other Kodi line (Kodi 22's PVR API 9.x) passes, which `build_kodi_repo.py`
+catches only after the assets are published, and so does one built against a Kodi tree other than the pinned commit; and
+so does one whose `resources/settings.xml` or `strings.po` differs from the tag's (a dirty tree, or the export-the-tag
+step skipped), while the plugin zips are held to the tag's tree byte for byte. Confirmed with a probe over a full
+eight-zip test set built with the repo's own test helpers. A check is feasible: on the `0.14.5-Piers` zips all six addon
+zips declare the same four `kodi.binary.*` versions, and the resource files match the tag's in five and differ only by
+CRLF in the Windows zip. Fix: with `--expect-release`, require all six addon zips to declare identical `kodi.binary.*`
+imports and the branch's PVR major, and compare each file under `pvr.dispatcharr-unofficial/resources/` with the tag's
+after folding CRLF.
+
+#### The CI skip for a commit that passed a pull-request run accepts any pull request's run
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; hardening, unit-testable; from reading the
+code.** `passed_pull_request_run()` in `tools/ci_build_needed.py` skips a branch push when any successful pull-request
+run of the same commit exists, on the premise that it diffed the same base. That holds only when the pull request
+targeted the pushed branch and ran every job. A fork's pull request skips `build-windows` by design and still concludes
+success, so fast-forwarding its head onto the branch would leave Windows unbuilt until the tag (the hazard `CLAUDE.md`
+names for `[skip ci]`); a pull request based on another feature branch diffed only the top of the stack, possibly docs
+only. Neither happens in today's workflow (a fork's pull request is squashed to a new commit, and there are no stacked
+pull requests). Fix: also require the run's pull request to target the pushed branch and come from this repository
+(`pull_requests[].base.ref` and the head repository, where the forge returns them), and otherwise not skip.
 
 ### Refactoring and optimization
 
