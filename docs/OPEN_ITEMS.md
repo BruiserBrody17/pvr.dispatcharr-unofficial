@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**10 open, 471 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**9 open, 472 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
@@ -17,7 +17,6 @@ confirmed. The open ones came from:
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- One from the 2026-11-27 CI speed sweep: what is left of CI's time, measured.
 
 Nothing is left from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s
 code (its entries all fixed and ported here by 2026-11-26, and its one lead, the file server's HTTP/1.0, closed without
@@ -33,7 +32,8 @@ code (all 11 findings held here; nine fixed, two closed without a change, the la
 recording's 20 s retry budget), or from the 2026-11-21 bug-hunting sweep, made on `Piers` against Dispatcharr 0.34.1's
 source and checked against `Omega`'s code (all fourteen findings held here, all fixed: the MEDIUM, the five tooling
 findings, the three `timeshift_buffer` findings, the EDL fetch's timeout, the series-rule parser and the glue fake on
-2026-11-23, the two DVR padding findings on 2026-11-24).
+2026-11-23, the two DVR padding findings on 2026-11-24). The CI speed sweeps of 2026-11-27 and 2026-11-28 left nothing open
+either.
 
 | Section | Entries |
 |---|---|
@@ -45,8 +45,8 @@ findings, the three `timeshift_buffer` findings, the EDL fetch's timeout, the se
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 1 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 415 |
+| Open: Refactoring and optimization | 0 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 416 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -264,32 +264,3 @@ risk for a gain that matters only over HTTPS or a WAN), coalescing the plugin's 
 incident history), splitting `timeshift_buffer/plugin.py` into several files (the loader allows it, but about 800 test
 monkeypatches target the one module and every Omega port would conflict) and trimming comment history wholesale.
 
-#### CI: what is left after the 2026-11-27 speed sweep, measured
-
-**Opened 2026-11-28, from the 2026-11-27 CI speed sweep.** A full run now takes about 8 minutes (about 20 before the
-sweep: two jobs at a time on the Linux runner, the path gate on the C++ unit jobs, superseded and repeated runs
-skipped, the Catch2 suite in shards, nlohmann-json from its release archive, the glue scenarios sixteen at a time; each
-in `CLOSED_ITEMS.md` or `TEST_COVERAGE.md`). What sets it now, from the per-step timings of two full runs: the Linux
-jobs add up to about 900 s of work on two slots (7.7-7.9 min), and `build-windows` finishes first (6.2-6.9 min). In
-that job MSVC compiles the addon's 48 source files one at a time, about 190 s; `CL=/MP` in the build step's
-environment would compile them side by side on the runner's cores (no change to the objects) and save about two
-minutes of the Windows runner's time, but no full run's time until the Linux work shrinks too. Its configure step is
-another ~100 s, 31 s of it a pause inside Kodi's own add-on helper setup. On the Linux side the largest jobs are
-`glue-harness` (~220 s, most of it the ASan build), `unit-tests-32bit` (~180 s, its 32-bit toolchain install varying
-35-156 s with the mirror), `unit-tests-sanitized` and `unit-tests-tsan` (~140 s each, mostly compiling). Not worth it
-there (measured or reasoned in the sweep): reordering jobs (the forge starts them in the order they became ready),
-merging jobs, a compiler cache or precompiled headers.
-
-**A second sweep, 2026-11-28 (600 runs),** found that the slow runs were bursts of runs queued on the Linux runner
-(the worst 115-186 minutes, all while it ran one job at a time), made worse by downloads nothing bounded. Done the same
-day (`TEST_COVERAGE.md`, the 2026-11-28 entry under `tools/tests/`): time limits on every job and download, the glue
-and TSan builds at `-O0`, the 32-bit suite at `-O1`, pytest on every core and ffmpeg only for plugin changes. The first full run after it took 6.7 minutes (about 7.8 before), with 777 s of Linux work against about 900; `glue-harness`, still waiting for one of two slots, ended it. With three Linux jobs at a time a run still took 6.7 minutes, now ended by `build-windows`: each Linux job slowed beside two others (`unit-tests-tsan` 103 -> 179 s), so their work grew to about 990 s. `CL=/MP` then took the Windows build step from 284 to 143 s (job about 390 -> 224 s; the DLL differed only in its link timestamp), and a run to 6.3 minutes, ended by `glue-harness` again, which starts last because it becomes ready after the unit jobs. Still open, each measured but not done: a sparse Kodi checkout in
-both build jobs (2,086 of 10,362 files; a local Linux build's `.so` hashed identical; 15-25 s on Windows); pugixml as a
-hash-pinned release archive like json (5-20 s of the Windows configure; changes how the shipped source is fetched, so
-it needs json's byte-identity check); and a job image with the apt packages baked in. That one was looked at again the same day and left: the
-compiler is already fixed (the runner keeps the image it first pulled, so every job builds with the same GCC 13.3.0;
-only cmake, the libcurl headers and the 32-bit and ffmpeg packages come from the mirror), the apt steps take about 7 s
-each at the median (about 80 s of Linux work a full run, 25-30 s of its length on three slots), and the long stalls it
-would have removed are now cut short by apt's 30 s timeout. It is worth doing if mirror stalls come back despite that,
-at the cost of a Dockerfile, an image built on the runner and a `container:` line on seven jobs. The `unit` gate was
-narrowed the same day (`TEST_COVERAGE.md`).

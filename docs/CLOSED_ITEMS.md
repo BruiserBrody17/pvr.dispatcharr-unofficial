@@ -6,6 +6,41 @@
 
 ### Fixed
 
+#### CI: what is left after the 2026-11-27 speed sweep, measured
+
+**Opened 2026-11-28, from the 2026-11-27 CI speed sweep; closed 2026-11-28 after a second sweep, every idea done or
+measured and left.** A full run took about 8 minutes after the first sweep (about 20 before it: two jobs at a time on
+the Linux runner, the path gate on the C++ unit jobs, superseded and repeated runs skipped, the Catch2 suite in shards,
+nlohmann-json from its release archive, the glue scenarios sixteen at a time) and about 5.4 after the second.
+
+The second sweep (600 runs) found that the slow runs were bursts queued on the Linux runner (the worst 115-186
+minutes, all while it ran one job at a time), made worse by downloads nothing bounded. Done, each in `TEST_COVERAGE.md`
+(the 2026-11-28 entries under `tools/tests/`) and measured on full CI runs:
+- Time limits on every job and download, the glue and TSan builds at `-O0`, the 32-bit suite at `-O1`, pytest on every
+  core, ffmpeg only for plugin changes: 6.7 minutes, Linux work about 900 -> 777 s.
+- Three Linux jobs at a time: each job slowed beside two others (`unit-tests-tsan` 103 -> 179 s, Linux work about
+  990 s), so a run stayed at 6.7 minutes, now ended by `build-windows`.
+- `CL=/MP` for the Windows build: build step 284 -> 143 s, job about 390 -> 224 s (the DLL differed only in its link
+  timestamp); 6.3 minutes, ended by `glue-harness` again.
+- The `unit` gate skips the files the Catch2 suite never reads (14 of 71 commits on this branch since 2026-10-20
+  changed only those).
+- `glue-harness` listed before the four Catch2 jobs: a run 368-391 -> 323 s. This corrects the first sweep's reading
+  that order did not matter. On three slots the jobs that become ready together start in the order `build.yml` lists
+  them (five runs alike), and the longest one had been fifth.
+
+Measured and left:
+- **pugixml (and Catch2) as an archive:** a clean configure of the test suite is about 6 s, the Catch2 clone about 3 s
+  of it and pugixml about 1 s. The 5-20 s pugixml takes in the Windows configure no longer sets a run's length. Catch2
+  has no release tarball, only a generated archive whose checksum has changed before.
+- **A sparse Kodi checkout:** about 2 s on Linux and 15-25 s on Windows, against the risk of leaving out a file Kodi's
+  build harness reads. Declined once already, in the entry on the structural refactors in CI below.
+- **A job image with the apt packages baked in:** the compiler is already fixed (the runner keeps the image it first
+  pulled, so every job builds with GCC 13.3.0; only cmake, the libcurl headers and the 32-bit and ffmpeg packages come
+  from the mirror). The apt steps take about 7 s each at the median, about 80 s of Linux work a run, and the long stalls
+  it would remove are cut short by apt's 30 s timeout. Worth doing if mirror stalls return despite that, at the cost of
+  a Dockerfile, an image built on the runner and a `container:` line on seven jobs.
+- Also not worth it (the first sweep): merging jobs, a compiler cache, precompiled headers.
+
 #### Structural refactors in PVRDispatcharr and WebSocketClient
 
 **Opened 2026-11-22; behaviour-preserving, untested side.** All port to Omega by cherry-pick, but code motion must land
