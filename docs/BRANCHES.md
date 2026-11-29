@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`ea2b540`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`384a588`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -303,6 +303,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `cd8c86c` | `c8dc4cb` (`git cherry-pick -x`; by hand: `OPEN_ITEMS.md`'s counts, and the entries' mentions of the warm hold and the recorded-stream times lookup, which `Omega` does not have) | The 2026-11-28 refactoring and optimization sweep filed |
 | `0adf0b1` | `8151927` (by hand, the same entries applied with `Omega`'s own counts: the settings write during destroy and the Kodi 22 warm-up entry left out, since `Omega`'s re-delivery task makes no request before its write and has no warm-up; the 0.34 HEAD change filed instead as the missing 0.34 section of `API_NOTES.md`; the gate entry's Kodi example reworded) | The 2026-11-28 bug and hardening sweep filed |
 | `ea2b540` | `c7539db` (by hand, the same entries applied with `Omega`'s own counts; all eleven apply, the code they cite being the same on both branches) | The 2026-11-28 security audit sweep filed |
+| `384a588` | `50f1b5d` (`git cherry-pick -x`, conflicts resolved by hand; the `Piers`-only parts left out or reworded: the Kodi 22 warm-up note, the `Piers` CoreELEC/Android build blocks, `padding_ctor`'s eighth mode and the `held_writes` paragraph, the `StreamWarmUp`/`RecordedStreamRegistry` index entries) | The 2026-11-29 documentation sweep's fixes |
 
 ## Dependencies that differ by Kodi release
 
