@@ -25,6 +25,10 @@ compare against.
 
 ### Fixed
 
+- The **Dispatcharr API key** setting is now masked like the password.
+- A TV guide programme's picture is shown only when the guide gives a web (`http` or `https`) address for it. Anything
+  else, such as a network share or a local file path, is ignored, so a guide source can no longer make Kodi connect to
+  a computer or service of its choosing just by being shown.
 - Kodi 22 no longer crashes when you change the Dispatcharr server's address or port in the addon's settings and Kodi
   restarts the addon.
 - Opening a recording that is still in progress no longer hangs for minutes when the server stops answering partway

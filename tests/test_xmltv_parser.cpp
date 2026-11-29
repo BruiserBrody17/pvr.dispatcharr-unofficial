@@ -2,6 +2,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <utility>
+
 using namespace dispatcharr;
 
 namespace
@@ -738,4 +740,36 @@ TEST_CASE("Parsing in place reports a malformed document as parsing a copy does"
   CHECK_FALSE(XmlTvParser::Parse(bad, out, errorCopy));
   CHECK_FALSE(XmlTvParser::Parse(std::string(bad), out, errorInPlace));
   CHECK(errorInPlace == errorCopy);
+}
+
+TEST_CASE("Keeps a programme icon only when it is an http(s) address", "[XmlTvParser]")
+{
+  // Kodi opens the guide's artwork path through its own file layer, so any other scheme let the guide source choose a
+  // host and protocol the Kodi machine connects to (the 2026-11-28 security audit).
+  const std::pair<const char*, const char*> cases[] = {
+      {"https://example.invalid/a.png", "https://example.invalid/a.png"},
+      {"http://example.invalid/a.png", "http://example.invalid/a.png"},
+      {"smb://example.invalid/share/a.png", ""},
+      {"\\\\example.invalid\\share\\a.png", ""},
+      {"nfs://example.invalid/a.png", ""},
+      {"ftp://example.invalid/a.png", ""},
+      {"special://profile/a.png", ""},
+      {"/etc/a.png", ""},
+      {"C:\\a.png", ""},
+      {"zip://x/a.png", ""},
+      {" https://example.invalid/a.png", ""},
+      {"", ""},
+  };
+  for (const auto& [src, expected] : cases)
+  {
+    const std::string doc = std::string(R"(<tv><programme channel="1" start="20260101120000 +0000" )") +
+                            R"(stop="20260101130000 +0000"><title>T</title><icon src=")" + src +
+                            R"("/></programme></tv>)";
+    std::unordered_map<std::string, std::vector<EpgEntry>> out;
+    std::string error;
+    INFO("src " << src);
+    REQUIRE(XmlTvParser::Parse(doc, out, error));
+    REQUIRE(out.at("1").size() == 1);
+    CHECK(out.at("1")[0].iconPath == expected);
+  }
 }

@@ -310,13 +310,17 @@
           <default>false</default>
           <control type="toggle" />
         </setting>
+        <!-- Masked like the password: on Dispatcharr 0.34.1 a key authenticates the whole API for its user, does not
+             expire and, with Server-side timeshift, belongs to an admin (the 2026-11-28 security audit). -->
         <setting id="api_key" type="string" label="30033" help="30034">
           <level>2</level>
           <default></default>
           <constraints>
             <allowempty>true</allowempty>
           </constraints>
-          <control type="edit" format="string" />
+          <control type="edit" format="string">
+            <hidden>true</hidden>
+          </control>
         </setting>
         <!-- Hidden addon-managed state, not user-facing: which
              server/username api_key above was actually generated for (the
