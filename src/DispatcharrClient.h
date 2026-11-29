@@ -103,17 +103,10 @@ public:
   bool GetChannels(std::vector<Channel>& out, std::string& error);
   bool GetChannelGroups(std::vector<ChannelGroup>& out, std::string& error);
 
-  // Full-body caller must fetch and parse this with XmlTvParser; this
-  // client only returns the raw document.
-  // `httpStatusOut` (optional) receives the HTTP status, or 0 for a
-  // transport failure -- EnsureEpgLoaded() needs it to tell a durable
-  // rejection (Network Access 403) from an outage, see
-  // dispatcharr::ShouldCountTowardEpgFailureBackoff().
-  // `prevDays` > 0 asks for that many days of already-aired programmes too
-  // (`?prev_days=N`), see dispatcharr::ComputeGuidePrevDays().
-  // Receives what each login or token refresh proved about the link to Dispatcharr (see ConnectionReport.h). Called on
-  // whichever thread was authenticating, with the auth locks held, so it must only record and return; it must be set
-  // before the first request and not changed after.
+  // Receives what each login or token refresh proved about the link to Dispatcharr, and what the run of recent
+  // requests says about it (LinkHealth, through NotifyLinkAttempt()); see ConnectionReport.h. May be called on any
+  // requesting thread, sometimes with the auth locks held, so it must only record and return; it must be set before
+  // the first request and not changed after.
   void SetConnectionObserver(std::function<void(ConnectionReport)> observer)
   {
     m_connectionObserver = std::move(observer);
@@ -126,6 +119,14 @@ public:
   {
     m_abortRequests = true;
   }
+  // Full-body caller must fetch and parse this with XmlTvParser; this
+  // client only returns the raw document.
+  // `httpStatusOut` (optional) receives the HTTP status, or 0 for a
+  // transport failure -- EnsureEpgLoaded() needs it to tell a durable
+  // rejection (Network Access 403) from an outage, see
+  // dispatcharr::ShouldCountTowardEpgFailureBackoff().
+  // `prevDays` > 0 asks for that many days of already-aired programmes too
+  // (`?prev_days=N`), see dispatcharr::ComputeGuidePrevDays().
   // `responseUnusableOut` is set when the server answered but the body went past the size ceiling or
   // exhausted memory (no HTTP status is kept for those) -- see ShouldCountTowardEpgFailureBackoff().
   bool GetXmlTvGuide(std::string& xmlOut, std::string& error, long* httpStatusOut = nullptr, int prevDays = 0,
@@ -170,17 +171,17 @@ public:
   // reached over http:// regardless of the use_https setting, since the
   // plugin's minimal file server has no TLS of its own and isn't assumed to
   // sit behind whatever reverse proxy/TLS termination the main API port
-  // might (see docs/API_NOTES.md for the limitation this implies if your
+  // might (see docs/TIMESHIFT.md for the limitation this implies if your
   // setup splits those differently). Requires the Dispatcharr account this addon is
   // configured with to be an admin account -- confirmed against
   // Dispatcharr's own source (apps/accounts/permissions.py) that the
   // plugin run endpoint requires IsAdmin (user_level >= 10) for POST, not
   // just any authenticated user.
   // retryableOut (when non-null) is set from the plugin's own "retryable"
-  // response field -- true means this specific failure (currently just
-  // its own buffer being mid-teardown, see plugin.py's
-  // _classify_existing_buffer()) is expected to clear up on its own
-  // shortly, unlike a genuinely permanent one (e.g. max_concurrent_buffers,
+  // response field -- true means the plugin expects this failure to clear
+  // up on its own shortly (a buffer mid-teardown, see plugin.py's
+  // _classify_existing_buffer(), or another start/attach for the channel
+  // racing this one), unlike a genuinely permanent one (e.g. max_concurrent_buffers,
   // ffmpeg not found). OpenLiveTimeshiftStream() uses this to retry
   // briefly instead of failing outright -- a real gap found via a
   // project-wide review: this window is normally brief (bounded by
@@ -194,8 +195,9 @@ public:
   // StartTimeshiftBuffer()'s own viewer_id param) and only actually stops
   // the underlying ffmpeg process once the *last* registered viewer leaves;
   // if others are still registered, this just deregisters the caller and
-  // the buffer keeps running for them. Only called from
-  // CloseLiveTimeshiftStream(), synchronously -- see its own comment for
+  // the buffer keeps running for them. Called from
+  // CloseLiveTimeshiftStream() and, for an open that fails after its
+  // start_buffer, AbandonLiveTimeshiftOpen(); both synchronously -- see Close's own comment for
   // why a detached background thread here (an earlier version of this
   // fix) was itself a real bug: it let a fast channel switch (Kodi's own
   // back-to-back Close-then-Open) race the actual teardown, so a
@@ -216,14 +218,18 @@ public:
   // (plugin.py's heartbeat action, viewer_id param). Segment reads refresh
   // it too since they carry the viewer id (BuildTimeshiftSegmentUrl(),
   // timeshift_buffer 0.8.17), so this is what keeps a viewer listed while it
-  // reads nothing: paused, or waiting at the live edge.
+  // is still reading but fetches nothing new (waiting at the live edge), on a
+  // plugin without the manifest route: it is skipped while that route answers
+  // (ShouldSendTimeshiftHeartbeatAction()). A pause stops the read path, so a
+  // paused viewer is kept by PollLiveManifest()'s manifest poll and the
+  // file-server keep-alive instead, never by this.
   // Needed so a viewer that later crashes without calling
   // StopTimeshiftBuffer() can be told apart, by the plugin, from one still
   // genuinely watching -- otherwise a stale viewer_id left behind by a
   // crash blocks the reference count from ever reaching zero for the
   // viewers who really do stop cleanly afterwards (see plugin.py's
   // _stale_viewers and docs/TIMESHIFT.md). Called periodically from
-  // ReadLiveTimeshiftStream() while a stream is open, not on every read.
+  // ReadLiveTimeshiftStreamOnce() while a stream is read, not on every read.
   // Best-effort: a failure here is logged, not surfaced to the caller --
   // losing one heartbeat isn't worth interrupting playback over, since the
   // buffer-wide heartbeat from this same read's own manifest/segment
@@ -238,6 +244,10 @@ public:
   void SendTimeshiftHeartbeat(const std::string& channelUuid, const std::string& viewerId,
                               const std::string& bufferToken);
 
+  // Bound for the requests a viewer waits on when the server is gone (Stop, steady-state refreshes, the startup
+  // version check and the authentication before them, among others: RequestTimeout.h has the list); follows the
+  // configured connection timeout.
+  long ShortRequestTimeoutMs() const;
   bool GetRecordings(std::vector<Recording>& out, std::string& error);
   // Confirmed live: GET /api/channels/recordings/{id}/ is a real,
   // standard DRF retrieve route -- same response shape as one item from
@@ -250,9 +260,6 @@ public:
   // answered with, or left 0 when no response arrived at all (or
   // authentication itself failed first) -- lets a caller tell a lookup that
   // answered 404 (the recording is gone) apart from one that merely failed.
-  // Bound for the requests a viewer waits on when the server is gone (Stop, steady-state refreshes, the startup
-  // version check and the authentication before them); follows the configured connection timeout. RequestTimeout.h.
-  long ShortRequestTimeoutMs() const;
   // `authenticationNotCompletedOut`, if given, is set when authentication itself did not succeed (refused during a
   // backoff, or failed): no request about the recording was made, which is not the same as the server not answering it.
   bool GetRecordingById(int id, Recording& out, std::string& error, long* httpStatusOut = nullptr,
@@ -310,6 +317,11 @@ public:
   // it. This endpoint instead uses queryset.update() specifically to
   // bypass that signal; the still-running task's own 2-second polling
   // loop re-reads end_time from the DB and extends its deadline live.
+  // That was the source as read on 2026-09-09; on 0.34.1 the pre_save
+  // signal itself skips the revoke while the recording's status is
+  // "recording" (apps/channels/signals.py), so a PATCH no longer stops a
+  // running recording there. This endpoint stays the route for its
+  // relative extra_minutes contract and its recording_extended push event.
   // Server-side rejects extra_minutes <= 0 (400) and an already-finished
   // recording (400, checked via custom_properties.status) -- both
   // surfaced to the caller as a plain false/error, not a crash.
@@ -416,7 +428,7 @@ public:
   // title is used as a client-side placeholder (see GetRecordings()'s
   // pending-title cache); the title Dispatcharr stores for an EPG-based
   // recording is the one of the guide programme it looks up (see the .cpp).
-  // A manual timer's typed name is written separately by AddTimer(), see
+  // A manual timer's typed name is written separately by AddOneTimeTimer(), see
   // ShouldPersistTypedTimerTitle() (TimerIdentity.h). isEpgBased (added 2026-09-29, fixing a
   // real, confirmed, live-verified bug -- see dispatcharr::BuildOneTimeRecordingCreateBody()'s own comment,
   // TimerRequestBuilder.h) should be true only for a genuinely EPG-based timer (timer.GetEPGUid() !=
@@ -426,7 +438,7 @@ public:
   // which previously always got the raw, unpadded EPG start/end times
   // instead.
   // createdRecordingIdOut, when given, receives the new recording's id (0 if the response carried none), so a caller
-  // can follow the create with a call about that recording (AddTimer() writes a typed manual title this way).
+  // can follow the create with a call about that recording (AddOneTimeTimer() writes a typed manual title this way).
   bool CreateOneTimeRecording(int channelId, time_t start, time_t end, const std::string& title, bool isEpgBased,
                               std::string& error, int* createdRecordingIdOut = nullptr);
   // Reschedules an existing one-time recording's start/end time via
@@ -463,9 +475,10 @@ public:
   // titleMode/description/descriptionMode/untaggedIsNew/epgSourceId
   // added 2026-09-29 -- see dispatcharr::BuildSeriesRuleRequestBody()'s
   // own comment (TimerRequestBuilder.h) for the real, live-confirmed bug
-  // this fixes. AddTimer()'s create path (nothing cached yet) passes
-  // ""/""/""/false/0; UpdateTimer()'s edit path passes the cached
-  // TimerRule's own values so an edit doesn't collaterally reset them.
+  // this fixes. AddSeriesTimer()'s create path (nothing cached yet) passes
+  // the series_rule_title_mode setting's mode and ""/""/false/0 for the
+  // rest; UpdateSeriesTimer()'s edit path passes the cached TimerRule's own
+  // values so an edit doesn't collaterally reset them.
   bool CreateSeriesRule(int channelId, const std::string& tvgId, const std::string& titlePattern, bool recordNewOnly,
                         const std::string& titleMode, const std::string& description,
                         const std::string& descriptionMode, bool untaggedIsNew, int epgSourceId, std::string& error);
@@ -511,13 +524,13 @@ public:
   // Dispatcharr's serializer requires both start_date and end_date on
   // create despite the model declaring them nullable (confirmed against
   // its live validation code) -- endDate should already reflect the
-  // caller's chosen "how far out" default (see AddTimer()), not left at 0.
+  // caller's chosen "how far out" default (see AddRecurringTimer()), not left at 0.
   // `enabled` reflects Kodi's own timer-settings dialog Enabled toggle at
   // create time -- fixed for a real, confirmed bug found via a
   // project-wide review, not itself independently reproduced: this used
   // to always send `enabled: true` unconditionally, silently ignoring a
   // user unchecking Enabled while creating a new recurring timer (the
-  // same dialog UpdateTimer()'s own edit path already honors this for,
+  // same dialog UpdateRecurringTimer()'s own edit path already honors this for,
   // since PVR_TIMER_TYPE_SUPPORTS_ENABLE_DISABLE -- see GetTimerTypes() --
   // is a per-timer-type capability Kodi's shared Add/Edit dialog applies
   // to both, not an edit-only affordance) -- a rule created disabled, to
@@ -535,9 +548,9 @@ public:
   // field falls back to the existing instance's value rather than
   // failing validation (unlike RecordingSerializer's create-oriented
   // validate(), this one was written partial-update-safe), so the rule's
-  // existing end_date (set once at creation, see CreateRecurringRule()'s
-  // own comment on why that's a somewhat arbitrary "far enough out"
-  // value) is preserved automatically rather than needing to be
+  // existing end_date (set once at creation and topped up by the renewal,
+  // see kRecurringRuleWindowDays's own comment in PVRDispatcharr.h) is
+  // preserved automatically rather than needing to be
   // re-fetched and resent on every edit.
   //
   // Sends only the fields in `patch` (see RecurringRuleEdit.h) -- an edit of one
@@ -553,7 +566,10 @@ public:
   // Extends an existing recurring rule's end_date forward -- a partial
   // PATCH sending only that one field, the same partial-update-safe
   // pattern UpdateRecurringRule() relies on. Called periodically by
-  // PVRDispatcharr's background renewal (see its own comment) to keep a
+  // PVRDispatcharr's background renewal, RenewRecurringRules() (see its own
+  // comment, which also revives an owned rule past its end date this way),
+  // and by UpdateRecurringTimer() before a start-date change and on
+  // re-enabling a rule. The renewal keeps a
   // "permanent" recurring rule's materialized-occurrence window topped up,
   // now that CreateRecurringRule() itself sets a much shorter initial
   // end_date than it originally did -- confirmed live that Dispatcharr
@@ -566,10 +582,10 @@ public:
   // end_date, only regenerates *future* (not yet started) occurrences --
   // an already in-progress or completed one survives untouched, same id,
   // same file, `started_at` unchanged -- see docs/RECURRING_RULES.md. The
-  // caller (PVRDispatcharr::RenewRecurringRules()) still skips calling
+  // renewal loop (PVRDispatcharr::RenewRecurringRules()) still skips calling
   // this at all for a rule with an occurrence currently recording or about
   // to start soon, as defense in depth rather than relying solely on that
-  // server-side scoping.
+  // server-side scoping; the edit-path calls rely on the server-side scoping.
   bool ExtendRecurringRuleEndDate(int ruleId, time_t newEndDate, std::string& error);
 
   // Dispatcharr's global recording pre/post padding, in minutes
@@ -663,9 +679,10 @@ public:
   // CoreSettingsViewSet's update/partial_update actions (what
   // SetDvrOffsetMinutes() calls) require exactly that IsAdmin permission
   // -- this really is the same admin check the padding write itself
-  // needs, not a guess. Used only to
-  // decide whether to grey out the recording-padding settings in Kodi's
-  // UI (see PVRDispatcharr's constructor); not itself a permission gate
+  // needs, not a guess. Used by SyncAdminStatusFromDispatcharr() (retried
+  // from the background thread until it succeeds) to grey out the
+  // recording-padding settings in Kodi's UI and to warn a non-admin
+  // account configured for Server-side timeshift; not itself a permission gate
   // this addon enforces -- Dispatcharr's own server-side check is still
   // what actually matters.
   bool IsCurrentUserAdmin(bool& isAdminOut, std::string& error);
@@ -730,7 +747,7 @@ public:
   // seekable byte source, Kodi's own internal demuxer does the actual
   // MPEG-TS parsing and PTS-based seek refinement" pattern already proven
   // for completed recordings (OpenRecordingStream/ReadRecordingStreamImpl/
-  // SeekRecordingStream above), just against the companion plugin's
+  // SeekRecordingStreamImpl, declared below), just against the companion plugin's
   // per-segment Range-served files instead of one Dispatcharr-served
   // recording file -- confirmed live: real pause/rewind/fast-forward/
   // live-follow on a real channel, including a 95-second rewind spanning
@@ -798,8 +815,9 @@ public:
   // without a #EXT-X-ENDLIST-terminated (i.e. static, no-longer-growing)
   // playlist. CInputStreamPVRRecording extends the same
   // CInputStreamPVRBase as CInputStreamPVRChannel (confirmed in Kodi-core
-  // source), so GetStreamTimes()/CanPauseStream()/CanSeekStream()/
-  // IsRealTimeStream() apply identically here -- a recording reported
+  // source), so the stream-times/pause/seek/real-time callbacks apply
+  // identically here (on Kodi 22 their per-stream forms,
+  // GetRecordedStreamTimes()/IsRecordedStreamRealTime()) -- a recording reported
   // through those the same way the live buffer is gets real seek and
   // live-follow simultaneously, no toggle needed. Unlike live-timeshift,
   // there's no server-side buffer to start/stop: Dispatcharr's own DVR
@@ -865,10 +883,9 @@ private:
   // dispatcharr::ShouldCountTowardLoginBackoff()'s own comment,
   // AuthBackoff.h, for why): the real HTTP status /api/accounts/token/
   // returned, or 0 if no response was received at all (a transport
-  // failure). Left null by the 401-retry call site inside Request()
-  // itself, which only cares about the plain bool; EnsureAuthenticated()
-  // passes a real pointer so it can decide whether this failure should
-  // count toward its own consecutive-failure backoff.
+  // failure). EnsureAuthenticated(), the one caller, passes a real pointer
+  // so it can decide whether this failure should count toward its own
+  // consecutive-failure backoff.
   bool Login(std::string& error, long* httpStatusOut = nullptr, long timeoutMsOverride = 0);
   // Login()'s and RefreshAccessToken()'s store of an answer: the access token with its expiry hint, and the refresh
   // token unless `refreshToken` is null (each caller has its own rule for when an answer carries one).
@@ -946,15 +963,16 @@ private:
   // The CURLSH* behind m_curlShareState, or nullptr if it failed to
   // initialise -- pass to CURLOPT_SHARE on every easy handle this client
   // creates (Request(), OpenRecordingStream()'s probe, ReadRecordingStreamImpl()'s
-  // persistent handle) so they all pull from one connection/DNS/TLS-session
-  // cache. Returns void* (actually CURLSH*) so this header doesn't need
+  // persistent handle) so they all pull from one DNS and TLS-session cache
+  // (connections are not shared, see the constructor). Returns void* (actually CURLSH*) so this header doesn't need
   // <curl/curl.h>; defined in the .cpp, which does.
   void* GetCurlShare() const;
 
   // A second, separate CURLSH for ProbeSegmentByteSize()'s concurrent probe
-  // burst only -- shares DNS/TLS-session but deliberately not connections,
-  // to sidestep a real macOS-libcurl connection-cache crash under that
-  // specific concurrency pattern. See m_probeCurlShareState's own comment.
+  // burst only -- shares DNS/TLS-session but not connections, which first
+  // sidestepped a real macOS-libcurl connection-cache crash under that
+  // burst. The main share has dropped connection sharing too since, so the
+  // two are configured alike. See m_probeCurlShareState's own comment.
   void* GetProbeCurlShare() const;
 
   // Appends "X-API-Key: <apiKey>" to a curl_slist if apiKey is non-empty,
@@ -1013,7 +1031,8 @@ private:
   {
     if (report != ConnectionReport::kNone && m_connectionObserver)
       m_connectionObserver(report);
-  } // What one finished request says about the link, judged over the run of recent ones (LinkHealth). Not while the
+  }
+  // What one finished request says about the link, judged over the run of recent ones (LinkHealth). Not while the
   // instance is shutting down: the abort makes every request fail without saying anything about the server.
   LinkHealth m_linkHealth;
   void NotifyLinkAttempt(int curlCode, long httpCode, bool authenticated, bool connectNeverCompleted)
@@ -1108,11 +1127,12 @@ private:
   // Guards only m_config.apiKey -- every other Config field is set once in
   // the constructor (from LoadConfigFromSettings()) and never written
   // again, so reading them elsewhere needs no synchronization; apiKey
-  // alone can be rewritten later, at any time, by GenerateApiKey() (see
-  // its own comment on why -- a self-healing regenerate-on-401, callable
-  // from several different stream-opening code paths on whichever thread
-  // happens to be using them). Mutable so the several const read sites
-  // (GetApiKey()) can still lock it.
+  // alone can be rewritten later, at any time, by ObtainApiKey() when it
+  // adopts the account's existing key (and GenerateApiKey() under it, as a
+  // last resort) -- see ObtainApiKey()'s own comment; callable from several
+  // different stream-opening code paths on whichever thread happens to be
+  // using them. Mutable so the several const read sites (GetApiKey()) can
+  // still lock it.
   mutable std::mutex m_apiKeyMutex;
   // Serializes ObtainApiKey() end to end (unlike m_apiKeyMutex, which only
   // guards the string itself and is never held across network I/O): the
@@ -1145,9 +1165,10 @@ private:
   std::chrono::steady_clock::time_point m_accessTokenExpiry;
   // Login()-failure backoff state, also guarded by m_authStateMutex -- see
   // AuthBackoff.h's ComputeLoginBackoffSeconds() for why this exists.
-  // Reset to 0/empty only by a successful Login() (EnsureAuthenticated()'s
-  // own job); otherwise persists for the process lifetime, which is fine
-  // since a credentials/settings fix needs a Kodi restart anyway.
+  // Reset to 0/empty by a successful Login() or token refresh
+  // (EnsureAuthenticated()'s own job); otherwise lasts for this client
+  // instance's lifetime, which is fine since a credentials/settings fix
+  // makes Kodi restart the addon, which builds a new instance.
   int m_consecutiveLoginFailures = 0;
   std::chrono::steady_clock::time_point m_loginBackoffUntil;
   std::string m_lastLoginError;
@@ -1208,11 +1229,13 @@ private:
   // ReadRecordingStreamImpl's single reused CURL*, a lone shared easy handle
   // isn't safe here, since Kodi's PVR API can call into this client from
   // multiple threads at once (see the class comment above). A CURLSH share
-  // object is libcurl's own answer to exactly that: a connection/DNS/
-  // TLS-session cache safely shared across separate, concurrently-used easy
-  // handles, as long as the application supplies lock/unlock callbacks
-  // (libcurl doesn't lock it internally) -- see GetCurlShare() and the
-  // constructor/destructor. Found necessary by a companion session's real
+  // object is libcurl's own answer to exactly that: a cache safely shared
+  // across separate, concurrently-used easy handles, as long as the
+  // application supplies lock/unlock callbacks (libcurl doesn't lock it
+  // internally) -- see GetCurlShare() and the constructor/destructor. It
+  // shares DNS and TLS sessions only: connection sharing, the original
+  // point below, was dropped on 2026-10-05 because it crashed inside libcurl
+  // (see the constructor). History of why it was added: a companion session's real
   // measurements: a single "Record" press fires several Request() calls in
   // a row (create, then a timer/recordings refresh), and on WiFi each one
   // independently exposed to a fresh-connection latency spike produced a
@@ -1270,7 +1293,7 @@ private:
     RecordingStreamState() : RecordedStreamBase(Kind::kCompleted)
     {
     }
-    // Frees `curl` (a failed open's half-built state included).
+    // Frees `curl` if a stream is ever dropped without CloseRecordingStreamImpl() (no path does that today).
     ~RecordingStreamState() override;
     // Held for a whole read, seek and Close. The completed path had no lock of its own and relied on Kodi never
     // calling it from two threads; with several streams open, Close of one id can race a read on it.
@@ -1314,7 +1337,7 @@ private:
     int64_t timeOffsetMs = 0; // ditto, fixed-origin
   };
 
-  // Only one live-timeshift stream open at a time, same as recordings.
+  // Only one live-timeshift stream open at a time, unlike recorded streams (see m_recordedStreams).
   struct LiveTimeshiftStreamState
   {
     bool open = false;
@@ -1478,10 +1501,11 @@ private:
   // from re-fetching the manifest on every single call. `fatalOut`, if
   // non-null, is set true when the plugin reports the buffer will never
   // succeed (ffmpeg already exited -- see plugin.py's own
-  // BufferFailedError) rather than just "not ready yet" -- only
-  // OpenLiveTimeshiftStream()'s cold-start retry loop passes one, to stop
-  // retrying immediately instead of waiting out its full budget against
-  // something that can't recover on its own.
+  // BufferFailedError) rather than just "not ready yet". The cold-start
+  // retry loop in OpenLiveTimeshiftStream() stops retrying on it instead of
+  // waiting out its full budget against something that can't recover on its
+  // own; the steady-state callers (the read path's tail wait, the
+  // segment-failure handler, PollLiveManifest()) mark the stream fatal.
   // `coldStart` (OpenLiveTimeshiftStream()'s own wait for the first segment) uses the configured request timeout
   // instead of the short bound steady-state refreshes get: Open is allowed to take a full timeout, and with the
   // short bound an API that merely answers slowly (6 s per request) could never start a stream -- live check,
@@ -1555,7 +1579,7 @@ private:
     bool open = false;
     int recordingId = -1;
     // Real UTC wall-clock start time of the underlying recording -- see
-    // GetInProgressRecordingStreamStartTime()'s own comment.
+    // RecordedStreamTimes::startTime's own comment (GetRecordedStreamTimes()).
     time_t startTime = 0;
     // Append-only for the life of this open stream: Dispatcharr's own HLS
     // output for a recording, unlike the live-timeshift plugin's rolling
@@ -1603,8 +1627,8 @@ private:
     // endpoint, Dispatcharr's in-progress-recording HLS segment endpoint
     // ignores the Range header entirely and always serves the full segment
     // body from its own byte 0 regardless of what was requested (confirmed
-    // live -- see ProbeSegmentByteSize()'s own comment for the same finding
-    // against a HEAD/ranged-GET probe). A per-read ranged GET against that
+    // live -- see ContentLengthHeaderCallback()'s own comment, CurlCallbacks.h,
+    // for the same finding against a ranged-GET probe). A per-read ranged GET against that
     // endpoint would therefore silently hand back the segment's own leading
     // bytes on every read past the first, corrupting the reconstructed
     // stream from the second read of each segment onward -- confirmed live
@@ -1742,7 +1766,7 @@ private:
   // HlsViewerKeepAlive.h for the full story, including why it deliberately
   // stops once the reader has caught up to the tail. Cheap no-op unless one
   // is actually due; called from RefreshInProgressRecordingManifest(),
-  // which GetStreamTimes()'s polling keeps reaching through a pause.
+  // which GetRecordedStreamTimes()'s polling keeps reaching through a pause.
   void MaybeSendInProgressHlsKeepAlive(InProgressRecordingStreamState& st);
   // Keeps the live timeshift buffer, and this viewer on it, alive through the plugin's file server while nothing else
   // reaches it: a pause, or a wait at the live edge (TimeshiftFileServerKeepAlive.h). Cheap no-op unless one is due;
@@ -1774,7 +1798,7 @@ private:
   // was called with. Dispatcharr only learns a recording's real title
   // asynchronously (custom_properties.program.title, populated a moment
   // after the recording actually starts, see GetRecordings()), but Kodi
-  // already told AddTimer() the correct EPG-derived title *before* this
+  // already told AddOneTimeTimer() the correct EPG-derived title *before* this
   // client ever calls Dispatcharr -- CreateFromEpg() reads it from the EPG
   // tag the user clicked "Record" on. Caching that and using it in
   // GetRecordings() in place of the "Recording <id>" fallback means the

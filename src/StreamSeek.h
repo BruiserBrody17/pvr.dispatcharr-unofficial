@@ -16,7 +16,7 @@ namespace dispatcharr
 // SEEK_CUR); referenceLength is what SEEK_END is relative to (a
 // recording's known total length, or a live/in-progress stream's current
 // totalBytes) -- pass a negative value if that length genuinely isn't
-// known yet (matching SeekRecordingStream's own pre-existing "can't seek
+// known yet (matching SeekRecordingStreamImpl()'s own pre-existing "can't seek
 // from an unknown end" check).
 //
 // Returns -1 -- matching every caller's own existing "seek failed"

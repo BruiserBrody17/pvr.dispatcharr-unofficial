@@ -146,7 +146,9 @@ pointer to the `PVRDispatcharr` instance it created and forwards to a new
 setting this addon can safely apply without reconnecting
 (`channel_refresh_hours`, `epg_refresh_hours`,
 `enable_catchup_ffmpegdirect_seek`, `recording_refresh_minutes`,
-`recurring_rule_utc_offset_minutes`, `debug_logging`) now take effect
+`recurring_rule_utc_offset_minutes`, `debug_logging`; the list at the
+time -- `OnAddonSettingChanged()` holds the current one, and `addon.cpp`
+now forwards to every instance it created) now take effect
 immediately, no restart needed -- each was already read from more than
 one thread (Kodi's own PVR-calling threads plus this addon's background
 refresh threads), so each became `std::atomic` rather than plain,
@@ -242,7 +244,7 @@ client, defeating live-apply for every setting, not just the connection
 ones.** Root cause: Kodi has a documented quirk where a settings-dialog
 save's terminal `SetSetting()` call can arrive mislabeled with the name
 of the *last* setting defined in `settings.xml` (`api_key`, in this
-addon) even when nothing about that setting actually changed. Since
+addon at the time) even when nothing about that setting actually changed. Since
 `api_key` is one of the settings `OnAddonSettingChanged()` treats as
 always needing a restart, this spurious re-notification triggered a
 restart on *every* save -- confirmed live, reproducibly: saving
@@ -385,8 +387,8 @@ instead calls this addon's own `OpenLiveStream()`/`ReadLiveStream()`/
 `StartTimeshiftBuffer()` to ensure the plugin's buffer is running, then
 serve it as a growing, byte-seekable stream via the plugin's
 `get_live_manifest` action and Range-read segment files -- see "The
-actual fix" near the end of this file for the full mechanism and its live
-confirmation.
+actual fix: this addon demuxes the buffer itself, not ffmpegdirect" below
+for the full mechanism and its live confirmation.
 
 **The buffer's actual lifetime, current design** (not the reaper-only
 design some of this file's older investigation notes further down
@@ -425,10 +427,12 @@ the addon-side call, not assumed from `Plugins.md` alone:
   addon's existing JWT auth mechanism works fine as-is (permissions
   resolve against the live DB user, not token claims), but **the
   Dispatcharr account this addon is configured with must be an admin
-  account**, or server-side timeshift fails with a 403 that
-  `GetChannelStreamProperties()` surfaces as `PVR_ERROR_SERVER_ERROR` with
-  a log line naming both possible causes (plugin not installed/enabled, or
-  non-admin account) rather than a bare, unexplained failure.
+  account**, or server-side timeshift fails with a 403: `OpenLiveStream()`
+  returns `false` with a log line naming both possible causes (plugin not
+  installed/enabled, or non-admin account) rather than a bare, unexplained
+  failure. (Corrected 2026-11-29: this said `GetChannelStreamProperties()`
+  surfaced it as `PVR_ERROR_SERVER_ERROR`; that function makes no plugin
+  call in Server-side mode.)
 
   **Confirmed this is a blanket restriction, not specific to this
   plugin.** `apps/plugins/api_views.py`'s `PluginRunAPIView` resolves
@@ -470,9 +474,13 @@ Confirmed live via a temporary forced-non-admin override: the warning
 appeared, with the real admin account restored afterward and confirmed
 silent (no notification) on the next restart.
 
-`StartTimeshiftBuffer()` builds the final playlist URL from this addon's
+`StartTimeshiftBuffer()` built the final playlist URL from this addon's
 own configured Dispatcharr host plus the port/path the plugin reports back
-for its own file server, deliberately always as `http://` regardless of
+for its own file server (since the addon stopped handing Kodi the plugin's
+playlist, what is built that way is the file server's segment base URL,
+`BuildTimeshiftSegmentBaseUrl()` in `PluginUrlUtil.h`, from the start
+answer or the manifest refresh; updated 2026-11-29),
+deliberately always as `http://` regardless of
 the `use_https` setting -- the plugin's minimal file server has no TLS of
 its own and isn't assumed to sit behind whatever reverse-proxy/TLS
 termination the main API port might. If your Dispatcharr deployment splits
@@ -658,8 +666,9 @@ afterward.
 The "Instant replay from buffer" menu hook is retired as a result: plain
 Play now gets everything it offered (and real scrubbing, which it never
 could) with no extra step, the same way Local mode always has. The
-plugin's `snapshot_buffer` action remains in the plugin as a standalone
-capability -- see its own README -- but this addon no longer calls it.
+plugin's `snapshot_buffer` action stayed in the plugin for a while as a
+standalone capability; it was later removed too (`CHANGELOG.md`, the
+`timeshift_buffer` "Removed" entry; updated 2026-11-29).
 
 ## Two follow-up bugs found via real use, and their actual root causes
 
@@ -1028,6 +1037,9 @@ through to `OpenInProgressRecordingStream()`, which stores it on
 `InProgressRecordingStreamState::startTime`; `GetStreamTimes()`'s
 recording branch reports it via the new
 `GetInProgressRecordingStreamStartTime()` instead of a hardcoded `0`.
+(On `Piers` that function is gone: Kodi 22 asks a recording's times through
+`GetRecordedStreamTimes()`, and `GetStreamTimes()` is live-only; note
+2026-11-29.)
 Confirmed live (Windows, addon 0.9.0): started an instant recording of
 Channel A, played it back while still in progress. A -45s seek from
 01:21 landed at 00:38 (matches exactly); after playback resumed and
@@ -1745,6 +1757,13 @@ reaper reclaim it, and a genuinely long pause to confirm the heartbeat
 really does stay fresh throughout) -- both worth doing before trusting
 this fully, consistent with this project's own standard.
 
+*Update (note 2026-11-29):* the paused case was later tested and did fail:
+a paused viewer's own heartbeat went stale and the buffer was torn down
+under it. The fixes are the per-viewer heartbeat work below ("A crashed
+viewer's own reference-count entry ...", then the file-server keep-alive,
+`MaybeSendLiveTimeshiftKeepAlive()`) and "A dead ffmpeg no longer takes
+the rewind window with it (0.7.0)".
+
 ## A buffer that died mid-playback retried forever with no indication anything was wrong
 
 Found via a comparative-architecture review against `pvr.hts`/Tvheadend
@@ -1790,6 +1809,14 @@ deliberately killing the plugin's ffmpeg process mid-playback on the
 server, not done this pass) -- confidence here comes from reusing the
 exact same `fatalOut` mechanism already proven correct for the
 cold-start case, not a fresh, untested code path.
+
+*Update (note 2026-11-29): both halves of this have changed since.* A read
+of a stream marked fatal answers `0`, not `-1`, since 2026-10-20: `-1` left
+Kodi buffering, and only `0` ends a PVR channel (only the seek still answers
+`-1`). And since plugin 0.7.0 an ffmpeg that exits mid-session makes the
+buffer `ended`, not `fatal`; mid-playback `fatal` now means the buffer is
+gone or was replaced. "Stalled streams: what each read path does" below has
+the current behaviour.
 
 ### A crashed viewer's own reference-count entry never got cleaned up, silently defeating fast teardown
 
@@ -1853,7 +1880,9 @@ the plugin has no way to attribute one to a specific caller). The
 (refreshed only the buffer-wide timestamp); extended to also accept an
 optional `viewer_id` and refresh that viewer's own entry. The addon side
 (`pvr.dispatcharr-unofficial`) now calls it periodically -- every 10s, piggybacked
-on `ReadLiveTimeshiftStream()` rather than a dedicated thread, since
+on `ReadLiveTimeshiftStream()` rather than a dedicated thread (since 0.8.19's
+manifest route, only while that route does not answer, see "The manifest from
+the file server (0.8.19)"; note 2026-11-29), since
 that function already runs continuously for as long as playback
 continues -- comfortably under the 30s default `idle_timeout_seconds`,
 so a genuinely-still-watching viewer's own entry never goes stale
@@ -1874,11 +1903,13 @@ ignored). `_apply_read_heartbeat()` adds two limits from the branch's review, si
 token where the action needs a Dispatcharr login: a read whose token names a buffer replaced since it was authorized
 writes nothing (the check the action makes inside its atomic update), and reads add a new viewer only while fewer than
 32 are listed. So a viewer is kept listed by its reads alone, a stopped viewer's in-flight read does not add it back (the
-0.8.16 stop mark), and a pruned one is re-added by its next read. The API heartbeat is still what keeps a *paused*
-viewer listed, since a pause fetches nothing. (Since 2026-11-17 a paused viewer also sends a HEAD for the playlist
-every 10 s, `MaybeSendLiveTimeshiftKeepAlive()`, because Dispatcharr 0.34 can hold the API heartbeat in its task queue
-past the idle timeout: `docs/CLOSED_ITEMS.md`, "A paused viewer's timeshift buffer can be ended while Dispatcharr's
-task pool is busy".) A client whose reads carry no `viewer_id` (an older addon, any other
+0.8.16 stop mark), and a pruned one is re-added by its next read. A *paused* viewer reads nothing and never sends the
+`heartbeat` action either (only the read path sends it): what keeps it listed is its manifest poll, which carries its
+`viewer_id` (the `get_live_manifest` action, or from 0.8.19 the file server's manifest route), plus, since 2026-11-17,
+a HEAD for the playlist (`MaybeSendLiveTimeshiftKeepAlive()`) whenever nothing else reached the file server for 10 s,
+because Dispatcharr 0.34 can hold an action in its task queue past the idle timeout: `docs/CLOSED_ITEMS.md`, "A paused
+viewer's timeshift buffer can be ended while Dispatcharr's task pool is busy". (Corrected 2026-11-29: this said the API
+heartbeat keeps a paused viewer listed.) A client whose reads carry no `viewer_id` (an older addon, any other
 client) behaves as before, and an older plugin ignores the extra query param.
 
 **Update (2026-09-27, a 68th-pass audit): a non-string `viewer_id` broke
@@ -2102,7 +2133,10 @@ the general-purpose helper provides). Relies on
 10s interval, every read-loop iteration -- to keep the cached token
 fresh via the normal path in practice; a heartbeat skipped because the
 cached token happened to be stale is simply retried 10s later, never
-worth blocking a live read to guarantee.
+worth blocking a live read to guarantee. (Since 0.8.19's manifest route,
+neither the refresh nor the heartbeat goes through the API while the route
+answers, so nothing refreshes the token then and nothing needs it; note
+2026-11-29.)
 
 A background thread (so the read path never waits on the heartbeat call
 at all, bounded or not) was considered and deliberately not used: every
@@ -2340,6 +2374,12 @@ becomes worth the effort.
 The "lower-risk way to confirm the hypothesis directly" above turned out to be cheap: the plugin's file server hands out each segment whole, so consecutive segments of a running buffer can simply be downloaded and read. Fourteen consecutive segments from a real stream (plugin 0.7.0): every one of the five PIDs (PAT, SDT, PMT, video, audio) restarted its continuity counter at 0 at every file boundary -- a break at almost every PID at every splice -- and `ffmpeg -i` over the concatenation reported 14 `Packet corrupt` and 12 `corrupt input packet`, one per splice; rewriting just those 4-bit counters so they run on across the files brought the count to zero, which pins the cause. Binary-patching the counters at serve time was worked out and set aside (the plugin's file server runs in several worker processes, so the per-segment counter offset would need shared state), because the `segment` muxer is the cause and the `hls` muxer keeps one muxer, and so one set of counters, across its files: the same ffmpeg run over a captured stream with `-f hls -hls_time N -hls_list_size <visible> -hls_delete_threshold <visible> -hls_flags delete_segments+omit_endlist -hls_segment_filename seg_%05d.ts` produced the same `seg_%05d.ts` files and a playlist with `#EXT-X-MEDIA-SEQUENCE` and `#EXTINF` (the parser needed no change), with no break over 55 boundary checks. Old files are now deleted rather than renamed over, and `-hls_delete_threshold` set to the old window's extra half keeps the same 2x retention.
 
 Live, against the real instance with 0.8.0: 14 consecutive segments from a real stream, byte sizes equal to the manifest's, 63 boundary checks and zero breaks, `ffmpeg` over the concatenation silent apart from one pre-existing source timestamp warning. In Kodi, the same scripted run (75 s of play, a pause, four step seeks, 20 s more) on 0.7.0 then 0.8.0: **82 `Packet corrupt` lines against 0**, with the audio-sync warnings (4 in each, right after the seeks) and `non-existing PPS 0 referenced` noise (41 and 43, a property of that channel's own stream) unchanged -- so those were never this mechanism. A 200 s pause on a 1-minute buffer, longer than the window, resumed and played on with the "behind the oldest segment" clamp logged and no fatal error; with that buffer length a segment 0 request answered 404 once it had aged out, so disk use stays bounded, while ones 40 behind the newest were still served. The segment sizes, durations and playlist shape the addon reads are unchanged; the new-plugin-with-old-addon and old-plugin-with-new-addon pairings work, since neither side depends on how files are named or reused. `plugin.py`'s `_build_ffmpeg_command()` carries the reason, and `tests/test_timeshift_buffer.py` runs the real ffmpeg (skipped when it is absent) over a generated stream and checks the counters across the files: 30 breaks with the old muxer, 0 with the new.
+
+*Update (note 2026-11-29): since 0.8.19 the normal start is back on the `segment` muxer, with
+`-individual_header_trailer 0`, which keeps one MPEG-TS muxer across the files so the continuity counters still run
+on; the `hls` muxer is only the fallback for an ffmpeg with no usable audio map, the reaper's sweep deletes old files,
+and `_build_ffmpeg_command()`'s docstring now carries the reason for the segment muxer. See "Subtitles and teletext in
+the buffer (0.8.19)" below.*
 
 **Deliberately left open, not chased further this pass** -- flagged
 here rather than closed out, per the live-testing session's own
@@ -2599,6 +2639,13 @@ a live-edge seek tips it over into a severe, cascading decode-error
 storm far more easily than on Channel B, which starts from a nearly clean
 baseline.
 
+*Note (2026-11-29): `segment_seconds` is the `timeshift_buffer` plugin's
+setting, not Dispatcharr's, and the `ffprobe` above read the raw
+`/proxy/ts/stream/<uuid>` URL, which has no segmenter in the path, so the
+errors seen on it are the source stream's own -- what the later
+"Packet corrupt" measurement concluded ("a property of that channel's own
+stream").*
+
 This points at Dispatcharr's own segmenter/muxer behavior for this
 specific channel's encode characteristics as the likely actual root
 cause -- not this addon, not Kodi, not the OS/client. Reproducible with
@@ -2795,8 +2842,8 @@ coincidentally landing in this range.
 **Update: ruled out.** `timeshift_buffer`'s own source
 (`dispatcharr-plugin/timeshift_buffer/plugin.py`) computes
 `visible_segments = max(1, (buffer_minutes * 60) // segment_seconds)`
-(capped at `_MAX_VISIBLE_SEGMENTS` since 2026-11-03, which applies only from 240 minutes up),
-so `visible_segments * segment_seconds` always reduces to just
+(capped at `_MAX_VISIBLE_SEGMENTS` since 2026-11-03, which at the default 2 s segments applies only from 240 minutes
+up), so below that cap `visible_segments * segment_seconds` reduces to just
 `buffer_minutes * 60` -- the buffer's *full* rewindable window in
 seconds, not some smaller derived quantity. For that to land anywhere
 near 89-90s, `buffer_minutes` would need to be configured to roughly
@@ -2841,8 +2888,8 @@ within about 300ms -- never escalating into the sustained, severe
 tracks, and never requiring any intervention.
 
 The ~8.6s interval doesn't cleanly match this addon's own 10s
-real-time-updates heartbeat interval
-(`DispatcharrClient.cpp:3135`'s `kHeartbeatInterval`), so there's no
+live-timeshift viewer heartbeat interval
+(`kHeartbeatInterval` in `ReadLiveTimeshiftStream()`'s read path, `DispatcharrClient.cpp`), so there's no
 obvious correlation to this addon's own code.
 
 **Update: tested on Windows (addon 0.9.0, Channel A, 2026-09-09) --
@@ -3312,7 +3359,10 @@ listed segment is closed), and never revisits it, so whatever it first sampled i
 for that stream; the only protection on this side is the `Content-Range` cross-check,
 which ends the session rather than absorbing a corrected size. Whether this ever bites
 depends on the stat-visibility lag the plugin's re-stat guards against being real in
-practice (never observed here; ffmpeg's segment muxer lists a segment after closing it).
+practice (never observed here). (Corrected 2026-11-29: this said ffmpeg's segment muxer lists a segment after closing
+it; it renames the new playlist into place before it closes the segment it lists, `segment_end()` in
+`libavformat/segment.c`, which is why 0.8.19 writes with `+flush_packets`, see "Subtitles and teletext in the buffer
+(0.8.19)".)
 Left as a design decision, see `docs/OPEN_ITEMS.md`.
 
 ## Three small `timeshift_buffer` hardening fixes (0.6.6)
@@ -3581,7 +3631,9 @@ to the second stream, then played on (past two minutes). A Stop sent 20 s into t
 including a 1.5 s polling interval: the wait is taken in one-second slices that each hand the read back, so a longer total
 budget does not delay a stop. The shipped version (`ComputeLiveTailWaitBudgetMs()` and `ComputeTailWaitSleepMs()`,
 `CatchUpUtil.h`, live read only) gives a quiet buffer 70 s while the plugin keeps answering, keeps the ordinary three-segment
-budget when a refresh fails (an outage ends as fast as before), and stops the wait at once when the plugin reports the
+budget when a refresh fails (an outage ends as fast as before; since 2026-11-17 a refresh that fails while the plugin's
+file server still answers for the buffer counts as answering, for Dispatcharr 0.34's busy task pool,
+`DecideTailWaitFileServerCheck()`), and stops the wait at once when the plugin reports the
 ffmpeg ended. **Checked live with the shipped build** (two disposable channels on the lab server, synthetic streams
 served from the VM): (1) a channel with a backup stream whose timestamps were shifted by an hour: the picture froze at
 10.8 s, playback advanced again at 61.3 s and was still playing at two minutes, a screenshot after the resume showed
@@ -3612,7 +3664,9 @@ different plugin.
 **What the addon would need, none of which exists today.**
 1. **A direct live reader.** Server-side mode serves every byte of a live channel from the buffer's manifest
    (`OpenLiveTimeshiftStream()`, `ReadLiveTimeshiftStream()`); there is no code that streams the channel's own URL through
-   the addon's callbacks. Off and Local modes hand Kodi the URL and read nothing in the addon. A third stream path would
+   the addon's callbacks. Off and Local modes hand Kodi the URL and read nothing in the addon (on Kodi 22 the addon also
+opens the URL as a background warm-up that feeds Kodi nothing, see "Stalled streams: what each read path does", "Opening a stream"; note
+2026-11-29). A third stream path would
    be a long-lived curl read of `/proxy/ts/stream/<uuid>` with its own reconnect, stall and end-of-stream handling, next
    to the two stream paths (live buffer and in-progress recording) that each have a long incident history in this file.
 2. **A trigger.** The addon does not implement `PauseStream()` at all (no override in `PVRDispatcharr.h`), so it is never
@@ -3686,7 +3740,8 @@ same matrix there):
   is there for the continuity counters ("Packet corrupt", above). 0.8.19 did that ("Subtitles and teletext in the
   buffer (0.8.19)", below).
 - **Video: `0:v:0?`, the first video stream, without `:u`.** For video, `u` needs a picture size, which the probe only
-  learns from a keyframe. A source cut mid-GOP, with no keyframe within the probe's 5 s, probes as 0x0; `0:v:u?` then
+  learns from a keyframe. A source cut mid-GOP, with no keyframe within the probe's window (up to 7 s for MPEG-TS,
+measured for 0.8.19 below), probes as 0x0; `0:v:u?` then
   dropped the video and the segments were audio only, with no error. ffmpeg copies such a stream fine (0.8.17 did).
   Only the first: a source with several renditions in one TS (Dispatcharr's FFmpeg profile, `-map 0`, on an HLS master
   playlist; `docs/CLOSED_ITEMS.md`, "A channel that is slow to start") would otherwise be buffered whole, three
@@ -3955,7 +4010,9 @@ running). Turning on "ignore same-channel connections" in Dispatcharr's user lim
 ones the killed ffmpeg kept past the list (`-hls_delete_threshold`, a whole buffer's worth at the defaults) were never
 deleted by anyone (found by the branch's review; reproduced with ffmpeg 6.1: a 3-segment list with 3 kept past it left
 those 3 for good). The reaper's tick now deletes, for a buffer whose playlist was continued, segment files numbered
-below the first listed one by more than that threshold (`_sweep_stray_segments()`), which is ffmpeg's own rule.
+below the first listed one by more than that threshold (`_sweep_stray_segments()`), which is ffmpeg's own rule. (From
+0.8.19 the sweep runs for every buffer, since the `segment` muxer deletes none, and a restart no longer continues the
+playlist with `append_list`: "Subtitles and teletext in the buffer (0.8.19)", "Deleting old segments"; note 2026-11-29.)
 
 Every switch is followed, whether the format changed or not: the proxy fills its `video_codec` field only for the
 FFmpeg, VLC and Streamlink stream profiles (from their log output), not for the default Proxy profile. The price is
@@ -4127,6 +4184,11 @@ restart. A viewer at the live edge polled `get_live_manifest` two to three times
 heartbeats in 9.5 minutes, measured on the lab server), so one viewer used up a freshly started server in about a
 quarter of an hour. The poll is the whole cost: nothing in it needs Dispatcharr, only the plugin's Redis state and
 the files under `storage_path`, which the plugin's own file server already reads.
+
+The action itself runs not in that uwsgi worker but in a Celery prefork child of Dispatcharr's `celery,plugins`
+worker, with nothing gevent-patched there (socket, threading, time, select, os and subprocess all unpatched; Dispatcharr
+loads its gevent patch only into uwsgi): confirmed live 2026-11-29 on 0.34.1 with a throwaway probe plugin. So the
+plugin's file server and reaper threads in that child are real OS threads.
 
 **The plugin.** The file server answers `GET /<channel_uuid>/manifest.json?token=...&viewer_id=...`
 (`_MANIFEST_ROUTE_NAME`, `_BufferRequestHandler._serve_manifest()`) with the same JSON object the action returns

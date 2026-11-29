@@ -46,6 +46,8 @@ compare against.
   **Enable real-time recording/timer updates**: saving it restarts the addon, not Kodi. The README now says the same
   about the connection settings, and lists the API key among them. The troubleshooting guide now says to turn on
   Kodi's own debug logging too, and that the addon's switch shows only at the Advanced settings level.
+- The README says correctly why a Dispatcharr account with the Streamer role cannot be used: on Dispatcharr 0.34 it
+  logs in, but the server refuses it the channel list, so Kodi shows no channels.
 
 ## `timeshift_buffer` [0.8.20] - Unreleased
 

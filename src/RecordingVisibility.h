@@ -119,7 +119,7 @@ bool IsViewerRequestedOpen(int lastPropertiesRecordingId, std::chrono::steady_cl
 // again while !finished. In practice that means this last segment's
 // worth of content is stranded for the read that already hit that EOF
 // (Kodi typically tears the stream down soon after, well before a later
-// GetInProgressRecordingStreamLength()/DurationMs() poll -- which,
+// GetInProgressRecordingStreamLengthImpl()/DurationMsImpl() poll -- which,
 // unlike the read path, keeps calling this function unconditionally
 // regardless of `finished` -- would otherwise get a chance to pick up
 // the retried probe). Pass false here whenever this cycle's own probe

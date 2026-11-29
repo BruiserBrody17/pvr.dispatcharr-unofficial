@@ -143,7 +143,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 # ---------------------------------------------------------------------------
 # Redis-backed state. A plain Python module-level dict would NOT be shared
 # across Dispatcharr's worker processes (uWSGI workers up to 0.33, Celery
-# prefork worker processes from 0.34, where every action is a task) -- the
+# prefork worker processes from 0.34, where every action is a task, confirmed
+# live 2026-11-29 on 0.34.1) -- the
 # worker that handles start_buffer may not be the one that later handles
 # stop_buffer or heartbeat. Redis is the
 # same shared-state mechanism apps/proxy/live_proxy itself uses for exactly
@@ -175,8 +176,9 @@ _REDIS_START_BUFFER_LOCK_PREFIX = _REDIS_PREFIX + "start_lock:"
 # here costs nothing in practice but erring short would reopen the exact
 # race this lock exists to close if a legitimately-slow _start_ffmpeg()
 # call ever outlived a too-short TTL. A start parked past it anyway (a gevent
-# worker busy elsewhere on 0.33 and earlier, or any stalled worker process)
-# finds out at _renew_start_buffer_lock().
+# worker busy elsewhere on 0.33 and earlier; on 0.34, whose Celery prefork
+# processes are not gevent-patched, a stalled process) finds out at
+# _renew_start_buffer_lock().
 _START_BUFFER_LOCK_TTL = 30
 # Reserved lock name (not a channel uuid) for the section of start_buffer that counts the running buffers and
 # registers the new one, so max_concurrent_buffers holds across channels.
@@ -207,8 +209,10 @@ _MAX_SEGMENT_SECONDS = 20
 # cache) and was 6 MB of JSON per answer; 7200 is 4 hours at the default segment length (1 MB, 0.2 s with the files
 # cached), and a day still fits with 12-second segments. Moving the stat sweep out of _manifest_cache_lock would not
 # have helped on 0.33 and earlier, whose workers are gevent greenlets: a stat() does not yield, so a long sweep held the
-# whole worker either way. That reasoning has not been redone for 0.34's Celery prefork processes and the file server's
-# threaded manifest route; the cap is what bounds the sweep on any version.
+# whole worker either way. That reasoning does not hold on 0.34: actions run in Celery prefork processes that are not
+# gevent-patched (confirmed live 2026-11-29 on 0.34.1), so the file server's threads are real OS threads, and one
+# waiting on _manifest_cache_lock behind a long sweep is held by the lock alone. The cap is what bounds the sweep on any
+# version.
 _MAX_VISIBLE_SEGMENTS = 7200
 
 _HTTP_THREAD_NAME = "timeshift_buffer_http"
@@ -602,8 +606,9 @@ def _renew_start_buffer_lock(channel_uuid: str, token: str) -> bool:
     """Whether this caller still holds the lock, and if so a fresh _START_BUFFER_LOCK_TTL on it. A start checks this
     before it spawns ffmpeg and before it writes its state: up to 0.33 Dispatcharr's workers are gevent greenlets, and
     another greenlet's blocking work on the same worker (a teardown's `rmtree` of a large buffer) can park this one at
-    any Redis call past the TTL (from 0.34 an action runs in a Celery prefork process, which a stall can hold the same
-    way). A start on another worker can then take the lock and start its own buffer, and the parked
+    any Redis call past the TTL (from 0.34 an action runs in a Celery prefork process with no gevent patching,
+    confirmed live 2026-11-29 on 0.34.1, which a stall can hold the same way). A start on another worker can then take
+    the lock and start its own buffer, and the parked
     one resuming would stop that ffmpeg as untracked and write its state over the other's. Renewing, not only
     checking, gives the step that follows a full TTL of its own, so only a second park of that length inside it can
     still lose the lock; _start_ffmpeg() checks again after the one wait it can make. A lock that merely expired, with
@@ -1647,8 +1652,9 @@ def _create_http_server(port: int, logger):
 def _ensure_http_server_running(storage_path: str, port: int, logger):
     # Serialized: every run() calls this first, and several can land at once on
     # the first requests after a worker starts (0.33's gevent workers run each
-    # request in its own greenlet; a 0.34 Celery prefork process runs one action
-    # at a time, where the lock costs nothing). Unlocked, two of them both pass the "not running yet"
+    # request in its own greenlet; a 0.34 Celery prefork process, not
+    # gevent-patched (confirmed live 2026-11-29 on 0.34.1), runs one action at a
+    # time, where the lock costs nothing). Unlocked, two of them both pass the "not running yet"
     # check and both bind -- SO_REUSEPORT lets the second succeed -- and the
     # module keeps only the second server's handle, so the first listener can
     # never be shut down by stop() and answers requests for the life of the worker.

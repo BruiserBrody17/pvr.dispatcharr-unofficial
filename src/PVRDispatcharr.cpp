@@ -5049,7 +5049,7 @@ int64_t PVRDispatcharr::LengthRecordedStream(int64_t streamId)
 try
 {
   // Same self-heal persistence gap as ReadRecordedStream() above --
-  // GetInProgressRecordingStreamLength() also calls
+  // GetInProgressRecordingStreamLengthImpl() also calls
   // RefreshInProgressRecordingManifest() internally, which can trigger
   // the same proactive key-regeneration self-heal.
   ApiKeyPersistScope persistKey(*this);
@@ -5734,7 +5734,7 @@ std::optional<PVR_ERROR> PVRDispatcharr::AddSeriesTimer(const kodi::addon::PVRTi
   // their own (see dispatcharr::BuildSeriesRuleRequestBody()'s own comment, TimerRequestBuilder.h). The
   // title mode is the one exception: it comes from the global series_rule_title_mode setting, and is ""
   // (key omitted, the server's own "exact") unless the user chose otherwise. Only a NEW rule reads it;
-  // UpdateTimer() echoes the rule's own cached mode, so changing the setting never rewrites an existing rule.
+  // UpdateSeriesTimer() echoes the rule's own cached mode, so changing the setting never rewrites an existing rule.
   ok = m_client.CreateSeriesRule(
       static_cast<int>(timer.GetClientChannelUid()), tvgId,
       dispatcharr::ResolveSeriesRuleMatchTitle(timer.GetEPGSearchString(), timer.GetTitle()),
@@ -6382,8 +6382,9 @@ std::optional<PVR_ERROR> PVRDispatcharr::UpdateOneTimeTimer(const kodi::addon::P
   // stale window, still read as SCHEDULED to Kodi -- so an edit fell
   // through to the plain-PATCH branch below instead of the dedicated
   // extend endpoint, and per ExtendRecording()'s own comment, that
-  // bare PATCH revokes the running Celery task instead of extending
-  // it: exactly the failure this dedicated-endpoint routing exists to
+  // bare PATCH revoked the running Celery task instead of extending
+  // it (on the Dispatcharr of the time; 0.34.1's signal skips the revoke
+  // while recording, see that comment): exactly the failure this dedicated-endpoint routing exists to
   // avoid, just reached via stale Kodi state instead of never routing
   // there at all. Fetching the recording's own live isInProgress
   // fresh (rather than trusting timer.GetState()) fixes this the same
@@ -6441,8 +6442,9 @@ std::optional<PVR_ERROR> PVRDispatcharr::UpdateOneTimeTimer(const kodi::addon::P
     // action opens exactly this same timer-edit dialog) -- routed to
     // the dedicated extend endpoint, NOT UpdateOneTimeRecording()'s
     // generic PATCH: see ExtendRecording()'s own comment for why a bare
-    // PATCH here would actually revoke the running Celery task instead
-    // of extending it. Dispatcharr's endpoint takes a relative
+    // PATCH here revoked the running Celery task instead of extending it
+    // on the Dispatcharr of the time (0.34.1 no longer does), and why the
+    // endpoint is kept regardless. Dispatcharr's endpoint takes a relative
     // extra_minutes, not the absolute end time Kodi hands back here, so
     // the current end time has to be fetched fresh first -- Kodi
     // doesn't send the pre-edit value, and this addon's own last-polled

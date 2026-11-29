@@ -124,6 +124,7 @@ docs/OPEN_ITEMS.md|function|fill_template
 docs/OPEN_ITEMS.md|function|passed_pull_request_run
 docs/OPEN_ITEMS.md|function|recordings_queryset_for_user
 docs/OPEN_ITEMS.md|setting|epg_default_prev_days
+docs/OPEN_ITEMS.md|setting|permission_classes_by_action
 docs/PVR_HTS_COMPARISON.md|function|SendSubscribe
 docs/PVR_HTS_COMPARISON.md|function|SwitchToChannel
 docs/PVR_HTS_COMPARISON.md|function|profile_chain_work
@@ -151,6 +152,7 @@ docs/RECORDINGS.md|function|OnPlayBackError
 docs/RECORDINGS.md|function|OpenWithCURL
 docs/RECORDINGS.md|function|OpenWithFFmpeg
 docs/RECORDINGS.md|function|RewritePlaylist
+docs/RECORDINGS.md|function|SeekRecordingStream
 docs/RECORDINGS.md|function|SetFileDetails
 docs/RECORDINGS.md|function|SetMarginEnd
 docs/RECORDINGS.md|function|SetMarginStart
@@ -172,6 +174,7 @@ docs/RECURRING_RULES.md|setting|system_settings
 docs/TEST_COVERAGE.md|function|FindLatestPendingTitleForChannel
 docs/TEST_COVERAGE.md|function|GetTimezoneBias
 docs/TEST_COVERAGE.md|function|IsApiKeyValidFor
+docs/TEST_COVERAGE.md|function|SeekRecordingStream
 docs/TEST_COVERAGE.md|function|ShouldReseedInProgressSegmentCache
 docs/TEST_COVERAGE.md|function|_release
 docs/TEST_COVERAGE.md|function|_time_to_seconds
@@ -189,6 +192,7 @@ docs/TIMESHIFT.md|function|CheckDependencies
 docs/TIMESHIFT.md|function|CloseFile
 docs/TIMESHIFT.md|function|ClosePVRStream
 docs/TIMESHIFT.md|function|GetBlockSize
+docs/TIMESHIFT.md|function|GetInProgressRecordingStreamStartTime
 docs/TIMESHIFT.md|function|GetTimes
 docs/TIMESHIFT.md|function|Install
 docs/TIMESHIFT.md|function|InstallFromZip

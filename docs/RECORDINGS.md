@@ -357,6 +357,9 @@ manager (`PVR.GetTimers`/`PVR.DeleteTimer` via JSON-RPC) -- confirming:
 
 ## In-progress playback through `inputstream.ffmpegdirect` (since replaced)
 
+*Historical: this whole mechanism was removed; see "In-progress playback through the addon's own reader" below. The
+Kodi-side resume/watched finding and the `end_time` source reading in it still hold.*
+
 - **In-progress recording playback, via `inputstream.ffmpegdirect`
   (`enable_inprogress_playback` setting, off by default, experimental).**
   Confirmed query-param auth is **not** a usable alternative to the
@@ -1155,7 +1158,11 @@ manager (`PVR.GetTimers`/`PVR.DeleteTimer` via JSON-RPC) -- confirming:
   with mutex-backed lock/unlock callbacks -- libcurl doesn't lock a share
   object internally, that's on the application. Verified no regressions
   across channels/recordings/timers/`AddTimer()`/playback after the
-  rebuild.
+  rebuild. *(2026-11-29: since 2026-10-05 the share carries DNS and TLS
+  sessions only -- connection sharing crashed inside libcurl, see the update
+  under "In-progress playback: later fixes" -- so `Request()` calls no longer
+  reuse each other's connections; only the long-lived recording read handle
+  keeps a keep-alive connection.)*
   This closed most, but confirmed not all, of the gap: the companion
   session's post-fix WiFi timing was 2/3 runs at ~0.1s (matching the raw
   api latency floor) but one run at 8.4s, still in the original
@@ -1249,7 +1256,10 @@ manager (`PVR.GetTimers`/`PVR.DeleteTimer` via JSON-RPC) -- confirming:
   already-airing EPG event, confirmed against a real one, so exact-time
   matching missed the single most common case: "Record" on something
   currently on) and using it in `GetRecordings()` in place of the
-  `"Recording <id>"` fallback. Live-tested against several real EPG
+  `"Recording <id>"` fallback. (Since 2026-09-26 matched by the recording's
+  id instead: channel-only matching let any other untitled recording on that
+  channel borrow the title. See `FindPendingTitleForRecording()`,
+  `PendingTitleLookup.h`.) Live-tested against several real EPG
   broadcasts (including an already-airing one) and confirmed the correct
   title end to end with no regressions -- but this server's own
   enrichment turned out to be fast enough in testing (both for
@@ -1923,7 +1933,9 @@ manager (`PVR.GetTimers`/`PVR.DeleteTimer` via JSON-RPC) -- confirming:
   already gone by the time a paused viewer resumes (a pause past Dispatcharr's
   4-hour cap, the device asleep past the TTL, a network outage longer than
   the TTL) still hits the old unbounded segment-404 retry -- see
-  `docs/OPEN_ITEMS.md`'s entry on this.
+  `docs/OPEN_ITEMS.md`'s entry on this. *(2026-11-29: closed the same day by
+  the deleted-recording fix two entries below: a segment 404 now runs one
+  refresh and ends the stream when the content is gone, `contentGone`.)*
 - **Opening an in-progress recording within its first ~3 seconds failed
   outright instead of waiting for it to start (2026-09-30).** With
   real-time updates on, Kodi lists a newly started recording about a second
@@ -2799,7 +2811,15 @@ the delta (Kodi doesn't send the pre-edit value, and this addon's own
 last-polled copy could be stale); a delta `<= 0` (an unchanged or
 earlier end time -- Kodi's dialog has no separate "shorten" action) is
 rejected client-side as `PVR_ERROR_INVALID_PARAMETERS` before any
-request is sent, matching the server's own validation. Tested live on
+request is sent, matching the server's own validation. *(2026-11-29: both
+halves have moved on. The branch is now taken from a fresh single-recording
+lookup (`GetRecordingById()`, `ClassifyOneTimeTimerEdit()` in
+`RecordingVisibility.h`), not Kodi's cached timer state, and an unchanged end
+time with a changed title renames the recording instead of failing. On
+Dispatcharr 0.34.1 the `pre_save` signal itself skips revoking a task whose
+recording is running (`revoke_old_task_on_update`, `apps/channels/signals.py`),
+so a plain PATCH would no longer stop it either; the dedicated endpoint stays
+for its relative-minutes contract and its `recording_extended` push.)* Tested live on
 Windows against a real instant recording: extended an in-progress timer's end
 time by 15 minutes via Kodi's actual Timers-window edit dialog (its
 "Numeric pad" time-entry sub-dialog needed real numeric-pad key actions
@@ -3325,7 +3345,7 @@ where asked. Live timeshift's three-segment margin shares the helper and was not
 
 *Each of these closes an entry in `docs/OPEN_ITEMS.md`; what was and was not exercised live is stated there.*
 
-**Editing a series rule's match pattern replaces the rule.** A changed title or channel-derived `tvg_id` is a new identity to Dispatcharr's upsert and used to leave the old rule and its future recordings in place. `UpdateTimer()` now creates the new rule first and deletes the old by `(title, tvg_id, source)` only after that succeeded (`ShouldReplaceSeriesRuleOnEdit()`, `TimerIdentity.h`). A source-only difference is deliberately not a replacement: the delete omits the source when the rule is unpinned and would then match every source's rule with that title and `tvg_id`, including one the same save upgraded in place. Dispatcharr does not evaluate a rule at create time, so the delete cannot take recordings the new rule has already materialized.
+**Editing a series rule's match pattern replaces the rule.** A changed title or channel-derived `tvg_id` is a new identity to Dispatcharr's upsert and used to leave the old rule and its future recordings in place. `UpdateTimer()` now creates the new rule first and deletes the old by `(title, tvg_id, source)` only after that succeeded (`ShouldReplaceSeriesRuleOnEdit()`, `TimerIdentity.h`). A source-only difference is deliberately not a replacement: the delete omits the source when the rule is unpinned and would then match every source's rule with that title and `tvg_id`, including one the same save upgraded in place. *(2026-11-29: that holds for an unpinned old rule. For a pinned one a different source is a different identity and is replaced, the delete scoped to the old source, since 2026-11-12; `UpdateTimer()` checks `SeriesRuleDeleteTakesSibling()` first.)* Dispatcharr does not evaluate a rule at create time, so the delete cannot take recordings the new rule has already materialized.
 
 **A failed lookup no longer decides a delete.** `DeleteTimer()` on a one-time recording used to fall through to the destructive delete when the server lookup failed and Kodi's stale `forceDelete` was false. Both guesses are wrong in a real way -- Delete destroys a running recording's file, and Stop (answered 200 for everything but completed/interrupted/failed) leaves a terminal-status row with no file for one that has not started -- so `DecideDeleteTimerAction()` (`RecordingVisibility.h`) treats a 404 as already gone, keeps Stop when Kodi itself says it is recording, and otherwise refuses and tells the user to try again.
 
