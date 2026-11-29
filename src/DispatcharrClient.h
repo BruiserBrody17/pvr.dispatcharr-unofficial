@@ -774,10 +774,9 @@ public:
   // GetStreamTimes()'s PTSBegin. 0 when no stream is open.
   int64_t GetLiveTimeshiftStreamBeginMs();
 
-  // Byte position of the oldest segment still real server-side -- see
-  // dispatcharr::FirstAvailableLiveSegmentIndex(). 0 when nothing has rolled
-  // off yet. The caller must hold m_liveStateMutex.
-  int64_t FirstAvailableLiveByteOffset() const;
+  // FirstAvailableLiveByteOffset() under m_liveStateMutex, for a caller outside this class: the glue harness's stream
+  // driver, whose random seeks had called the unlocked one without the lock its precondition asks for.
+  int64_t LockedFirstAvailableLiveByteOffset() const;
   // Real UTC wall-clock moment corresponding to this session's local byte
   // 0/PTS 0 (see LiveTimeshiftStreamState::wallClockAnchor's own comment)
   // -- for GetStreamTimes()'s startTime, which must NOT be 0/unset: Kodi-
@@ -869,6 +868,10 @@ public:
   size_t OpenRecordedStreamCount() const;
 
 private:
+  // Byte position of the oldest segment still real server-side -- see
+  // dispatcharr::FirstAvailableLiveSegmentIndex(). 0 when nothing has rolled
+  // off yet. The caller must hold m_liveStateMutex.
+  int64_t FirstAvailableLiveByteOffset() const;
   // SetDvrOffsetMinutes()'s GET-merge-PATCH; the caller holds m_dvrSettingsMutex.
   bool SetDvrOffsetMinutesLocked(const int* preMinutes, const int* postMinutes, std::string& error);
 

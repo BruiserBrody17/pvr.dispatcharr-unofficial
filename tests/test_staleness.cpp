@@ -159,6 +159,19 @@ TEST_CASE("ChooseInProgressRefreshInterval switches at the near-tail threshold",
                                         false, now, kNear) == kInProgressFarFromTailRefreshInterval);
 }
 
+TEST_CASE("ChooseInProgressRefreshInterval backs off from exactly the near-tail threshold", "[Staleness]")
+{
+  // One byte per millisecond, so the content ahead is exactly the threshold: "near" is strictly less than it (the
+  // boundary itself was not pinned, the 2026-11-28 bug sweep's mutation run).
+  auto now = std::chrono::steady_clock::now();
+  std::chrono::steady_clock::time_point never;
+  const int64_t thresholdMs = kInProgressNearTailContent.count();
+  const int64_t total = 3'600'000;
+  CHECK(ChooseInProgressRefreshInterval(total - thresholdMs, total, total, never, false, now, kNear) ==
+        kInProgressFarFromTailRefreshInterval);
+  CHECK(ChooseInProgressRefreshInterval(total - thresholdMs + 1, total, total, never, false, now, kNear) == kNear);
+}
+
 TEST_CASE("ChooseInProgressRefreshInterval keeps the short interval just after a seek or a 404", "[Staleness]")
 {
   auto now = std::chrono::steady_clock::now();

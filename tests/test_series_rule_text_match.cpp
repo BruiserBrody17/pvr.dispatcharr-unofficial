@@ -289,6 +289,33 @@ TEST_CASE("MatchSeriesText declines a query whose server-side expansion leaves a
   CHECK(MatchSeriesText(SeriesTextMode::kContains, "\"A\" \"B\" P0 \"C\"", "A B P0 C") == SeriesTextMatch::kMatches);
 }
 
+TEST_CASE("MatchSeriesText expands a phrase key of two digits", "[SeriesRuleTextMatch]")
+{
+  // The eleventh quoted phrase gets the key `\0P10\0`: a key reader that took one digit only would leave it raw, so the
+  // eleventh phrase onward stopped expanding (a mutant no curated case noticed, the 2026-11-28 bug sweep).
+  std::string query;
+  std::string text;
+  for (int i = 0; i < 11; ++i)
+  {
+    query += "\"w" + std::to_string(i) + "x\" ";
+    text += "w" + std::to_string(i) + "x ";
+  }
+  CHECK(MatchSeriesText(SeriesTextMode::kSearch, query, text) == SeriesTextMatch::kMatches);
+  CHECK(MatchSeriesText(SeriesTextMode::kSearch, query, text.substr(0, text.rfind("w10x"))) ==
+        SeriesTextMatch::kNoMatch);
+}
+
+TEST_CASE("MatchSeriesText evaluates a P01 the server does not read as a phrase key", "[SeriesRuleTextMatch]")
+{
+  // Python's str() never writes a leading zero, so `P01` between the keys of phrases 2 and 3 is plain text to 0.34.1's
+  // _expand_placeholders() and the server evaluates the rule; read as key 1 (below the left key's 2) it would be
+  // declined as leaving a NUL, as `P1` there is.
+  CHECK(MatchSeriesText(SeriesTextMode::kContains, "\"A\" \"B\" \"C\"P01\"D\"", "A B CP01D") ==
+        SeriesTextMatch::kMatches);
+  CHECK(MatchSeriesText(SeriesTextMode::kContains, "\"A\" \"B\" \"C\"P1\"D\"", "A B CP1D") ==
+        SeriesTextMatch::kUnsupported);
+}
+
 TEST_CASE("MatchSeriesText does not count parentheses inside a quoted phrase toward the group bound",
           "[SeriesRuleTextMatch]")
 {

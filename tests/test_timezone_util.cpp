@@ -84,6 +84,34 @@ TEST_CASE("US/Canada zone (America/New_York) transitions at the correct instants
   }
 }
 
+TEST_CASE("US/Canada zone (America/New_York) transitions at the correct instants after 2038", "[TimeZoneUtil]")
+{
+  // 2040: DST from Sunday 11 March 07:00 UTC to Sunday 4 November 06:00 UTC. The transition dates come from
+  // NthWeekdayOfMonth(), which no case past 2037 reached (the shared-helpers refactor moved it off timegm(); the
+  // 2026-11-28 bug sweep's mutation run), and a mid-season date alone would not see a wrong day of the month.
+  if (sizeof(time_t) < 8)
+    SKIP("a 32-bit time_t cannot hold a date past 2038");
+  int offset = 0;
+  const struct
+  {
+    time_t when;
+    int expected;
+  } cases[] = {
+      {static_cast<time_t>(2210241600LL), -300}, // midwinter
+      {static_cast<time_t>(2215061999LL), -300}, // just before spring-forward
+      {static_cast<time_t>(2215062000LL), -240}, // exactly at spring-forward
+      {static_cast<time_t>(2224756800LL), -240}, // midsummer
+      {static_cast<time_t>(2235621599LL), -240}, // just before fall-back
+      {static_cast<time_t>(2235621600LL), -300}, // exactly at fall-back
+  };
+  for (const auto& c : cases)
+  {
+    INFO("at " << static_cast<long long>(c.when));
+    REQUIRE(ComputeKnownZoneOffsetMinutes("America/New_York", c.when, offset));
+    CHECK(offset == c.expected);
+  }
+}
+
 TEST_CASE("EU zone (Europe/Paris) transitions at the correct instants", "[TimeZoneUtil]")
 {
   int offset = 0;

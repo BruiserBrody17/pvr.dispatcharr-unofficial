@@ -1872,6 +1872,10 @@ term (`"A" "B"P0"C"`) is declined, with three controls that are not. The sweep's
 pairs and 30,000 quote-heavy ones (the code before: about 4,400 per 20,000); it lives outside the repo, with the
 sweep's other repros.
 
+2026-11-29: two mutation survivors of the 2026-11-28 bug sweep pinned (`docs/CLOSED_ITEMS.md`'s entry on the four
+behaviours). An eleven-phrase query expands its two-digit key `\0P10\0` (one-digit keys only fails it), and `P01`
+between the keys of phrases 2 and 3 is evaluated while `P1` there is declined (dropping the leading-zero rule fails it).
+
 ### `SettingsDuringConstruction`
 
 `ConstructionDeliveryTracker`, the bookkeeping behind re-delivering a settings save that arrived while a PVR instance
@@ -2172,6 +2176,9 @@ freshness hint.
 stop a fetch that was already running from committing its pre-change result as fresh (unit-tested helper; not exercised live).
 
 `Staleness` also gained `kGuideRefetchAfterRenumber`, `IsGuideRefetchPending()` and `IsGuideRefetchDue()` (added 2026-10-02, fixing a gap confirmed live -- see `docs/EPG.md`): a detected channel renumbering schedules one more guide fetch 330 s later, past Dispatcharr's 300 s guide cache that a manual renumber does not invalidate (a fetch 70 s after one still listed the old number; the follow-up listed the new one). The scheduling and clearing live in `PVRDispatcharr` (`m_epgRefetchDueAt`) and were confirmed live, not unit-tested.
+
+2026-11-29: `ChooseInProgressRefreshInterval()`'s boundary itself, with one byte per millisecond so the content ahead is
+exactly 30,000 ms: that backs off, a millisecond less keeps the short interval (`<=` fails it; the 2026-11-28 bug sweep).
 
 ### `StreamPropertyUtil`
 
@@ -2476,6 +2483,10 @@ Winnipeg table (a pre-2026e server reads as legacy zone data, not as a constant 
 just Winnipeg and its aliases on a 2026c/2026d database (recognised by Winnipeg's January 2027 offset, checked against
 PyPI's `tzdata` 2026.4) instead of failing there. With the table row reverted, three Catch2 cases and three pytest
 checks fail.
+
+2026-11-29: `America/New_York` at its 2040 transitions, a second either side of each plus mid-winter and mid-summer,
+the first case past 2037 to reach `NthWeekdayOfMonth()` (skipped on a 32-bit `time_t`; a wrong year after 2037 fails
+it; the 2026-11-28 bug sweep).
 
 ### `UnprobeableSegment`
 
