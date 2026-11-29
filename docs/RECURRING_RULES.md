@@ -9,8 +9,9 @@ wired up to it. Confirmed fully live/reachable before building against it
 (`GET`/`POST /api/channels/recurring-rules/`, `GET`/`PUT`/`PATCH`/`DELETE
 .../{id}/`) -> an hourly Celery beat task
 (`maintain_recurring_recordings`) -> `sync_recurring_rule_impl`, which
-materializes real `Recording` rows up to 14 days ahead for every enabled
-rule, tagging each with `custom_properties.rule = {"type": "recurring",
+materializes real `Recording` rows for every enabled rule (up to 14 days
+ahead on the hourly pass, and all the way to the rule's `end_date` on a
+create or edit -- see "a rolling `end_date` window" below), tagging each with `custom_properties.rule = {"type": "recurring",
 "id": <rule id>, ...}`.
 
 ## Kodi-side representation: parent rule + child instances
@@ -813,7 +814,7 @@ end, confirmed against Dispatcharr's source, see the first section of `docs/RECO
 - Only a table zone is checked (a "manual" offset is the user's own number). A disagreement logs a warning and queues a
   notification when an override comes into force or changes.
 
-Not live-checked: a server whose tz data really disagrees with the table does not exist yet (the first day it can is
-2026-11-01); the unit tests and the glue scenario `offset_cross_check` (a fake server in a fixed-offset zone whose occurrence
+Not live-checked as of 2026-10-06, when a server whose tz data really disagreed with the table could not exist yet (the
+first day it could was 2026-11-01); the unit tests and the glue scenario `offset_cross_check` (a fake server in a fixed-offset zone whose occurrence
 implies an hour less than the table) stand in for it. The scenario's rule and occurrence are dated from the clock, because the
 check reads only occurrences that have not started, and its zone has no daylight saving so it does not depend on the time of year.

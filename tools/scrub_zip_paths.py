@@ -8,9 +8,10 @@ zips, built against Kodi's own dependency tree under the builder's home director
 neutral path takes hours, so after the link:
 
 - in a binary member (one containing NUL bytes), each string that contains the prefix (the run of printable bytes
-  around it) is replaced whole by `/build` and NUL padding to the same size, so what remains is neither the path nor
-  the build tree's layout (the first version overwrote only the prefix and left
-  `/build//////android-build/kodi-source-arm/...` behind, which still described the builder's directory layout);
+  around it) is replaced up to its last `/` by `/build` and NUL padding to the same size, so what remains is neither
+  the path nor the build tree's layout (the first version overwrote only the prefix and left
+  `/build//////android-build/kodi-source-arm/...` behind, which still described the builder's directory layout); the
+  last `/` and what follows it stay, for the reason `_blank_c_strings()` gives;
 - in a text member, each occurrence of the prefix is replaced by `/build` padded with slashes to the same length.
 
 Same size either way, so every offset stays valid and the binary is the same program: the text is only ever an error
@@ -94,8 +95,9 @@ def _blank_c_strings(data: bytes, prefixes: list) -> tuple:
 
 
 def scrub_bytes(data: bytes, prefixes: list) -> tuple:
-    """(new bytes, count). A binary member (any NUL byte) has each string containing a prefix blanked whole; a text
-    member has the prefix itself overwritten (longer prefixes first, so one containing another is not half-replaced)."""
+    """(new bytes, count). A binary member (any NUL byte) has each string containing a prefix blanked up to its last
+    `/` (`_blank_c_strings()`); a text member has the prefix itself overwritten (longer prefixes first, so one
+    containing another is not half-replaced)."""
     if b"\x00" in data:
         return _blank_c_strings(data, prefixes)
     count = 0

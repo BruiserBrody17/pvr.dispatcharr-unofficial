@@ -68,7 +68,8 @@ Not substituted for by a virtual GPU or a laptop.
   `sources/pvr.dispatcharr-unofficial/pvr.dispatcharr-unofficial-<PKG_VERSION>.tar.gz`, write its
   SHA256 into that file's `.sha256` sidecar and into the tree's copy of `package.mk` (never the
   repo's), delete the old `build/` and `install_pkg/` entries for the addon, and run
-  `PROJECT=Amlogic-ce ARCH=arm DEVICE=Amlogic-ng ./scripts/create_addon pvr.dispatcharr-unofficial`.
+  `PROJECT=Amlogic-ce ARCH=aarch64 DEVICE=Amlogic-no ./scripts/create_addon pvr.dispatcharr-unofficial`
+  (the `Piers` tree, `22.0-Piers_rc1`; on `Omega`'s `coreelec-21` it is `ARCH=arm DEVICE=Amlogic-ng`).
   If `target/addons/...` still holds an old zip, zip the installed `addon.xml`, `resources/` and
   the versioned `.so` yourself.
   Lab result (2026-10-02, a real N2+, CoreELEC Omega): installs, enables and creates the PVR

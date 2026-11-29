@@ -199,7 +199,9 @@ bool ShouldOfferCatchup(bool channelCatchupEnabled, bool catchupEnabledGlobally,
 
 int ComputeGuidePrevDays(const std::vector<int>& offeredCatchupDays)
 {
-  constexpr int kServerMaxPrevDays = 30; // Dispatcharr clamps prev_days to this
+  // Dispatcharr's default maximum: 0.34.1 clamps prev_days to epg_settings.epg_history_max_days, 30 unless the admin
+  // raised it (up to 365).
+  constexpr int kServerMaxPrevDays = 30;
   int days = 0;
   for (int d : offeredCatchupDays)
   {

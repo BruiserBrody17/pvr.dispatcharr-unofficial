@@ -95,7 +95,9 @@ nlohmann::json BuildRecurringRuleUpdateBody(const RecurringRuleEditPatch& patch)
 
 // DispatcharrClient::UpdateOneTimeRecording()'s own PATCH body. Always
 // includes both start_time and end_time -- confirmed live that a PATCH
-// omitting either one crashes server-side.
+// omitting them crashed server-side on the Dispatcharr version tested then
+// (0.34.1's validate() falls back to the stored times; sending both stays
+// harmless).
 nlohmann::json BuildOneTimeRecordingPatchBody(time_t start, time_t end, int channelId = 0);
 
 // The channel id an edit of a not-yet-started one-time recording should send,

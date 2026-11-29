@@ -137,7 +137,8 @@ bool ShouldOfferCatchup(bool channelCatchupEnabled, bool catchupEnabledGlobally,
 // programmes"). Measured against a real instance: prev_days=1 costs about a quarter
 // more guide traffic (about 25% larger, 30 s against 24 s) and 3, 7 and 30 are
 // byte-identical -- the guide source holds only about two days of history -- so the
-// largest window is simply asked for and the server's own 30-day cap applied here as well.
+// largest window is simply asked for, capped here at Dispatcharr's default maximum of 30 days
+// (0.34.1's epg_settings.epg_history_max_days, which an admin can raise to 365).
 int ComputeGuidePrevDays(const std::vector<int>& offeredCatchupDays);
 
 // The query string of the guide fetch (`/output/epg?...`): always the channel-id source, plus `prev_days` when asked.

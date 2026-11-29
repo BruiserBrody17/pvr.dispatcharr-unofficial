@@ -38,7 +38,7 @@ struct EpgEntry
 // Normalizes an XMLTV <date> value into the "YYYY-MM-DD"/"YYYY-MM" shape
 // Kodi's own CDateTime::SetFromW3CDate() needs to read a month/day out of
 // it. The XMLTV DTD's own <date> format is a plain digit-string prefix of
-// "YYYYMMDDhhmmss" (see this file's own top-of-file comment) -- no
+// "YYYYMMDDhhmmss" -- no
 // hyphens at all -- but SetFromW3CDate() only reads month/day when the
 // string is at least 10 characters long AND has hyphens at exactly
 // positions 4 and 7 ("YYYY-MM-DD"); a raw 8-digit "YYYYMMDD" is only 8
@@ -105,9 +105,13 @@ time_t ParseXmlTvTime(const std::string& timeStr);
 // Parses a Dispatcharr XMLTV guide document (as returned by
 // GET {base}/output/epg) into programme entries keyed by the XMLTV
 // <channel id="..."> value. Confirmed against a live instance: Dispatcharr
-// uses the channel's channel_number here, NOT its tvg_id (e.g. Channel G
+// uses the channel's number here, NOT its tvg_id (e.g. Channel G
 // with channel_number 1 and tvg_id "ChannelG.example" appears in the XMLTV
-// as <channel id="1">) -- match on Channel::channelNumber, not tvgId.
+// as <channel id="1">) -- match on Channel::channelNumber, not tvgId. The
+// number is the override-aware effective_channel_number (0.34.1's
+// apps/output/epg.py), which ChannelParser prefers too, and it is the
+// channel's number only because the request pins
+// tvg_id_source=channel_number (BuildXmlTvQuery()).
 class XmlTvParser
 {
 public:

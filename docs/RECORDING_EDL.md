@@ -39,7 +39,8 @@ Fixed with a new, separate companion plugin,
 state, no background process or extra port needed, so a second small
 plugin was cleaner than growing an already-large one). One action,
 `get_edl` (`{"recording_id": <id>}`): looks up the `Recording` row via
-Django's own ORM (running inside Dispatcharr's process, so it has real
+Django's own ORM (running inside Dispatcharr -- its own process up to 0.33,
+a Celery worker from 0.34 -- on the same filesystem, so it has real
 filesystem access Dispatcharr's REST API doesn't expose), reads
 `custom_properties.comskip.edl` (the `.edl` filename, confirmed present
 on a real recording once comskip has run) and `custom_properties.file_path`

@@ -13,13 +13,13 @@ the start of the C++ part, and a phrase such as "the branch this addon lives on,
 it was when written.
 
 Small automated test suites exist on both the C++ and Python sides as of
-2026-09-13 (C++ side last extended 2026-10-06), but both are
+2026-09-13 (the index below has the current list of modules), but both are
 deliberately narrow -- only Kodi/Dispatcharr-independent pure/filesystem
 logic is covered anywhere.
 
 ## Index
 
-C++ modules (one `tests/test_<module>.cpp` each): [`ApiKeyRecovery`](#apikeyrecovery), [`AuthBackoff`](#authbackoff), [`BoundedParallel`](#test-extraction-passes-and-hardening-sweeps) (in the hardening sweeps), [`CatchupSessionCache`](#catchupsessioncache), [`CatchupSessionRequest`](#test-extraction-passes-and-hardening-sweeps) (in the test-extraction passes), [`CatchUpUtil`](#catchuputil), [`ChannelGroupFilter`](#channelgroupfilter), [`ChannelLineupChange`](#channellineupchange), [`ChannelNumber`](#channelnumber), [`ChannelParser`](#channelparser-and-timerruleparser), [`ChannelRenumbering`](#channelrenumbering), [`ConnectionReport`](#connectionreport), [`CurlCallbacks`](#curlcallbacks-and-redirectpolicy), [`DateTimeFormat`](#c-tests-catch2) (in the C++ introduction), [`DvrAccess`](#dvraccess), [`EdlDecision`](#edldecision), [`EpgProgramMatch`](#epgprogrammatch), [`EpgTagUtil`](#epgtagutil), [`ExceptionGuard`](#exceptionguard), [`HlsViewerKeepAlive`](#hlsviewerkeepalive), [`InProgressSegmentCache`](#inprogresssegmentcache), [`JsonFieldUtil`](#jsonfieldutil), [`JsonResponse`](#test-extraction-passes-and-hardening-sweeps) (in the hardening sweeps), [`LiveEdgeMargin`](#liveedgemargin), [`LiveManifestParser`](#livemanifestparser), [`M3u8SegmentParser`](#m3u8segmentparser), [`ManagedRecurringRule`](#managedrecurringrule), [`PaddingHandoff`](#paddinghandoff), [`PaddingPush`](#test-extraction-passes-and-hardening-sweeps) (in the passes and sweeps; `DecidePaddingSyncSide()` in [`PaddingHandoff`](#paddinghandoff)), [`PendingTitleLookup`](#pendingtitlelookup), [`PluginRunResult`](#pluginrunresult), [`PluginUrlUtil`](#pluginurlutil), [`RealtimeUpdateParser`](#realtimeupdateparser), [`RecordedStreamRegistry`](#recordedstreamregistry), [`RecordingDirectory`](#recordingdirectory), [`RecordingEpgLinks`](#recordingepglinks), [`RecordingHttpUtil`](#recordinghttputil), [`RecordingParser`](#recordingparser), [`RecordingVisibility`](#recordingvisibility), [`RecurringRuleEdit`](#recurringruleedit), [`RecurringRuleRenewal`](#recurringrulerenewal), [`RecurringRuleUtil`](#recurringruleutil), [`RecurringRuleWeekdays`](#recurringruleweekdays), [`RedirectPolicy`](#curlcallbacks-and-redirectpolicy), [`RefreshEvents`](#requesttimeout-refreshevents-and-serveroffsetcrosscheck), [`RequestTimeout`](#requesttimeout-refreshevents-and-serveroffsetcrosscheck), [`ReusableAnswer`](#reusableanswer), [`SegmentAppendOffsets`](#segmentappendoffsets), [`SegmentFetchFailure`](#segmentfetchfailure), [`SegmentLookup`](#segmentlookup), [`SeriesRuleMatching`](#seriesrulematching), [`SeriesRuleTextMatch`](#seriesruletextmatch-and-unicodetext), [`ServerOffsetCrossCheck`](#requesttimeout-refreshevents-and-serveroffsetcrosscheck), [`Sha1`](#websockethandshake-and-sha1), [`SocketWait`](#socketwait), [`Staleness`](#staleness), [`StreamPropertyUtil`](#streampropertyutil), [`StreamSeek`](#streamseek), [`StreamWarmUp`](#streamwarmup), [`StringUtil`](#c-tests-catch2) (in the C++ introduction), [`TimerIdentity`](#timeridentity), [`TimerRequestBuilder`](#timerrequestbuilder), [`TimerRuleParser`](#channelparser-and-timerruleparser), [`TimeshiftFileServerKeepAlive`](#timeshiftfileserverkeepalive), [`TimeUtil`](#recurringruleutil) (`LocalUtcOffsetMinutes`; `SaturatingTimeGm` is in the hardening sweeps), [`TimeZoneUtil`](#timezoneutil), [`UnicodeText`](#seriesruletextmatch-and-unicodetext), [`UnprobeableSegment`](#unprobeablesegment), [`UrlEncode`](#c-tests-catch2) (in the C++ introduction), [`WebSocketClient`](#websocketclient), [`WebSocketFrame`](#websocketframe), [`WebSocketHandshake`](#websockethandshake-and-sha1), [`XmlTvParser`](#xmltvparser).
+C++ modules (one `tests/test_<module>.cpp` each): [`ApiKeyRecovery`](#apikeyrecovery), [`AuthBackoff`](#authbackoff), [`BoundedParallel`](#test-extraction-passes-and-hardening-sweeps) (in the hardening sweeps), [`CatchupSessionCache`](#catchupsessioncache), [`CatchupSessionRequest`](#test-extraction-passes-and-hardening-sweeps) (in the test-extraction passes), [`CatchUpUtil`](#catchuputil), [`ChannelGroupFilter`](#channelgroupfilter), [`ChannelLineupChange`](#channellineupchange), [`ChannelNumber`](#channelnumber), [`ChannelParser`](#channelparser-and-timerruleparser), [`ChannelRenumbering`](#channelrenumbering), [`ConnectionReport`](#connectionreport), [`CurlCallbacks`](#curlcallbacks-and-redirectpolicy), [`DateTimeFormat`](#c-tests-catch2) (in the C++ introduction), [`DvrAccess`](#dvraccess), [`EdlDecision`](#edldecision), [`EpgProgramMatch`](#epgprogrammatch), [`EpgTagUtil`](#epgtagutil), [`ExceptionGuard`](#exceptionguard), [`HlsViewerKeepAlive`](#hlsviewerkeepalive), [`InProgressSegmentCache`](#inprogresssegmentcache), [`JsonFieldUtil`](#jsonfieldutil), [`JsonResponse`](#test-extraction-passes-and-hardening-sweeps) (in the hardening sweeps), [`LiveEdgeMargin`](#liveedgemargin), [`LiveManifestParser`](#livemanifestparser), [`M3u8SegmentParser`](#m3u8segmentparser), [`ManagedRecurringRule`](#managedrecurringrule), [`PaddingHandoff`](#paddinghandoff), [`PaddingPush`](#test-extraction-passes-and-hardening-sweeps) (in the passes and sweeps; `DecidePaddingSyncSide()` in [`PaddingHandoff`](#paddinghandoff)), [`PendingTitleLookup`](#pendingtitlelookup), [`PluginRunResult`](#pluginrunresult), [`PluginUrlUtil`](#pluginurlutil), [`RealtimeUpdateParser`](#realtimeupdateparser), [`RecordedStreamRegistry`](#recordedstreamregistry), [`RecordingDirectory`](#recordingdirectory), [`RecordingEpgLinks`](#recordingepglinks), [`RecordingHttpUtil`](#recordinghttputil), [`RecordingParser`](#recordingparser), [`RecordingVisibility`](#recordingvisibility), [`RecurringRuleEdit`](#recurringruleedit), [`RecurringRuleRenewal`](#recurringrulerenewal), [`RecurringRuleUtil`](#recurringruleutil), [`RecurringRuleWeekdays`](#recurringruleweekdays), [`RedirectPolicy`](#curlcallbacks-and-redirectpolicy), [`RefreshEvents`](#requesttimeout-refreshevents-and-serveroffsetcrosscheck), [`RequestTimeout`](#requesttimeout-refreshevents-and-serveroffsetcrosscheck), [`ReusableAnswer`](#reusableanswer), [`SegmentAppendOffsets`](#segmentappendoffsets), [`SegmentFetchFailure`](#segmentfetchfailure), [`SegmentLookup`](#segmentlookup), [`SeriesRuleMatching`](#seriesrulematching), [`SeriesRuleTextMatch`](#seriesruletextmatch-and-unicodetext), [`ServerOffsetCrossCheck`](#requesttimeout-refreshevents-and-serveroffsetcrosscheck), [`SettingsDuringConstruction`](#settingsduringconstruction), [`Sha1`](#websockethandshake-and-sha1), [`SocketWait`](#socketwait), [`Staleness`](#staleness), [`StreamPropertyUtil`](#streampropertyutil), [`StreamSeek`](#streamseek), [`StreamWarmUp`](#streamwarmup), [`StringUtil`](#c-tests-catch2) (in the C++ introduction), [`TimerIdentity`](#timeridentity), [`TimerRequestBuilder`](#timerrequestbuilder), [`TimerRuleParser`](#channelparser-and-timerruleparser), [`TimeshiftFileServerKeepAlive`](#timeshiftfileserverkeepalive), [`TimeUtil`](#recurringruleutil) (`LocalUtcOffsetMinutes`; `SaturatingTimeGm` is in the hardening sweeps), [`TimeZoneUtil`](#timezoneutil), [`UnicodeText`](#seriesruletextmatch-and-unicodetext), [`UnprobeableSegment`](#unprobeablesegment), [`UrlEncode`](#c-tests-catch2) (in the C++ introduction), [`WebSocketClient`](#websocketclient), [`WebSocketFrame`](#websocketframe), [`WebSocketHandshake`](#websockethandshake-and-sha1), [`XmlTvParser`](#xmltvparser).
 
 Also: [Glue and threading notes (not unit-tested)](#glue-and-threading-notes-not-unit-tested), [test-extraction passes and hardening sweeps](#test-extraction-passes-and-hardening-sweeps) (2026-10-03 on, by date), [what the c++ suite does not test](#what-the-c-suite-does-not-test), the Python plugins' [`recording_edl`](#recording_edl) and [`timeshift_buffer`](#timeshift_buffer), [`tools/tests/`](#toolstests), [`kodi_smoke_test.py`](#kodi_smoke_testpy). The glue harness (`tests/glue/`, see its README) is cited in the module sections it checks.
 
@@ -289,7 +289,8 @@ user-perceptible cost, not a rounding error. Requires an exact match on
 all three key fields (not just the channel -- a request landing within
 the cache window for a genuinely different programme/duration must
 never reuse a stale URL), and reuses `IsStaleSince()` (`Staleness.h`)
-for the age check against a fixed 30-second `kMaxCatchupSessionCacheAge`
+for the age check against a fixed 30-second `kMaxCatchupSessionCacheAge` (then; now
+`kCatchupSessionCacheMaxAge`, 5 s, see below)
 -- deliberately well under Dispatcharr's own 60-second catch-up-session
 handshake expiry (`HANDSHAKE_TTL_SECONDS`, `apps/timeshift/sessions.py`)
 so a reused URL is never handed out for a session that may have already
@@ -1019,7 +1020,8 @@ and that it applies only to the exact server and account it was made for. `Decid
 `PaddingPush.h` (tested in `test_padding_push.cpp`) is the startup sync's choice per side: show the server's value, or
 keep Kodi's because it changed during construction, with an unreadable (negative) setting never an edit.
 
-The wiring is covered by the glue harness's `padding_ctor` (seven modes) and `host_and_padding` (two) scenarios
+The wiring is covered by the glue harness's `padding_ctor` (eight modes, `moved_held` being `moved` under a held
+construction as `CreateInstance()` does it) and `host_and_padding` (two) scenarios
 (`tests/glue/README.md`), all in CI. That wiring is the constructor's baseline read, `OnRegistered()`,
 `TakePaddingHandoff()`, `HandOffPaddingEdit()`, `m_restartPending`'s hold on the background sync, and the pushes. With
 their part of the fix taken out, `moved`, `unsaved`, `early` and `late` each fail. `addon.cpp` is not built by the glue
@@ -1708,7 +1710,8 @@ reads Dispatcharr's realtime `epg_refresh`/`m3u_refresh` events, and `ScheduleGu
 fetch 330 s later, past the server's 300 s cache of the exported guide) and `ServerOffsetCrossCheck` (reads the UTC
 offset Dispatcharr actually applied from a recurring rule and its upcoming occurrences, bounded to an hour from the table,
 followed instant by instant when the zone's older rules explain it, adopted after two evaluations in a row and forgotten
-when the zone setting changes).
+when the zone setting changes). The glue harness wires the last two in CI: `refresh_events` and `offset_cross_check`
+(`tests/glue/ci.sh`, `pvr_driver.cpp`).
 
 2026-10-11: `ColdStartWallClockBudgetMs()` (`RequestTimeout.h`, `tests/test_request_timeout.cpp`: the live and in-progress budgets at the default timeout, growth with a raised timeout, never under the healthy wait) bounds both open cold-start loops by wall-clock time. The glue harness gained `live_silent_open` (`get_live_manifest` never answers; in CI's glue run; fails on the old code by running past its kill timer) and `ip_silent_open` (by hand, about a minute: a playlist that 404s slowly). Checked live through a forwarder that held the manifest request: the open ended at 61 s (`docs/CLOSED_ITEMS.md`).
 
@@ -2055,7 +2058,8 @@ but the pass-40 fix's own never-loaded guard made this account's
 *entire* Timers list -- one-time recordings and series rules included --
 return `PVR_ERROR_SERVER_ERROR` forever instead. Fixed by splitting
 `m_timerRulesCachedAt` into two independent timestamps,
-`m_seriesRulesCachedAt`/`m_recurringRulesCachedAt` (`PVRDispatcharr.h`),
+`m_seriesRulesCachedAt`/`m_recurringRulesCachedAt` (`PVRDispatcharr.h`; the recurring one, written but never
+read, was removed on 2026-11-22),
 each committed independently based on its own fetch's own success --
 `GetTimersAmount()`/`GetTimers()` now gate only on
 `m_seriesRulesCachedAt` (recurring rules stay best-effort, exactly as
@@ -3300,7 +3304,7 @@ its own, on the same "DispatcharrClient's actual HTTP call-building
 stays untested" principle as the rest of that boundary. Covered by two
 new tests, `test_run_get_live_manifest_refreshes_the_calling_viewers_own_heartbeat`
 and `test_run_get_live_manifest_ignores_a_viewer_id_this_buffer_does_not_know_about`
-(the latter confirming `_apply_heartbeat()`'s own existing
+(since renamed, below; the latter confirming `_apply_heartbeat()`'s own existing
 unknown-`viewer_id` no-op still holds through this new call site). Since
 `timeshift_buffer` `0.6.5` an unknown `viewer_id` is re-added instead (a paused
 viewer only ever calls `get_live_manifest`, so a viewer the reaper dropped
@@ -4029,6 +4033,10 @@ names that only start like them do not; and a new test computes what the suite r
 sources it names and every file they include, transitively), requires each to trigger the group and the unread rest of
 `src/` and `tests/` to be exactly those five and the glue harness. It failed both ways it should, checked by a test
 including `PVRDispatcharr.h` and by `tests/CMakeLists.txt` naming `DispatcharrClient.cpp`.
+
+`test_claude_md_size.py` pins `CLAUDE.md` at 30 KB or less: the file is loaded in full at the start of every assistant
+session and had grown to about 200 KB as each fix appended its own history, so a change that needs more than a pointer
+there fails and goes to `docs/` instead (CLAUDE.md, "Keep this file short").
 
 ### `kodi_smoke_test.py`
 

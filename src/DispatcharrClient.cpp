@@ -61,12 +61,11 @@ namespace
 {
 
 // ---------------------------------------------------------------------
-// NOTE ON ASSUMED ENDPOINTS/FIELDS
-// Paths marked "assumed" below follow standard Django REST Framework
-// ModelViewSet conventions (matching the confirmed /api/channels/channels/
-// and /api/channels/streams/ routes) but were not individually confirmed
-// against a live Dispatcharr Swagger document. Check them against
-// http://<your-server>:9191/swagger/ and adjust here if they've drifted.
+// Every path below exists in Dispatcharr 0.34.1's URL configuration
+// (apps/*/api_urls.py, core/api_urls.py, dispatcharr/urls.py; checked
+// 2026-11-29). Dispatcharr
+// moves fast: check a drifted one against http://<your-server>:9191/api/swagger/
+// and docs/API_NOTES.md.
 // ---------------------------------------------------------------------
 constexpr const char* kTokenPath = "/api/accounts/token/";
 constexpr const char* kTokenRefreshPath = "/api/accounts/token/refresh/";
@@ -911,8 +910,9 @@ const json* DispatcharrClient::FetchList(const char* path, const std::string& wh
     return nullptr;
   // Django REST Framework's default pagination wraps results in {count, next, previous, results:[...]}; a bare array
   // is accepted too, for an endpoint with pagination disabled. A page with a non-null "next" fails loudly rather than
-  // being cached as the whole list (the channel list is documented as "paginated" in this file's top-of-file API
-  // summary; not reproduced live). See dispatcharr::UnwrapListResponse() and IsTruncatedPaginatedResponse().
+  // being cached as the whole list (DispatcharrClient.h's API note once called the channel list "paginated"; 0.34.1
+  // paginates it only when `page`/`page_size` is sent, which the addon never does, so this has not been seen live).
+  // See dispatcharr::UnwrapListResponse() and IsTruncatedPaginatedResponse().
   return CheckedListResponse(responseOut, what, error, keys);
 }
 
@@ -1993,7 +1993,8 @@ bool DispatcharrClient::UpdateOneTimeRecording(int recordingId, time_t start, ti
     return false;
 
   // Both fields always included -- confirmed live that a PATCH omitting
-  // them crashes server-side (see this method's own header comment). The
+  // them crashed server-side on the version tested then (see this method's
+  // own header comment). The
   // body itself lives in dispatcharr::BuildOneTimeRecordingPatchBody()
   // (TimerRequestBuilder.h) so that invariant is unit-tested.
   json body = dispatcharr::BuildOneTimeRecordingPatchBody(start, end, channelId);

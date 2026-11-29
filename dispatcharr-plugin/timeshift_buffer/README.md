@@ -71,7 +71,7 @@ without guide data has none; open it from Kodi's Recordings list instead.
    install the plugin uses the address Dispatcharr's own recordings use, usually `http://web:9191`.
 6. The account calling these actions must be a Dispatcharr **admin**
    account (`user_level >= 10`).
-7. If you have narrowed **Settings → Network Access → Streams**, it must allow each Kodi device's address **and**
+7. If you have narrowed **Settings → Network Access → Stream Endpoints**, it must allow each Kodi device's address **and**
    loopback (`127.0.0.1`). The buffer reads the stream from inside the container: most channels are checked against
    the Kodi device's own address (as Kodi sees it on its local network, which is not the same address behind NAT or a
    VPN), and channels whose stream profile is Redirect against loopback. A refused start shows in Kodi's log as
@@ -103,6 +103,7 @@ Paste a channel's UUID into the **Test channel UUID** setting and save
 | Stop Buffer | **Stop Test Buffer** | Stops the test channel's buffer and deletes its files |
 | Stop All Buffers | **Stop Everything** | Stops every buffer, for every viewer; cleanup if something is stuck |
 | Scrub Orphaned Buffer Directories | **Scrub Now** | Deletes leftover buffer folders nothing is using; the plugin also does this by itself on a timer |
+| Heartbeat | **Run** | Refreshes the test channel's idle timeout. The Kodi addon uses it to keep a buffer alive; there is nothing to check by hand |
 
 Segments and a playlist should appear under the storage path. The file server answers 403 to a request for a buffer's files
 without that buffer's access token, so use the URL **Start Test Buffer** prints

@@ -5,7 +5,9 @@
 ## Confirmed channel JSON fields (`GET /api/channels/channels/`)
 
 The response is a **bare JSON array**, not paginated/wrapped in
-`{results: [...]}` (at least on the instance this was checked against) --
+`{results: [...]}` -- 0.34.1's `ChannelPagination.paginate_queryset()` returns the
+whole list unless the request sends `page` or `page_size`, and the addon sends
+neither (checked against the source 2026-11-29) --
 `DispatcharrClient::GetChannels()`'s `results`-or-bare-array handling covers
 this correctly either way, so no change was needed there.
 
@@ -18,6 +20,10 @@ this correctly either way, so no change was needed there.
 | `channel_group_id` | **bare integer**, not a nested `channel_group` object |
 | `tvg_id` | bare string field directly on the channel, not nested under `epg_data` |
 | `logo_id` | integer, FK to a separate Logo object -- **there is no `logo_url` field on Channel** (that field exists on the Stream model instead, which is a different object) |
+| `effective_name`, `effective_channel_number`, `effective_logo_id`, `effective_channel_group_id`, `effective_tvg_id`, `effective_epg_data_id`, `effective_is_radio` | the override-aware values; `ParseChannelJson()` (`ChannelParser.cpp`) prefers each over its plain field (see "A channel renumbering could still show the wrong guide if the EPG side noticed first" below) *(rows added 2026-11-29)* |
+| `epg_data_id` | integer, the channel's EPG source row (`/api/epg/epgdata/{id}/`, used to resolve a series rule's `tvg_id`) |
+| `is_catchup`, `catchup_days` | catch-up offered and its window in days -- see [CATCHUP.md](CATCHUP.md) |
+| `is_radio` | boolean, the channel is listed as a radio channel in Kodi |
 
 `DispatcharrClient::GetChannels()` already handles the nested-object variants
 defensively as a fallback, but the flat/bare forms above are what a real
@@ -413,8 +419,8 @@ fast one.
 Fixed by taking a fresh `std::chrono::steady_clock::now()` at each
 failure site instead of reusing the entry-time value. The same mistake
 was caught and fixed the same pass in `DispatcharrClient::EnsureAuthenticated()`'s
-own new transient-login-failure cooldown (see `CLAUDE.md`'s own
-`AuthBackoff` entry) before it ever shipped, once this pattern had
+own new transient-login-failure cooldown (see `docs/TEST_COVERAGE.md`'s
+`AuthBackoff` section; this pointer said `CLAUDE.md` before that history moved) before it ever shipped, once this pattern had
 already been identified here.
 
 **Update (2026-09-27, a 47th-pass audit): one failure site of this
@@ -470,7 +476,7 @@ the retry interval from that minute up to 30 (`ComputeEpgFailureRetryInterval()`
 `Staleness.h`), while a transport failure, a 5xx or a 408 stays on the flat
 minute: those mean "unreachable or restarting", and a server that has come
 back should be asked again at once. That is also why this doesn't undo the
-startup-recovery behavior described in `CLAUDE.md` for
+startup-recovery behavior described in `docs/TEST_COVERAGE.md` for
 `ShouldUseShortChannelEpgRefreshWait()`: that short wait is about channels, and
 an unreachable server never counts as a durable rejection. The count resets on
 a success and on a wake from sleep (the network may be a different one).
@@ -550,7 +556,7 @@ Dispatcharr went down and up, and the reconnect logged the refresh.
 
 Measured for the still-open catch-up question (`docs/CLOSED_ITEMS.md`, "Guide fetch never includes already-aired programmes"): against the real instance `prev_days=0` takes 24 s and `prev_days=1` (about 25% larger) 30 s, with 3, 7 and 30 the same size as 1 -- the source only holds about two days of history.
 
-**The guide fetch now asks for already-aired programmes when catch-up is in use (2026-10-02).** `GetXmlTvGuide()` sends `?prev_days=N` with N from `ComputeGuidePrevDays()` (`EpgTagUtil.h`): the longest catch-up window among channels that offer it, capped at Dispatcharr's own 30, and no parameter when none does. Confirmed live that the request carries it and the returned past programmes reach Kodi; the measured cost is the ~25% extra guide traffic above. Closes `docs/CLOSED_ITEMS.md`'s "Guide fetch never includes already-aired programmes".
+**The guide fetch now asks for already-aired programmes when catch-up is in use (2026-10-02).** `GetXmlTvGuide()` sends `?prev_days=N` with N from `ComputeGuidePrevDays()` (`EpgTagUtil.h`): the longest catch-up window among channels that offer it, capped at Dispatcharr's default maximum of 30 (0.34.1 clamps to `epg_settings.epg_history_max_days`, 30 unless the admin raised it, up to 365), and no parameter when none does. Confirmed live that the request carries it and the returned past programmes reach Kodi; the measured cost is the ~25% extra guide traffic above. Closes `docs/CLOSED_ITEMS.md`'s "Guide fetch never includes already-aired programmes".
 
 ## A finished refresh on the server triggers a fetch, instead of waiting out the polling window (2026-10-06)
 

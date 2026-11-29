@@ -39,8 +39,13 @@ compare against.
   is still starting, or saved together with a setting that restarts the addon (the server, the account or its
   password). A padding change saved together with a change of server used to be written to the server being left. It
   now goes to the new one once the addon has restarted.
-- A series rule in **Contains** or **Search** mode whose title has an unclosed `(`, or a quoted phrase next to other
+- A series rule in **Contains** or **Whole words** mode whose title has an unclosed `(`, or a quoted phrase next to other
   words (`"late news" tonight`), now groups recordings the way Dispatcharr 0.34 schedules them.
+- The settings help is corrected in three places. **Live TV pause/rewind (timeshift)**: a Server-side buffer is one
+  per channel, not per account. **Enable verbose debug logging**: it adds diagnostic lines, not full request details.
+  **Enable real-time recording/timer updates**: saving it restarts the addon, not Kodi. The README now says the same
+  about the connection settings, and lists the API key among them. The troubleshooting guide now says to turn on
+  Kodi's own debug logging too, and that the addon's switch shows only at the Advanced settings level.
 
 ## `timeshift_buffer` [0.8.20] - Unreleased
 
@@ -67,6 +72,8 @@ Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
 - The README's disk-use section says correctly that the plugin, not `ffmpeg`, deletes old segments.
 - A malformed request to the plugin's buffer server (an address in it that it cannot parse) is now answered with an
   error instead of being dropped with a traceback in Dispatcharr's log.
+- The README lists the **Heartbeat** action and names Dispatcharr's **Stream Endpoints** network-access setting
+  correctly. The help for **Buffer server port** and **Segment length (seconds)** on the Plugins page is shorter.
 
 ## `recording_edl` [0.2.4] - Unreleased
 
@@ -77,6 +84,11 @@ Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
 - "Scrub Orphaned EDL/Logo Files" is much faster on a large recordings folder: a fraction of a second for a few
   thousand recordings on a local disk, where it took minutes (about 8 for 3,000), and from Dispatcharr 0.34 held up
   Dispatcharr's other background tasks while it ran. It decides what to remove the same way as before.
+
+### Fixed
+
+- The description of "List DVR HLS Staging Directories" on the Plugins page now says it also looks in every library a
+  DVR path template points at, as it has since `0.2.1`.
 
 ## [0.14.5] - 2026-11-21
 

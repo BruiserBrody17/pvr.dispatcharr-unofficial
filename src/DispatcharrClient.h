@@ -4,68 +4,15 @@
 // (NOT the Xtream Codes compatibility layer) so that DVR actions taken in
 // Kodi map directly onto Dispatcharr's own recording engine.
 //
-// Confirmed against a live instance's own OpenAPI schema (GET /api/schema/)
-// at the time this was written:
-//   POST   {base}/api/accounts/token/                -> {access, refresh} JWT
-//   POST   {base}/api/accounts/token/refresh/         -> {access}
-//   GET    {base}/api/channels/channels/              -> paginated channel list
-//   GET    {base}/api/channels/streams/               -> paginated stream list
-//   GET    {base}/api/channels/logos/{id}/cache/      -> channel logo image
-//   GET    {base}/output/epg                          -> full XMLTV guide document
-//   GET    {base}/proxy/ts/stream/{channel_uuid}      -> live MPEG-TS stream
-//   GET    {base}/api/channels/recordings/            -> bare array of Recording
-//                                                         {id, start_time, end_time,
-//                                                         task_id, custom_properties,
-//                                                         channel} -- NOT title/
-//                                                         subtitle/description/
-//                                                         duration/in_progress, see
-//                                                         GetRecordings() below
-//   POST   {base}/api/channels/recordings/            -> create; body is
-//                                                         {channel, start_time, end_time,
-//                                                         custom_properties?} -- no
-//                                                         title/name field exists
-//   DELETE {base}/api/channels/recordings/{id}/       -> delete one recording
-//   GET    {base}/api/channels/recordings/{id}/file/  -> recording playback,
-//                                                         Range-seekable, redirects to
-//                                                         .../hls/index.m3u8 while
-//                                                         still recording -- despite
-//                                                         its documented security
-//                                                         schemes including anonymous
-//                                                         access, a real instance
-//                                                         returned 403 for both this
-//                                                         and the redirect target
-//                                                         without an X-API-Key header
-//                                                         or Bearer token, confirmed
-//                                                         for both an in-progress and
-//                                                         a completed recording -- see
-//                                                         OpenRecordingStream()
-//   GET    {base}/api/channels/series-rules/          -> {"rules": [...]}, NOT a bare
-//                                                         array or {results: [...]}
-//   POST   {base}/api/channels/series-rules/          -> body is {title, tvg_id?,
-//                                                         channel_id?, mode?,
-//                                                         title_mode?, ...} -- NOT
-//                                                         {channel, title_pattern}
-//   DELETE {base}/api/channels/series-rules/?title=&tvg_id=&epg_source_id=
-//                                                      -> deletes by query params,
-//                                                         NOT /{id}/ -- series rules
-//                                                         have no path-addressable id
-//   POST   {base}/api/channels/series-rules/evaluate/ -> evaluate series rules
-//   GET    {base}/api/accounts/api-keys/              -> {key: <str|null>}. The calling
-//                                                         account's CURRENT key, read
-//                                                         without replacing it -- what
-//                                                         ObtainApiKey() tries first
-//   POST   {base}/api/accounts/api-keys/generate/     -> {key, user}. Regenerating
-//                                                         replaces the previous key
-//                                                         (confirmed: calling this
-//                                                         twice returns two different
-//                                                         keys) -- only when the
-//                                                         account has no key at all,
-//                                                         see ObtainApiKey()
-//
-// A Recording's custom_properties key names (title/subtitle/description
-// nested under "program", plus status/file paths/poster logo) and a
-// series-rules list item's shape are both confirmed against real created
-// objects too -- see docs/API_NOTES.md for the details.
+// The endpoints this client calls, with the response shapes and auth
+// requirements confirmed live or against Dispatcharr's source, are in
+// docs/API_NOTES.md's "Confirmed against a live instance" table; the path
+// constants are at the top of DispatcharrClient.cpp. (This header used to
+// carry its own copy of that list, which drifted; trimmed 2026-11-29.)
+// One shape worth knowing here: the channel list is a bare array unless the
+// request sends `page` or `page_size` (0.34.1's ChannelPagination returns
+// the whole list otherwise) and the addon sends neither, so the
+// truncated-page guard in FetchList() is defence in depth.
 
 #include "ApiKeyRecovery.h"
 #include "CatchUpUtil.h"
@@ -319,7 +266,7 @@ public:
   // to reach this data over HTTP at all: the /file/ endpoint always
   // serves exactly custom_properties.file_path with no way to redirect it
   // at a sibling .edl file, and no generic static route reaches
-  // /data/recordings/... either -- see the plugin's own README for the
+  // /data/recordings/... either -- see docs/RECORDING_EDL.md for the
   // full investigation. Returns true with an empty `out` (not an error)
   // when the recording simply has no markers -- comskip never ran, found
   // nothing, or ran in "cut" mode (which deletes the .edl file once it's
@@ -483,16 +430,16 @@ public:
   bool CreateOneTimeRecording(int channelId, time_t start, time_t end, const std::string& title, bool isEpgBased,
                               std::string& error, int* createdRecordingIdOut = nullptr);
   // Reschedules an existing one-time recording's start/end time via
-  // PATCH /api/channels/recordings/{id}/. Deliberately sends ONLY
-  // start_time/end_time, mirroring CreateOneTimeRecording()'s own choice
-  // not to touch custom_properties -- confirmed two things live against a
+  // PATCH /api/channels/recordings/{id}/. Sends start_time/end_time (and
+  // a changed channel, below), never custom_properties -- confirmed two
+  // things live against a
   // real EPG-matched recording before relying on either: (1) a PATCH
-  // that omits both times crashes with an uncaught 500 (Dispatcharr's own
-  // RecordingSerializer.validate() does `end_time < now` with end_time
-  // still None on a bare partial update -- a real server-side bug, not
-  // something this addon can prevent except by never sending that shape
-  // of request), so both fields are always included, never a bare
-  // partial; (2) resending the *same* start/end time an EPG-matched
+  // that omits both times crashed with an uncaught 500 on the Dispatcharr
+  // version tested then (RecordingSerializer.validate() did `end_time <
+  // now` with end_time still None on a bare partial update; 0.34.1's
+  // validate() falls back to the stored times instead), so both fields
+  // are always included, never a bare partial, which stays harmless on a
+  // fixed server; (2) resending the *same* start/end time an EPG-matched
   // recording already had did NOT drift them via repeated pre/post-offset
   // reapplication, despite that being a real risk suggested by
   // validate()'s own source (it re-derives the offset-adjusted times
@@ -554,8 +501,10 @@ public:
   // daysOfWeek: 0=Monday..6=Sunday (see RecurringRule's own comment).
   // startTimeOfDaySeconds/endTimeOfDaySeconds: seconds since midnight in
   // Dispatcharr's own configured system timezone, already offset-adjusted
-  // by the caller (PVRDispatcharr::AddTimer()) using the
-  // recurring_rule_utc_offset_minutes setting -- this method sends them
+  // by the caller (PVRDispatcharr::AddRecurringTimer(), through
+  // ComputeRecurringRuleFields()) using
+  // EffectiveRecurringRuleUtcOffsetMinutes() -- the zone table, a server
+  // cross-check override, or the manual setting -- this method sends them
   // through as plain "HH:MM:SS" with no further conversion. startDate/
   // endDate: UTC time_t values (midnight); only the calendar date portion
   // is sent, as Dispatcharr's own start_date/end_date DateField expects.
@@ -630,18 +579,11 @@ public:
   // where custom_properties.program is present -- confirmed a
   // recurring (day-of-week) rule's own scheduler never reads or applies
   // this at all, a real inconsistency on Dispatcharr's side this addon
-  // can't fix, just report accurately. Corrected 2026-09-26 (a 25th-pass
-  // audit, confirmed against Dispatcharr's own real current upstream
-  // source): "an EPG-matched one-time recording" here used to describe
-  // this addon's own CreateOneTimeRecording()-created recordings too --
-  // it doesn't. That call deliberately sends no custom_properties at
-  // all (see its own comment), so RecordingSerializer.validate()'s own
-  // isinstance(custom_properties.get("program"), dict) check is never
-  // true for a recording created through this addon, and no padding is
-  // ever applied to it -- only true of one created through Dispatcharr's
-  // own UI. See docs/RECORDINGS.md's own follow-up note and
-  // docs/OPEN_ITEMS.md for the full account; not yet fixed, needs a live
-  // test first.
+  // can't fix, just report accurately. An EPG-based timer this addon
+  // creates sends custom_properties.program (since 2026-09-29, see
+  // dispatcharr::BuildOneTimeRecordingCreateBody()), so its padding is
+  // applied; a manual one-time timer sends none and is not padded.
+  // docs/RECORDINGS.md, "Recording padding", has the account.
   bool GetDvrOffsetMinutes(int& preMinutesOut, int& postMinutesOut, std::string& error);
   // Read-modify-write: Dispatcharr stores this alongside several other,
   // unrelated settings (comskip mode/hw-accel, recording path templates)
@@ -672,12 +614,12 @@ public:
 
   // Dispatcharr's own configured system timezone (CoreSettings key
   // "system_settings", field "time_zone"), as a raw IANA zone name --
-  // confirmed live against a real instance. Surfaced
-  // as read-only info next to recurring_rule_utc_offset_minutes so the
-  // user has a concrete reference for what numeric offset to enter there,
-  // without this addon needing to bundle a real timezone database just to
-  // compute that offset itself (see docs/RECURRING_RULES.md for why that
-  // was deliberately ruled out).
+  // confirmed live against a real instance. Shown read-only in
+  // dispatcharr_timezone_info and used by SyncTimezoneFromDispatcharr()
+  // to auto-select recurring_rule_timezone, whose built-in offset table
+  // then drives EffectiveRecurringRuleUtcOffsetMinutes(); the manual
+  // recurring_rule_utc_offset_minutes is the fallback for a zone not in
+  // that table (docs/RECURRING_RULES.md).
   bool GetSystemTimeZone(std::string& timeZoneOut, std::string& error);
 
   // GET /api/core/version/ -- public, no auth required at all (confirmed
@@ -741,11 +683,11 @@ public:
   // still the authoritative enforcement either way) rather than
   // spuriously hiding catch-up entirely just because this one read
   // failed.
+  bool IsCatchupEnabledGlobally(bool& enabledOut, std::string& error);
   // The account's DVR access level (see DvrAccess.h), from the same
   // /api/accounts/users/me/ response IsCurrentUserAdmin() reads. False only when the request failed; an answer with no
   // usable user_level is a success with levelKnownOut false and the fail-open level (DvrAccessFromAnsweredUserJson()).
   bool GetCurrentUserDvrAccess(dispatcharr::DvrAccess& accessOut, bool& levelKnownOut, std::string& error);
-  bool IsCatchupEnabledGlobally(bool& enabledOut, std::string& error);
 
   // GET /api/accounts/users/me/ -- same endpoint IsCurrentUserAdmin()
   // already calls, just reading a different field

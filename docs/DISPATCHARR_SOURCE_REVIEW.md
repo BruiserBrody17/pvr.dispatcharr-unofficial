@@ -4,7 +4,10 @@
 and from the published plugins" question, the day after the same exercise for the Tvheadend addon
 (`docs/PVR_HTS_COMPARISON.md`). Everything here is from reading source; nothing was run against a server. Where a finding
 changed an open item, the item in `docs/OPEN_ITEMS.md` carries the actionable version and this file keeps the evidence.
-Every item this file calls an open item has since been resolved; its entry is now in `docs/CLOSED_ITEMS.md`.*
+Every item this file calls an open item has since been resolved; its entry is now in `docs/CLOSED_ITEMS.md`. Dispatcharr
+has moved on since (0.33, 0.34): among other things the XMLTV export's day defaults now fall back to a system policy
+(`epg_settings`) and a plugin action runs as a Celery task, not on a uWSGI greenlet, so read what this file says about
+those as true of 0.32.0 (checked against 0.34.1's source 2026-11-29).*
 
 ## What was read
 

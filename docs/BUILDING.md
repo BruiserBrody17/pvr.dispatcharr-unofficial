@@ -7,11 +7,11 @@ they're built through Kodi's own addon build harness so the resulting
 REQUIRED)` + `build_addon(...)`); the harness lives in Kodi's own source
 tree at `tools/depends/target/binary-addons`.
 
-This needs real network access (to clone Kodi, fetch nlohmann/json and
-pugixml via CMake's `FetchContent`, and pull system libcurl) that this chat
-sandbox doesn't have -- do the actual build with **Claude Code** or your own
-machine/CI. The GitHub Actions workflow in `.github/workflows/build.yml`
-automates the Windows/Linux steps below on every push -- macOS is
+The build needs network access (to clone Kodi, fetch nlohmann/json and
+pugixml via CMake's `FetchContent`, and pull system libcurl). The GitHub
+Actions workflow in `.github/workflows/build.yml` automates the Windows/Linux
+steps below on every tag and on every push that changes something the build
+reads (`tools/ci_build_needed.py`) -- macOS is
 deliberately not part of that automation; see its own note in the
 "Linux / macOS (x86_64)" section below for why, and how to build/release
 it by hand instead.
@@ -392,15 +392,10 @@ path) reflects what that run actually did, not documentation guesswork.
 Several real problems surfaced and were fixed along the way -- they're
 called out inline so a future rebuild doesn't have to rediscover them.
 
-1. Tag and publish a GitHub release matching the version in
-   `pvr.dispatcharr-unofficial/addon.xml.in` (e.g. `0.4.0`, no `v` prefix -- CoreELEC's
-   own package.mk files use the tag name verbatim in the archive URL, and
-   keeping it identical to `PKG_VERSION` avoids a mismatch):
-   ```bash
-   git tag 0.4.0
-   git push origin 0.4.0
-   gh release create 0.4.0 --generate-notes
-   ```
+1. Tag the release and push the tag ("Release assets" below, step 1). The tag is `<version>-<Branch>`
+   (`0.14.0-Piers`, no `v` prefix) and `package.mk`'s `PKG_VERSION` is that tag name verbatim, since CoreELEC's own
+   package.mk files put the tag name in the archive URL. Do not create the GitHub release yet: nothing is published
+   before the gate passes on all eight zips ("Release assets", steps 4-5).
    **The GitHub repo must be public.** CoreELEC's build harness fetches
    `PKG_URL` with a plain anonymous `curl`/`wget` -- no auth, no token --
    so a private repo's archive URL 404s (GitHub's standard "hide
@@ -415,7 +410,7 @@ called out inline so a future rebuild doesn't have to rediscover them.
 2. Compute the tarball's checksum and fill it into
    `packaging/coreelec/pvr.dispatcharr-unofficial/package.mk`'s `PKG_SHA256`:
    ```bash
-   curl -L https://github.com/BruiserBrody17/pvr.dispatcharr-unofficial/archive/0.3.0.tar.gz | sha256sum
+   curl -L https://github.com/BruiserBrody17/pvr.dispatcharr-unofficial/archive/<PKG_VERSION>.tar.gz | sha256sum
    ```
    Do this *after* the repo is public, against the real tarball -- doing
    it while the repo is still private silently hashes GitHub's 404 error
@@ -515,13 +510,14 @@ called out inline so a future rebuild doesn't have to rediscover them.
    CoreELEC branches -- don't assume either is stable across branches, and
    don't assume the SoC being 64-bit means the build's `ARCH` is
    `aarch64`:
+   On `Piers` (Kodi 22) the values are the ones in step 3's Piers block (`DEVICE=Amlogic-no`, `ARCH=aarch64`); the
+   Device/Arch notes and the command below are the `Omega` (Kodi 21, `coreelec-21`) account.
    - **Device**: confirm by reading the target branch's own source tree
      for which device directory under `projects/Amlogic-ce/devices/` ships
      `Odroid_N2_boot.ini`. On `coreelec-21` it's `Amlogic-ng` (confirmed
-     live -- `coreelec-22`, which this doc no longer recommends, instead
-     used a single combined `Amlogic-no` device that doesn't exist on
-     `coreelec-21`).
-   - **Arch**: CoreELEC's own official `21.3-Omega` release for this
+     live -- `coreelec-22` instead uses a single combined `Amlogic-no`
+     device that doesn't exist on `coreelec-21`).
+   - **Arch** (`coreelec-21`): CoreELEC's own official `21.3-Omega` release for this
      device is literally named
      `CoreELEC-Amlogic-ng.arm-21.3-Omega-Odroid_N2.img.gz` (confirmed
      against CoreELEC's own GitHub releases) -- `arm`, not `aarch64`,
@@ -535,7 +531,7 @@ called out inline so a future rebuild doesn't have to rediscover them.
      64-bit) -- but passing `ARCH=arm` explicitly matches reality and
      avoids the confusion:
    ```bash
-   cd CoreELEC
+   cd CoreELEC   # coreelec-21 (Omega); on Piers, the Amlogic-no/aarch64 command in step 3
    PROJECT=Amlogic-ce ARCH=arm DEVICE=Amlogic-ng ./scripts/create_addon pvr.dispatcharr-unofficial
    ```
    Two more real, confirmed-live failure modes to expect and how they were
@@ -630,9 +626,8 @@ scratch).
 
 If you'd rather not maintain a package.mk (e.g. testing an unreleased
 commit), cross-compile using the same toolchain CoreELEC's build system
-uses for the N2+ (`Amlogic-ce`/`Amlogic-ng`, `arm` -- see the confirmed
-details above; not `Amlogic-no`/`aarch64`, which was true of an older,
-no-longer-recommended branch), matching their exact GCC version and the
+uses for the N2+ (on `Piers`, `coreelec-22`: `Amlogic-ce`/`Amlogic-no`, `aarch64`; on `Omega`, `coreelec-21`:
+`Amlogic-ce`/`Amlogic-ng`, `arm` -- see the confirmed details above), matching their exact GCC version and the
 Kodi commit their release is built from, then copy the
 resulting `.so` and a rendered `addon.xml` into
 `/storage/.kodi/addons/pvr.dispatcharr-unofficial/` over SSH and restart Kodi. This
@@ -705,17 +700,19 @@ gives the full Kodi build). Use two separate checkouts (a cheap
 clone) rather than reconfiguring one in place:
 
 ```bash
+# Piers: the commit KODI_COMMIT pins in .github/workflows/build.yml instead of <kodi-omega-commit>
 git worktree add --detach ~/android-build/kodi-source-arm64 <kodi-omega-commit>
 git worktree add --detach ~/android-build/kodi-source-arm <kodi-omega-commit>
 
 cd ~/android-build/kodi-source-arm64/tools/depends
 ./bootstrap
+# Piers: ndk/28.2.13676358 (step 1)
 ./configure --with-tarballs="$HOME/android-build/tarballs" \
   --host=aarch64-linux-android \
   --with-sdk-path="$HOME/android-build/sdk" \
   --with-ndk-path="$HOME/android-build/sdk/ndk/21.4.7075529" \
   --prefix="$HOME/android-build/xbmc-depends-arm64"
-make -j$(nproc) -C tools/depends
+make -j$(nproc)
 ```
 
 Repeat for `~/android-build/kodi-source-arm` with
@@ -961,7 +958,7 @@ privacy gate passes on all of them together.**
 | `timeshift_buffer.zip`, `recording_edl.zip` | CI (`package-dispatcharr-plugins`) |
 | `addon-pvr.dispatcharr-unofficial-<v>-osx-arm64.zip` | by hand on the Mac ("Linux / macOS" above) |
 | `addon-pvr.dispatcharr-unofficial-<v>-android-aarch64.zip`, `...-android-armv7.zip` | by hand ("Android" above) |
-| `addon-pvr.dispatcharr-unofficial-<v>-coreelec-aarch64.zip` (on `Omega`: `-coreelec-armv7.zip`; the CoreELEC package, renamed from CoreELEC's `pvr.dispatcharr-unofficial-<v>.1.zip`; the `.1` is its own revision suffix and stays inside the zip's `addon.xml`) | by hand ("CoreELEC" below) |
+| `addon-pvr.dispatcharr-unofficial-<v>-coreelec-aarch64.zip` (on `Omega`: `-coreelec-armv7.zip`; the CoreELEC package, renamed from CoreELEC's `pvr.dispatcharr-unofficial-<v>.1.zip`; the `.1` is its own revision suffix and stays inside the zip's `addon.xml`) | by hand ("CoreELEC" above) |
 
 The tag is `<version>-<Branch>` (`0.14.0-Piers`, `0.13.1-Omega`; [BRANCHES.md](BRANCHES.md)) and is the only place the
 branch appears: the zips' names, `--expect-release` and the CHANGELOG heading use the plain version.
@@ -986,8 +983,8 @@ Cutting a release, in order:
    mkdir <gate-dir> && git archive <tag> tools dispatcharr-plugin | tar -x -C <gate-dir>
    python3 <gate-dir>/tools/check_release_zip.py --require-blocklist --expect-release <version> <all eight zips>
    ```
-   It fails on a build-machine path (`/home/`, `/Users/`, `/media/`, `/Volumes/`, `C:\` or `C:/`, a UNC path, a CI
-   runner's work directory) or a blocklist term anywhere in a member (as text, as UTF-8 for a non-ASCII term, and as
+   It fails on a build-machine path (`/home/`, `/root/`, `/Users/`, `/var/folders/`, `/media/`, `/run/media/`,
+   `/Volumes/`, `C:\` or `C:/`, a UNC path, a CI runner's work directory) or a blocklist term anywhere in a member (as text, as UTF-8 for a non-ASCII term, and as
    UTF-16), any extra field in the zip (timezone, uid/gid; in the central directory or in a local header), entries
    with more than one timestamp (or a local header's time differing from the central directory's), a zip or entry
    comment, any byte of the file outside its entries and directory (prepended data, a gap between entries), a

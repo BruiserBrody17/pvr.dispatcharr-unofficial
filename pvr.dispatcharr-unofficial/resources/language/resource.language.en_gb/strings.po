@@ -1,5 +1,5 @@
 # Kodi Media Center language file
-# Addon Name: Dispatcharr PVR Client
+# Addon Name: Dispatcharr PVR Client (Unofficial)
 # Addon id: pvr.dispatcharr-unofficial
 # Addon Provider: BruiserBrody17
 msgid ""
@@ -90,7 +90,7 @@ msgid "Live TV pause/rewind (timeshift)"
 msgstr ""
 
 msgctxt "#30028"
-msgid "Off (default): plain live stream, no pause/rewind, works immediately. Local: real pause/rewind buffered on this device via inputstream.ffmpegdirect (must be installed, or live playback fails). Doesn't persist across a Kodi restart or follow you to another device. Server-side: pause/rewind/fast-forward buffered by Dispatcharr via the companion Timeshift Buffer plugin, shared across every device on the account. Needs a Dispatcharr admin account and the plugin's HTTP port reachable from this device."
+msgid "Off (default): plain live stream, no pause/rewind, works immediately. Local: real pause/rewind buffered on this device via inputstream.ffmpegdirect (must be installed, or live playback fails). Doesn't persist across a Kodi restart or follow you to another device. Server-side: pause/rewind/fast-forward buffered by Dispatcharr via the companion Timeshift Buffer plugin, one buffer per channel shared by every device watching it; each device can rewind only as far back as it has been watching. Needs a Dispatcharr admin account and the plugin's HTTP port reachable from this device."
 msgstr ""
 
 msgctxt "#30035"
@@ -110,7 +110,7 @@ msgid "Enable real-time recording/timer updates (experimental)"
 msgstr ""
 
 msgctxt "#30041"
-msgid "Connects to Dispatcharr's own real-time update feed so changes (new/edited recordings and timers) show up in Kodi immediately instead of waiting for the refresh interval above, which still runs as a fallback. It also tells the addon when Dispatcharr has finished refreshing an EPG source or an M3U account, so the new guide or channel list is fetched within minutes instead of at the next scheduled refresh. Experimental: newer, less-tested networking code -- leave off if unsure. Needs a Kodi restart to take effect; Kodi will prompt you when you save."
+msgid "Connects to Dispatcharr's own real-time update feed so changes (new/edited recordings and timers) show up in Kodi immediately instead of waiting for the refresh interval above, which still runs as a fallback. It also tells the addon when Dispatcharr has finished refreshing an EPG source or an M3U account, so the new guide or channel list is fetched within minutes instead of at the next scheduled refresh. Experimental: newer, less-tested networking code -- leave off if unsure. Takes effect when the addon restarts, which Kodi does by itself when you save (it tells you first)."
 msgstr ""
 
 msgctxt "#30049"
@@ -402,7 +402,7 @@ msgid "Enable verbose debug logging"
 msgstr ""
 
 msgctxt "#30032"
-msgid "Logs full request/response details to the Kodi log. Leave off for normal use."
+msgid "Adds extra diagnostic lines to the Kodi log (background refreshes, failed syncs, stream details, real-time update events). Most of them appear only when Kodi's own debug logging is on too. Leave off for normal use."
 msgstr ""
 
 msgctxt "#30033"

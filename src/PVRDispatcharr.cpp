@@ -5598,16 +5598,16 @@ try
                   EffectiveRecurringRuleUtcOffsetMinutes(startTime), -dayShift);
       }
       // dispatcharr::HasRecurringRuleEndDatePassed() (RecurringRuleRenewal.h)
-      // -- a rule this addon's own ShouldRenewRecurringRule() has already
-      // (deliberately) refused to push forward again once its end_date
-      // passed still displayed as a perfectly healthy SCHEDULED repeating
-      // timer here, with nothing telling the user it's silently recording
-      // nothing at all -- see that function's own comment. Same offset
-      // already resolved for rule.startDate just above -- end_date's own
-      // inclusive-day/UTC-vs-Dispatcharr-local nuance (that function's
-      // own comment) doesn't need a fresh DST-sensitive lookup at
-      // rule.endDate itself; this is already a deliberately conservative
-      // check, not a precise one.
+      // -- a rule past its end_date that ShouldRenewRecurringRule() does not
+      // push forward (one that is not this addon's own `[Kodi]` rule, or an
+      // owned one still waiting for its next renewal cycle) would otherwise
+      // display as a perfectly healthy SCHEDULED repeating timer here, with
+      // nothing telling the user it's silently recording nothing at all --
+      // see that function's own comment. The offset is looked up at
+      // rule.startDate rather than rule.endDate: end_date's own
+      // inclusive-day/UTC-vs-Dispatcharr-local nuance (that function's own
+      // comment) doesn't need a DST-precise lookup; this is already a
+      // deliberately conservative check, not a precise one.
       timer.SetState(!rule.enabled ? PVR_TIMER_STATE_DISABLED
                      : dispatcharr::HasRecurringRuleEndDatePassed(
                            rule.enabled, rule.endDate, now, EffectiveRecurringRuleUtcOffsetMinutes(rule.startDate))

@@ -7,8 +7,8 @@
 **45 open, 482 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
-- Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
-  Dispatcharr with its plugin catalogue ([DISPATCHARR_SOURCE_REVIEW.md](DISPATCHARR_SOURCE_REVIEW.md)).
+- Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
+  from the same day's review of Dispatcharr and its plugin catalogue ([DISPATCHARR_SOURCE_REVIEW.md](DISPATCHARR_SOURCE_REVIEW.md)).
 - One from the Kodi 22 work on `Piers`: what remains of Kodi 22 support.
 - One upstream note from the 2026-10-25 review of Dispatcharr 0.33.0, and one from the 2026-11-01 live check of a
   recurring rule on a spring-forward day.
@@ -37,7 +37,8 @@ the design question on 2026-11-15, the other seven on 2026-11-16) or from the 20
 by area against Dispatcharr 0.34.1's source, fourteen findings, all fixed: the MEDIUM, the five tooling findings, the
 three `timeshift_buffer` findings, the EDL fetch's timeout, the series-rule parser and the glue fake on 2026-11-23, the
 two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding's live check found was fixed on
-2026-11-24 as well, and the CI speed sweeps of 2026-11-27 and 2026-11-28 left nothing open either.
+2026-11-24 as well, and the CI speed sweeps of 2026-11-27 and 2026-11-28 left nothing open either, nor did the 2026-11-29 documentation sweep
+(six read-only reviews by area, 68 findings, all LOW or MEDIUM, fixed the same day).
 
 | Section | Entries |
 |---|---|
@@ -117,7 +118,16 @@ entry "Kodi 22: the first attempt to play a channel nobody is watching failed in
 0.33; the fake is stricter than the server here, so no scenario passes that would fail live. Also, `API_NOTES.md` has
 sections for 0.32.0 and 0.33.0 but none for 0.34, though the README says the addon is verified against 0.34.1. To do:
 capture a cold first play on Kodi 22 against 0.34.1, then correct the comment and the fake (HEAD 200 `video/mp2t`), and
-add a 0.34 section to `API_NOTES.md`.
+add a 0.34 section to `API_NOTES.md`. Material for that section, read in 0.34.1's source during the 2026-11-29
+documentation sweep: list and retrieve on channels, channel groups and core settings need `IsStandardUser`
+(`user_level >= 1`, `apps/accounts/permissions.py`), so a Streamer account gets nothing with any credential; the XMLTV
+export's past-days cap and defaults are a server policy (`epg_settings.epg_history_max_days`, `epg_default_prev_days`,
+`epg_default_days`); the `updates` socket withholds `ADMIN_ONLY_UPDATE_TYPES` (stats and plugin-task messages,
+`dispatcharr/consumers.py`) from non-admins, none of them the recording or refresh events the addon follows;
+recordings list and retrieve need `IsDVRViewer` and are scoped to the channels the user may reach
+(`recordings_queryset_for_user()`, `apps/channels/dvr_access.py`); `/swagger/` is a permanent redirect to
+`/api/swagger/`; and, from the other 2026-11-28 entries, HEAD 200 on the live proxy, the `api_key_auth` failed-key
+throttle, and plugin actions running as Celery tasks with a 500 for a plugin's own error.
 
 ### Fix known, not yet done
 
@@ -315,7 +325,7 @@ real answer measured; for JSON the depth callback above can also count elements.
 `resources/settings.xml` is an edit control without `<hidden>true</hidden>`, while `password` is masked. On 0.34.1 an
 API key authenticates the whole API for its user, is stored in plain text on the server and stays valid until
 regenerated (`apps/accounts/authentication.py`, `api_views.py`), and Server-side timeshift needs an admin account, so the
-key on that settings page (Expert level) and in any screenshot of it is an admin credential that does not expire.
+key on that settings page (Advanced level) and in any screenshot of it is an admin credential that does not expire.
 Confirmed by reading the file. Fix: add `<hidden>true</hidden>`; the cost is that a pasted key can no longer be checked
 by eye.
 
