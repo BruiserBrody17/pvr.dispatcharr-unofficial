@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**45 open, 482 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**46 open, 482 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -23,6 +23,8 @@ confirmed. The open ones came from:
   every finding checked against the code before it was filed, all LOW).
 - Eleven from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
   0.34.1's source, every finding checked against the code before it was filed, all LOW).
+- One from the 2026-11-29 documentation sweep: a tooling hazard a reviewer ran into, not a documentation finding (its
+  documentation findings were all fixed the same day).
 
 Nothing is left from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area: its low-risk
 items fixed the same day, the rest by 2026-11-26, and its one lead, the file server's HTTP/1.0, closed without a change
@@ -37,7 +39,7 @@ the design question on 2026-11-15, the other seven on 2026-11-16) or from the 20
 by area against Dispatcharr 0.34.1's source, fourteen findings, all fixed: the MEDIUM, the five tooling findings, the
 three `timeshift_buffer` findings, the EDL fetch's timeout, the series-rule parser and the glue fake on 2026-11-23, the
 two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding's live check found was fixed on
-2026-11-24 as well, and the CI speed sweeps of 2026-11-27 and 2026-11-28 left nothing open either, nor did the 2026-11-29 documentation sweep
+2026-11-24 as well, and the CI speed sweeps of 2026-11-27 and 2026-11-28 left nothing open either, and the 2026-11-29 documentation sweep left only its tooling item
 (six read-only reviews by area, 68 findings, all LOW or MEDIUM, fixed the same day).
 
 | Section | Entries |
@@ -49,7 +51,7 @@ two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding'
 | Open: Release, CI and manual testing | 4 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
 | Open: Known gaps, deliberately deferred | 2 |
-| Open: Tooling (tools/) | 3 |
+| Open: Tooling (tools/) | 4 |
 | Open: Refactoring and optimization | 13 |
 | Closed (in CLOSED_ITEMS.md): Fixed | 425 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 47 |
@@ -575,6 +577,18 @@ install native code; Kodi only logs a warning. Confirmed: built with `http://` s
 `example.invalid`, the zip's `addon.xml` held 11 plain-HTTP URLs and the gate printed "1 zip(s) clean". Fix: require
 `https://` in `fill_template()` unless an explicit flag for local tests is passed, and have the gate fail a repository
 zip that names an `http://` URL.
+
+#### `gen_unicode_tables.py` rewrites the committed tables when given any argument but `--check`
+
+**Opened 2026-11-29, from the 2026-11-29 documentation sweep; LOW; unit-testable.** `main()` looks only for
+`--check` in `sys.argv[1:]` and otherwise regenerates `src/UnicodeTables.inc`, so `--help`, a mistyped `--chek` or any
+other argument rewrites a committed source file instead of printing usage or refusing. Found when a reviewer ran
+`python3 tools/gen_unicode_tables.py --help` as a help probe: on this workspace's glibc the output was byte-identical,
+so only the file's mtime changed, but on a machine whose glibc has different Unicode data it would silently replace the
+tables (no message says the file changed). Fix: parse arguments with `argparse` (`--check`, and `--write` or no
+argument for the rewrite), so an unknown argument exits 2 with usage and `--help` prints the docstring's usage; a
+`tools/tests/` test can pin that `--help` and an unknown flag leave the output path untouched (point `OUTPUT` at a
+temporary file).
 
 ### Refactoring and optimization
 
