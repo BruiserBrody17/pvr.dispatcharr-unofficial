@@ -6,6 +6,30 @@
 
 ### Fixed
 
+#### Two series-rule speed tests use a fixed 2-second wall-clock bound that a sanitizer build on a busy runner can miss
+
+**Opened 2026-11-29, from the `0.14.6-Piers` tag's CI run; a test-only change.** "MatchSeriesText searches for a
+repeated term once" (`tests/test_series_rule_text_match.cpp`) failed `unit-tests-sanitized` once on that run: 2.86 s
+against its `std::chrono::seconds(2)` bound, under ASan/UBSan, while both branch pushes and the other tag's run shared
+the runner. The same commit passed the job on its branch run, the job's re-run passed, and every other job on both tags
+was green, so nothing in the code is slow; the bound is just tight for an instrumented build under load, and a release
+is the moment several runs overlap. The near-bound `AND` chain test in the same file has the same 2-second check. Both
+guard against a complexity regression (the repeated term took 5.7 s at `-O2` for 1 MB before its fix), so a much wider
+bound under a sanitizer still catches it. Fix: scale the bound when the build is instrumented (`__SANITIZE_ADDRESS__`,
+or `__has_feature(address_sanitizer)` on Clang), or count the matcher's work instead of timing it, which removes the
+wall clock altogether. `tests/test_socket_wait.cpp`'s 1-second check is a hang guard on a call that should return at
+once, not a speed bound, and is not affected.
+
+**Fixed 2026-11-29, by counting the matcher's work instead of timing it.** `MatchFoldedSeriesText()` has an overload
+that also reports the units it charged against `kMaxSeriesMatchWork` (0 when no term was searched for). "MatchSeriesText
+searches for a repeated term once" now checks that the 680-copy query charges exactly what the single term "ab" does,
+with and without a whole-word match, on 100 KB instead of 1 MB since the count does not depend on the size; with the
+per-term memo disabled it fails (3,300,000 units against the bound's 134,217,667, and the query declined). A new case
+pins the zero for an empty, exact and regex query. The near-bound `AND` chain keeps its 2-second check as a hang guard,
+as its comment now says: it takes about a millisecond in the Debug ASan/UBSan build, and the quadratic loop it once
+guarded took 3 ms at that size (the byte bound is what stops it). Under that build locally the repeated-term case went
+from 0.37 s to 0.06 s, and the whole suite passed.
+
 #### The API key setting is shown in clear text
 
 **Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; the look is live-only, the settings cross-file test could pin it.** `api_key` in

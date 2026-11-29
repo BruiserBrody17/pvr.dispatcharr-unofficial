@@ -329,7 +329,9 @@ TEST_CASE("MatchSeriesText does not count parentheses inside a quoted phrase tow
 TEST_CASE("MatchSeriesText declines an over-long query and finishes a long one near the bound quickly",
           "[SeriesRuleTextMatch]")
 {
-  // The operator loop re-sliced its remainder per operator: 48 s at 600 KB.
+  // The operator loop re-sliced its remainder per operator: 48 s at 600 KB. The byte bound is what stops that, so
+  // the time check below is only a hang guard: the near-bound query takes about a millisecond even in the Debug
+  // ASan/UBSan build, and the quadratic loop took 3 ms at this size.
   std::string huge = "a";
   while (huge.size() <= kMaxSeriesQueryBytes)
     huge += " AND a";
@@ -397,15 +399,39 @@ TEST_CASE("MatchSeriesText searches for a repeated term once", "[SeriesRuleTextM
 {
   // 680 copies of "ab" ORed, in search mode, against text where "ab" occurs at every other byte but never
   // as a whole word: each copy used to rescan the text and visit every occurrence, 5.7 s at -O2 for 1 MB
-  // (found by the 2026-10-23 bug-hunting sweep).
+  // (found by the 2026-10-23 bug-hunting sweep). Pinned by the work charged, which must be exactly one
+  // search's, not by a time bound: a 2 s one failed the Debug ASan/UBSan build on a busy CI runner (2.86 s).
   std::string glued;
-  while (glued.size() < 1000000)
+  while (glued.size() < 100000)
     glued += "abababab";
   const std::string query = RepeatedOrQuery("ab");
-  const auto start = std::chrono::steady_clock::now();
-  CHECK(MatchSeriesText(SeriesTextMode::kSearch, query, glued) == SeriesTextMatch::kNoMatch);
-  CHECK(MatchSeriesText(SeriesTextMode::kSearch, query, glued + " ab") == SeriesTextMatch::kMatches);
-  CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(2));
+  REQUIRE(query.size() > 4000);
+
+  const std::string noWholeWord = FoldCaseForDatabaseMatch(glued);
+  const std::string wholeWordAtEnd = FoldCaseForDatabaseMatch(glued + " ab");
+  std::size_t once = 0;
+  std::size_t repeated = 0;
+  CHECK(MatchFoldedSeriesText(SeriesTextMode::kSearch, "ab", noWholeWord, once) == SeriesTextMatch::kNoMatch);
+  CHECK(once >= noWholeWord.size());
+  CHECK(MatchFoldedSeriesText(SeriesTextMode::kSearch, query, noWholeWord, repeated) == SeriesTextMatch::kNoMatch);
+  CHECK(repeated == once);
+  CHECK(MatchFoldedSeriesText(SeriesTextMode::kSearch, "ab", wholeWordAtEnd, once) == SeriesTextMatch::kMatches);
+  CHECK(MatchFoldedSeriesText(SeriesTextMode::kSearch, query, wholeWordAtEnd, repeated) == SeriesTextMatch::kMatches);
+  CHECK(repeated == once);
+}
+
+TEST_CASE("MatchFoldedSeriesText reports no work for a query that searches for nothing", "[SeriesRuleTextMatch]")
+{
+  const std::string folded = FoldCaseForDatabaseMatch("a show");
+  std::size_t work = 99;
+  CHECK(MatchFoldedSeriesText(SeriesTextMode::kContains, "  ", folded, work) == SeriesTextMatch::kMatches);
+  CHECK(work == 0);
+  work = 99;
+  CHECK(MatchFoldedSeriesText(SeriesTextMode::kExact, "a show", folded, work) == SeriesTextMatch::kMatches);
+  CHECK(work == 0);
+  work = 99;
+  CHECK(MatchFoldedSeriesText(SeriesTextMode::kRegex, "a.*", folded, work) == SeriesTextMatch::kUnsupported);
+  CHECK(work == 0);
 }
 
 TEST_CASE("MatchSeriesText skips an operand that cannot change the result", "[SeriesRuleTextMatch]")

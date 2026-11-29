@@ -106,4 +106,10 @@ SeriesTextMatch MatchSeriesText(SeriesTextMode mode, const std::string& query, c
 // programme's text against many rules folds it once (MatchRecordingsToSeriesRules()) instead of once per rule.
 SeriesTextMatch MatchFoldedSeriesText(SeriesTextMode mode, const std::string& query, const std::string& foldedText);
 
+// The same, also setting `work` to the units charged against kMaxSeriesMatchWork (0 when no term was searched for), so
+// a test can pin how much a query costs instead of timing it: a wall-clock bound failed an instrumented CI build on a
+// busy runner (docs/CLOSED_ITEMS.md).
+SeriesTextMatch MatchFoldedSeriesText(SeriesTextMode mode, const std::string& query, const std::string& foldedText,
+                                      std::size_t& work);
+
 } // namespace dispatcharr

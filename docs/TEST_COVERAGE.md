@@ -1859,8 +1859,9 @@ eleven rules covering every mode beside eight recordings, each linked or
 left unlinked exactly as predicted. On 2026-11-01 (the 2026-10-23 sweep's "A search-mode series rule costs terms
 times text length per recording", `CLOSED_ITEMS.md`) each distinct term is searched for once per call, an operand
 after a settled result is skipped, and a call past `kMaxSeriesMatchWork` (charged per byte scanned and per place the
-scan stops at a term's first byte) is `kUnsupported`; four tests pin the repeated-term case under a time bound (5.7 s
-at -O2 before), the skipped operands, the declines and a term whose first byte fills the text, and the new matcher
+scan stops at a term's first byte) is `kUnsupported`; four tests pin the repeated-term case (5.7 s
+at -O2 before; by the work charged since 2026-11-29, after a time bound failed an instrumented CI build, through the
+`MatchFoldedSeriesText()` overload that reports it), the skipped operands, the declines and a term whose first byte fills the text, and the new matcher
 agreed with the old on 6,000,000 random query/text pairs.
 
 2026-11-23 (the 2026-11-21 sweep's "Series-rule text matching follows Dispatcharr 0.31's query parser", `CLOSED_ITEMS.md`):
