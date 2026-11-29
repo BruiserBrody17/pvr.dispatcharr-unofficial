@@ -1267,7 +1267,15 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
         state = self._authorize(channel_uuid)
         if state is None:
             return None, None, None
-        if target is None or not target.is_file() or not _is_servable_name(target.name):
+        try:
+            servable = target is not None and _is_servable_name(target.name) and target.is_file()
+        except OSError:
+            # pathlib's is_file() swallows only ENOENT, ENOTDIR, EBADF and ELOOP: a component longer than the file
+            # system allows (ENAMETOOLONG, and a long seg_ name still matches the pattern) raised out of the handler,
+            # so an authenticated viewer got a dropped connection and the log a traceback (2026-11-28 bug sweep;
+            # confirmed live on Dispatcharr 0.34.1's Python 3.13.18).
+            servable = False
+        if not servable:
             self.send_error(404, "Not found")
             return None, None, None
         return channel_uuid, target, state
@@ -3294,6 +3302,9 @@ def _start_stream_switch_restart(channel_uuid: str, state: dict, upstream_stream
         except Exception:
             logger.exception("timeshift_buffer: couldn't restart the buffer for %s after a stream switch", channel_uuid)
         finally:
+            # The restart reads the database, and this thread is nobody's to clean up after: Celery closes only its
+            # task's connection, and Django keeps one per thread.
+            _close_thread_db_connections()
             with _stream_switch_restarts_lock:
                 _stream_switch_restarts.discard(channel_uuid)
 
@@ -6155,7 +6166,13 @@ class Plugin:
             if not held:
                 _stop_ffmpeg(state, logger)
                 return self._start_locks_lost(channel_uuid, logger)
-            _set_buffer_state(channel_uuid, state)
+            try:
+                _set_buffer_state(channel_uuid, state)
+            except Exception:
+                # Without its state nothing finds this ffmpeg until the next start reaps it by its owner file or the
+                # orphan scrub does after 300 s, and it holds its upstream connection meanwhile.
+                _stop_ffmpeg(state, logger)
+                raise
             # After the state write, so that stop()'s scans and this check between them cover every start: one that
             # registered before stop()'s last token is in its second scan, and one this finds stopped since its
             # worker adopted would run on with no reaper, and so with nothing deleting its old segments.

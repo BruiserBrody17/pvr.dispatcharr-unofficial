@@ -74,6 +74,11 @@ Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
   error instead of being dropped with a traceback in Dispatcharr's log.
 - The README lists the **Heartbeat** action and names Dispatcharr's **Stream Endpoints** network-access setting
   correctly. The help for **Buffer server port** and **Segment length (seconds)** on the Plugins page is shorter.
+- A request to the plugin's buffer server for a file name too long for the disk is now answered "not found" instead of
+  being dropped with a traceback in Dispatcharr's log.
+- If Dispatcharr's Redis fails at the moment a Server-side buffer starts, the `ffmpeg` it just started is now stopped.
+  Before, it could keep running unseen, holding its connection to the channel, for up to five minutes.
+- A stream switch during Server-side playback no longer leaves an idle database connection open each time.
 
 ## `recording_edl` [0.2.4] - Unreleased
 
@@ -89,6 +94,14 @@ Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
 
 - The description of "List DVR HLS Staging Directories" on the Plugins page now says it also looks in every library a
   DVR path template points at, as it has since `0.2.1`.
+- "Scrub Orphaned EDL/Logo Files" no longer follows a symbolic link anywhere: a DVR path template folder reached
+  through one (the folder itself a link, or a link in the path above it, `/data/recordings` included) is skipped with
+  an error naming the real folder, so point the template at that folder instead. Inside a folder it scrubs, it removes only in the folders it
+  checked, even if one is moved or replaced while it runs. A link to an empty folder is no longer reported as an
+  error.
+- Commercial markers are read only from the recording's own `.edl` file (the recording's name with `.edl` in place of
+  its extension, the name comskip writes). A recording whose stored EDL name points anywhere else shows no markers.
+  File names in this plugin's log lines are quoted.
 
 ## [0.13.5] - 2026-11-21
 

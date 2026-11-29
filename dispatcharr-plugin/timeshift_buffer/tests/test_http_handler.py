@@ -1226,3 +1226,18 @@ def test_a_request_target_urlparse_rejects_is_answered_400_without_a_traceback(s
 def test_a_target_that_parses_is_still_served_after_one_that_did_not(served):
     assert _raw_exchange(served, b"GET http://[x/live.m3u8 HTTP/1.0\r\n\r\n") == "HTTP/1.0 400 Bad request"
     assert _raw_exchange(served, f"GET {_url()} HTTP/1.0\r\n\r\n".encode()) == "HTTP/1.0 200 OK"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["seg_" + "1" * 300 + ".ts", "x" * 300, "x" * 300 + "/seg_00001.ts", "seg_00001.ts/" + "y" * 300],
+    ids=["servable-name", "unservable-name", "long-directory", "under-a-file"],
+)
+def test_an_over_long_file_name_is_404_not_a_dropped_connection(served, name):
+    # is_file() raises ENAMETOOLONG for a component longer than the file system allows (pathlib ignores only ENOENT,
+    # ENOTDIR, EBADF and ELOOP), and nothing caught it: a traceback at error level and no response at all.
+    for method in ("GET", "HEAD"):
+        status, _, _ = _request(served, method, _url(name))
+        assert status == 404, (method, name)
+    assert not [line for line in served.logger.lines if "error while serving" in line]
+    assert served.heartbeats == []

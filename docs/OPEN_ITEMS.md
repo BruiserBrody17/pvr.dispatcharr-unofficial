@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**41 open, 478 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**36 open, 484 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -20,17 +20,19 @@ confirmed. The open ones came from:
 - Thirteen from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
   addon or plugins): twelve proposals and one data race in the glue harness's driver; its two missing drift guards
   were added on 2026-11-29.
-- Seven from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
+- Three from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
   every finding checked against the code before it was filed, all LOW; its PVR and Kodi 22 warm-up findings are `Piers`
   only, and the HEAD change is filed here as the missing 0.34 notes); its three tooling findings (the glue CI script's
-  verdict, the release gate's Kodi and resources check, the CI skip's pull-request check) were fixed on 2026-11-29.
-- Ten from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
+  verdict, the release gate's Kodi and resources check, the CI skip's pull-request check) and its four plugin findings
+  were fixed on 2026-11-29.
+- Eight from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
   0.34.1's source, every finding checked against the code before it was filed, all LOW); its plain-HTTP repository
-  URLs were refused on 2026-11-29.
+  URLs were refused, and its two `recording_edl` findings fixed, on 2026-11-29.
 - One from the 2026-11-29 documentation sweep, not a documentation finding (those were all fixed the same day): a lock
   in `timeshift_buffer` that its follow-up on Dispatcharr 0.34's workers found held across file reads. The tooling
   hazard a reviewer ran into (`gen_unicode_tables.py` rewriting on any argument) was fixed on 2026-11-29.
 - One from the 2026-11-29 live check of a Streamer-role account: the addon reports it connected and shows nothing.
+- One from the 2026-11-29 review of the `recording_edl` scrub's descriptor walk: a bind mount of the recordings root.
 
 Nothing is left from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s
 code (its entries all fixed and ported here by 2026-11-26, and its one lead, the file server's HTTP/1.0, closed without
@@ -53,7 +55,7 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 2 |
-| Open: Fix known, not yet done | 14 |
+| Open: Fix known, not yet done | 9 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 1 |
 | Open: Release, CI and manual testing | 2 |
@@ -61,7 +63,7 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 13 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 422 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 428 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -161,52 +163,6 @@ since the glue fake does not implement the limit. Fix: treat 429 on the `X-API-K
 existing in-call budget; after a 401 whose key recovery failed, do not send the same key again for a short cooldown;
 record the limit in `API_NOTES.md`.
 
-#### `recording_edl` 0.2.4's sidecar scrub can delete a new recording's EDL
-
-**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; unit-testable.** 0.2.4 made
-`_scrub_orphaned_recording_sidecars()` list each directory once and judge every sidecar from that listing (the closed
-entry "`recording_edl`'s orphaned-sidecar scrub re-lists the directory for every sidecar"), but it now removes the
-orphans only after walking the whole root and re-checks nothing but `path.is_file()`; 0.2.3 listed the sidecar's
-directory again just before each removal. When a deleted recording left `S01E05.edl` and a new recording of the same
-episode reuses the name, the walk can list the directory before the new `.mkv` exists (it appears only at the
-post-recording remux), and if the remux and comskip finish before the removal pass, the new recording's fresh EDL is
-deleted: mark mode loses its markers, and cut mode can fail with `edl_not_found`. It needs a stale same-named sidecar
-and a walk slower than a comskip run (0.07-0.1 s on a local disk), so realistically a slow network share. Confirmed with
-a scratch repro: 0.2.4 removes the live recording's EDL, 0.2.3 does not. Fix: list a directory again and re-apply
-`_orphaned_sidecar_names()` just before removing its orphans, which keeps the scan linear.
-
-#### `timeshift_buffer`'s file server drops the connection on an over-long file name
-
-**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; unit-testable (the `served` fixture in
-`tests/test_http_handler.py`).** For a request carrying the buffer's valid token and a path component too long for the
-file system (`/<uuid>/<300 characters>`, or the same under a segment path), `_resolve_and_authorize()` calls
-`target.is_file()`, which raises `OSError` (ENAMETOOLONG). Nothing catches it, so the handler's `handle_error()` logs a
-full traceback at error level and the client gets no response instead of a 404. Without a valid token the request is
-refused before that line, so this is log noise and a missing 404 for an authenticated viewer only. Found by a fuzzer
-driving the real handler over a loopback socket, under Python 3.12 (Dispatcharr 0.34.1 ships 3.13, not checked). Fix:
-check `_is_servable_name(target.name)` before `target.is_file()`, and answer 404 on an `OSError` there.
-
-#### `timeshift_buffer` leaves a new ffmpeg untracked when the state write after its spawn fails
-
-**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; unit-testable; from reading the code, not
-reproduced.** `_start_buffer_locked()` re-checks the start locks after spawning ffmpeg and stops it if the check raises
-or the locks are gone (its comment says a failing check is treated that way because the state write would most likely
-fail too), but the `_set_buffer_state()` call after it is unguarded: a Redis error there propagates out of the action
-with ffmpeg still running, holding its upstream connection, and no Redis state for it. Bounded: the owner file exists,
-so the next `start_buffer` for that channel reaps it, or the orphan scrub does after 300 s if a reaper is alive; until
-then it writes segments that nothing sweeps. No test makes the write raise on this path. Fix: wrap the write like the
-check above it, stopping ffmpeg and re-raising.
-
-#### `timeshift_buffer`'s stream-switch restart thread never closes its database connection
-
-**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; the effect is live-only, the call can be pinned
-by a unit test; from reading the code.** The thread `_start_stream_switch_restart()` starts reads the database (the
-account's stream limit, the redirect check and a `User` lookup on the way to `_start_ffmpeg()`) and never calls
-`_close_thread_db_connections()`, which the file server's request threads were given for exactly this reason. On 0.34.1,
-whose Celery workers use Django's standard PostgreSQL backend, each restart leaves one idle Postgres connection until
-the finished thread's connection is garbage collected: one per stream switch, so small. Fix:
-`_close_thread_db_connections()` in a `finally` in the thread's `run()`.
-
 #### Four behaviours in the series-rule, staleness and time zone helpers are not pinned by a test
 
 **Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW, test coverage only; no bug.** Mutation testing of
@@ -256,40 +212,16 @@ side from its source; the Kodi side read from its source only (`PVRCachedImage.c
 `FileFactory.cpp`), not run on a device. `plugin://` paths are not executed this way. Fix: keep `iconPath` only when it
 starts with `http://` or `https://`, as for posters.
 
-#### `recording_edl`'s sidecar scrub follows a symlinked scan root, and a directory swapped for a symlink mid-scrub
+#### `recording_edl`'s scrub compares scan roots by path, so a bind mount of the recordings root under another name is walked
 
-**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; upper end; unit-testable.** `_resolve_scan_root()` refuses the recordings root and its
-ancestors by comparing normalized path text, never the real path, and the walks follow a scan root that is a symlink.
-`_scrub_orphaned_recording_sidecars()` lists the whole root before removing anything, and both removal passes remove
-by path name, so every parent component is resolved again at removal time. Someone who can write to the recordings
-library but has no Dispatcharr account (a shared NFS/SMB export, another container mounting it) can (a) replace a
-show's top-level directory with a symlink to elsewhere, including back to the recordings root itself, which gets past
-the "never the bare root" rule the README states; or (b) plant same-named directories or orphan sidecars plus decoys,
-and swap a directory for a symlink once the decoys start disappearing. The next "Scrub Orphaned EDL/Logo Files" an admin
-runs then removes empty directories and sidecars with no same-stem sibling wherever the link points, as Dispatcharr's
-user, which in the all-in-one image is also Postgres's (`/data/db` sits beside `/data/recordings`). Removal only; no
-read or code execution. Confirmed with four scratch repros (the symlinked root, the symlink to the bare root, and both
-swaps). The open entry "`recording_edl` 0.2.4's sidecar scrub can delete a new recording's EDL" is the same window
-without an attacker; listing again before removing narrows both but closes neither. Fix: resolve each scan root once
-with `os.path.realpath()` and apply the root and ancestor refusal to the result, then walk and remove through directory
-file descriptors (`O_DIRECTORY | O_NOFOLLOW` per component, `unlink`/`rmdir` with `dir_fd`), listing the open directory
-again just before removing from it. The `get_edl` check-then-open has the same shape (only lines that parse as numbers
-come back, so nothing leaks in practice); open what `realpath()` returned with `O_NOFOLLOW` in the same change. Then
-correct the README's scrub row.
-
-#### A DVR-manage account can point `get_edl` at another recording's EDL and write lines into the log
-
-**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable.** On 0.34.1 a recording's update serializer
-(`apps/channels/serializers.py`) strips only `file_path`, `_hls_dir`, `file_name`, `file_url` and `output_file_url`
-from a client's `custom_properties`, so a non-admin account with DVR manage access can still set `comskip.edl` on a
-recording it can edit. `_edl_path_for()` accepts any `*.edl` name without a separator or `..`, so (a) naming a sibling
-episode's EDL in the same directory makes an admin's Kodi skip, or in cut mode cut, by another recording's markers, and
-(b) a name with a newline in it is written raw into Dispatcharr's log by the `get_edl` warnings and echoed in the
-action's message, forging log lines. Confirmed with a scratch repro and the serializer source, not against a live
-server. The comment above `_MAX_EDL_BYTES` and the closed entry on `get_edl` reading whatever file `custom_properties`
-named say a DVR-manage account can also write the recording's file path; on 0.34.1 only the EDL name is writable (the
-confinement is still right for older servers). Fix: require the name to equal the recording file's stem plus `.edl`,
-which is all comskip writes; log names with `%r`; correct the comment.
+**Opened 2026-11-29, from the review of the scrub's descriptor walk; LOW; pre-existing; unit-testable only in part.**
+`_real_scan_root()` and `_resolve_scan_root()` compare path text (after `realpath()` since 2026-11-29), never the
+directory itself. An absolute DVR template under, say, `/mnt/nas/...` where `/data/recordings` is a bind mount of
+`/mnt/nas/recordings` walks the recordings root under another name: the empty-directory pass can remove empty
+top-level folders there. Dot directories are still skipped at descent, so Dispatcharr's own `.dvr_*_hls` and
+`.timeshift` stay safe. It needs an admin's own template to point there (a bind mount cannot be made by someone who
+only writes to the library). Fix: compare `(st_dev, st_ino)` of the opened root and of each of its ancestors with
+`/data/recordings`'s, and refuse a match.
 
 #### The response size caps bound the bytes read, not the memory the parse builds
 
@@ -715,11 +647,10 @@ an event for one channel and checking that a second channel's manifest still ans
 #### Small leftovers to fold into a later change, not worth a change alone
 
 **Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; low value.**
-- `recording_edl`'s `_prune_empty_directories()` walks with `rglob("*")` and descends into dotted staging directories,
-  and `_count_ts_segments()` stats every file: a `scandir` walk that prunes dot directories is about 10x faster
-  (0.63 to 0.07 s for a 3,000-recording tree with two 10,000-segment staging dirs; 40,000 segments 0.35 to 0.02 s), but
-  linear and sub-second on local disk, on the destructive path, and it needs a version bump. Edge to pin: a symlink to
-  an empty directory is an `rmdir` error today and would be skipped silently with `follow_symlinks=False`.
+- `recording_edl`'s `_count_ts_segments()` stats every file: a `scandir` count is over 10x faster (40,000 segments
+  0.35 to 0.02 s), but linear and sub-second on local disk. (`_prune_empty_directories()`, the other half of this
+  bullet, became a descriptor walk that skips dot directories on 2026-11-29, `CLOSED_ITEMS.md`'s symlinked-scan-root
+  entry.)
 - `ci_build_needed.decide()` has no production caller; `main()` inlines the same expression, so ten test assertions go
   through a copy. A shared `group_needed` helper (keeping "unclear builds everything" pinned).
 - `timeshift_buffer`'s `attach` and `drop_viewer` closures are the last viewer-list mutations not extracted as pure

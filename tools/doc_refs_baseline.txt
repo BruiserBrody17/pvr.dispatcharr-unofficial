@@ -59,6 +59,7 @@ docs/CLOSED_ITEMS.md|function|_find_in_progress_recording_id
 docs/CLOSED_ITEMS.md|function|_find_matching_recording
 docs/CLOSED_ITEMS.md|function|_is_timeshift_startup_probe
 docs/CLOSED_ITEMS.md|function|_is_zombie_proc_stat
+docs/CLOSED_ITEMS.md|function|_iter_scan_dir_files
 docs/CLOSED_ITEMS.md|function|_layout_problems
 docs/CLOSED_ITEMS.md|function|_local_field_problems
 docs/CLOSED_ITEMS.md|function|_match_recording_by_title

@@ -228,14 +228,23 @@ def _edl_path_for(custom_properties: dict):
     # node) is not an EDL sidecar and is never read -- see _read_edl_text().
     if candidate.suffix.lower() != ".edl":
         return None
+    # And exactly the recording's own: comskip_process_recording() (apps/channels/tasks.py, read in
+    # 0.34.1) names it os.path.splitext(file_path)[0] + ".edl". 0.34.1's recording update serializer
+    # strips file_path but not comskip.edl from a client's custom_properties, so a DVR-manage account
+    # could name a sibling episode's EDL, or a name with a newline in it that the warnings below then
+    # wrote into Dispatcharr's log (2026-11-28 security audit).
+    if edl_filename != os.path.splitext(os.path.basename(file_path))[0] + ".edl":
+        return None
     return Path(file_path).parent / edl_filename
 
 
 # The largest EDL sidecar get_edl will read. A real one is a few lines per commercial break (tens
-# of bytes each); the cap exists because the path comes from a recording's custom_properties, which a
-# DVR-manage account can write, and the read used to be whole and unbounded (found by the 2026-10-04
-# fifth hardening sweep: pointing "edl" at the recording's own multi-GB video, or file_path at a device
-# directory, made the Dispatcharr worker read it into memory until it was killed).
+# of bytes each); the cap exists because the path comes from a recording's custom_properties, and the
+# read used to be whole and unbounded (found by the 2026-10-04 fifth hardening sweep: pointing "edl" at
+# the recording's own multi-GB video, or file_path at a device directory, made the Dispatcharr worker
+# read it into memory until it was killed). On 0.34.1 a DVR-manage account can write only the EDL name
+# (the update serializer strips file_path); the confinement and the cap stay for older servers, where
+# it could write file_path too.
 _MAX_EDL_BYTES = 1024 * 1024
 
 
@@ -260,7 +269,9 @@ def _read_edl_text(path: Path, max_bytes: int = _MAX_EDL_BYTES) -> str:
     """Reads an EDL sidecar's text: only a regular file (never a device, FIFO or directory, opened
     non-blocking so a FIFO cannot hang the worker), and at most `max_bytes`. Raises OSError otherwise,
     which get_edl already reports as "could not read"."""
-    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    # O_NOFOLLOW: get_edl passes the path realpath() resolved and confined, so a symlink here is one
+    # swapped in after that check.
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
     with os.fdopen(fd, "rb") as f:
         if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
             raise OSError("not a regular file")
@@ -448,42 +459,31 @@ def _prune_empty_directories(root, logger):
     with zero entries -- not just ones a sidecar removal happened to
     empty out this run, but any directory that was already empty going
     in (e.g. a show/season folder some earlier, unrelated deletion left
-    behind). Walked bottom-up (deepest paths first) in one pass: each
-    directory's own emptiness is checked live via iterdir() at the point
-    the loop reaches it, so a leaf removed earlier in the same pass makes
-    its now-empty parent -- reached later, since it has fewer path parts
-    -- eligible too, without needing a second pass."""
+    behind). Walked depth-first through directory descriptors
+    (_walk_scan_root()), each directory judged after everything under
+    it, so a leaf removed first makes its now-empty parent eligible in
+    the same pass. Never descends into, or removes, a dot-prefixed
+    directory or a symlink to one."""
     removed = []
     errors = []
 
-    if not root.is_dir():
-        return removed, errors
-
-    dirs = sorted(
-        (p for p in root.rglob("*") if p.is_dir() and not _is_under_dotted_dir(p, root)),
-        key=lambda p: len(p.parts),
-        reverse=True,
-    )
-    for d in dirs:
+    def leave(parent_fd, name, fd, path):
         try:
-            next(d.iterdir())
-            continue  # not empty
-        except StopIteration:
-            pass
+            if next(iter(_list_scan_dir(fd, path)), None) is not None:
+                return  # not empty
         except OSError as exc:
-            errors.append(f"{d}: {exc}")
-            continue
-
+            errors.append(f"{path}: {exc}")
+            return
         try:
-            d.rmdir()
+            os.rmdir(name, dir_fd=parent_fd)
         except OSError as exc:
-            errors.append(f"{d}: {exc}")
-            continue
-
-        removed.append(str(d))
+            errors.append(f"{path}: {exc}")
+            return
+        removed.append(str(path))
         if logger:
-            logger.info("recording_edl: removed empty directory %s", d)
+            logger.info("recording_edl: removed empty directory %s", path)
 
+    _walk_scan_root(root, errors, leave=leave, report_unlistable=True)
     return removed, errors
 
 
@@ -499,30 +499,195 @@ def _orphaned_sidecar_names(file_names):
     )
 
 
-def _iter_scan_dir_files(root: Path):
-    """Yields (directory, names of its regular files) for `root` and every directory under it, each listed once, walked
-    as root.rglob("*") walked it: never into a symlinked directory (a symlink to a file counts as a file, a broken one
-    as nothing) and, here, never into a directory whose name starts with "." (_is_under_dotted_dir's rule, applied at
-    descent so a staging directory is not even listed). A directory that cannot be listed is skipped, as rglob did."""
-    pending = [root]
-    while pending:
-        directory = pending.pop()
-        try:
-            with os.scandir(directory) as entries:
-                listing = list(entries)
-        except OSError:
-            continue
-        file_names = []
-        for entry in listing:
+# Each directory the scrub walks is opened relative to its parent's descriptor, refusing a symlink (O_NOFOLLOW), and
+# every removal is made through that descriptor: removing by path name resolved each parent component again at removal
+# time, so a directory swapped for a symlink mid-scrub by anyone who can write to the library (a shared NFS/SMB export,
+# another container mounting it) redirected the removals wherever it pointed (2026-11-28 security audit).
+_SCAN_DIR_OPEN_FLAGS = (
+    os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+)
+# The scan root's ancestors are only passed through, never listed: O_PATH needs only search permission on them, as
+# the path-based walk did (an execute-only parent directory, a share with browsing off). Linux only; elsewhere they
+# are opened for reading.
+_PASS_THROUGH_OPEN_FLAGS = (
+    (os.O_PATH if hasattr(os, "O_PATH") else os.O_RDONLY)
+    | getattr(os, "O_DIRECTORY", 0)
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_CLOEXEC", 0)
+)
+
+# Deeper than any DVR template's show/season layout; bounds the descriptors the walk holds open at once.
+_MAX_SCAN_DEPTH = 32
+
+
+def _open_dir_nofollow(path: Path) -> int:
+    """A descriptor for the absolute directory `path`, opened one component at a time from "/" with O_NOFOLLOW, so it
+    is the directory those names lead to with no symlink anywhere along them. Raises OSError otherwise."""
+    parts = path.parts[1:]
+    fd = os.open("/", _PASS_THROUGH_OPEN_FLAGS if parts else _SCAN_DIR_OPEN_FLAGS)
+    try:
+        for i, part in enumerate(parts):
+            flags = _SCAN_DIR_OPEN_FLAGS if i == len(parts) - 1 else _PASS_THROUGH_OPEN_FLAGS
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _list_scan_dir(fd: int, path: Path):
+    """The entries of the directory open as `fd` (`path` names it, for errors and tests), as (name, kind): "file" for
+    a regular file or a symlink to one, "dir" for a real directory (never a symlink to one), "other" for anything else,
+    a broken symlink included -- the rules rglob("*") walked by. Raises OSError when it cannot be listed."""
+    listing = []
+    with os.scandir(fd) as entries:
+        for entry in entries:
             try:
                 if entry.is_dir(follow_symlinks=False):
-                    if not entry.name.startswith("."):
-                        pending.append(directory / entry.name)
+                    kind = "dir"
                 elif entry.is_file():
-                    file_names.append(entry.name)
+                    kind = "file"
+                else:
+                    kind = "other"
             except OSError:
+                kind = "other"
+            listing.append((entry.name, kind))
+    return listing
+
+
+def _walk_scan_root(root: Path, errors, visit=None, leave=None, report_unlistable=False):
+    """Walks `root` and every real directory under it whose name does not start with "." (_is_under_dotted_dir's rule,
+    applied at descent so a staging directory is not even listed), depth-first through descriptors
+    (_SCAN_DIR_OPEN_FLAGS). `visit(fd, path, file_names)` is called for each directory as soon as it is listed;
+    `leave(parent_fd, name, fd, path)` after everything under it, for every directory but `root`. `root` must be
+    absolute; one that does not exist is skipped silently, as is one that is not a directory. A directory that cannot
+    be opened or listed is skipped, with an error in `errors` only when `report_unlistable` (the scrub's own pass
+    skipped those silently, as rglob did; the empty-directory pass reported them), as is one past the depth cap.
+    True when `root` was opened and walked."""
+    try:
+        root_fd = _open_dir_nofollow(root)
+    except FileNotFoundError:
+        return False
+    except NotADirectoryError:
+        # A root that is a plain file is skipped as before. O_PATH | O_NOFOLLOW on a symlink fails with ENOTDIR, not
+        # ELOOP, so this is also what a link swapped into an ancestor since _real_scan_root() looks like.
+        if os.path.realpath(root) != str(root):
+            errors.append(f"{root}: a symbolic link appeared in its path; not scanned")
+        return False
+    except OSError as exc:
+        errors.append(f"{root}: {exc}")
+        return False
+
+    def enter(fd, path):
+        try:
+            listing = _list_scan_dir(fd, path)
+        except OSError as exc:
+            if report_unlistable:
+                errors.append(f"{path}: {exc}")
+            return None
+        if visit:
+            visit(fd, path, [name for name, kind in listing if kind == "file"])
+        return sorted((name for name, kind in listing if kind == "dir" and not name.startswith(".")), reverse=True)
+
+    # Each frame: [fd, path, subdirectory names still to walk (popped from the end), parent fd, own name]. Every open
+    # descriptor is in a frame, or closed on the spot, before anything that can raise runs: a Celery soft time limit
+    # (SoftTimeLimitExceeded, not an OSError) can land anywhere in a slow scrub, and the worker lives on.
+    frames = [[root_fd, root, [], None, None]]
+    try:
+        frames[0][2] = enter(root_fd, root) or []
+        while frames:
+            frame = frames[-1]
+            fd, path, pending, parent_fd, name = frame
+            if pending:
+                child = pending.pop()
+                child_path = path / child
+                if len(frames) > _MAX_SCAN_DEPTH:
+                    if report_unlistable:
+                        errors.append(f"{child_path}: deeper than {_MAX_SCAN_DEPTH} levels, not scanned")
+                    continue
+                try:
+                    child_fd = os.open(child, _SCAN_DIR_OPEN_FLAGS, dir_fd=fd)
+                except OSError as exc:
+                    # ELOOP/ENOTDIR here is the name swapped for a symlink or a file since the listing.
+                    if report_unlistable:
+                        errors.append(f"{child_path}: {exc}")
+                    continue
+                try:
+                    child_pending = enter(child_fd, child_path)
+                except BaseException:
+                    os.close(child_fd)
+                    raise
+                if child_pending is None:
+                    os.close(child_fd)
+                    continue
+                frames.append([child_fd, child_path, child_pending, fd, child])
                 continue
-        yield directory, file_names
+            frames.pop()
+            try:
+                if leave and parent_fd is not None:
+                    leave(parent_fd, name, fd, path)
+            finally:
+                os.close(fd)
+    finally:
+        for frame in frames:
+            os.close(frame[0])
+    return True
+
+
+def _real_scan_root(root: Path, errors, logger):
+    """`root` itself, or None after an error (and a warning) when it is reached through a symbolic link anywhere along
+    its path, or resolves to the recordings root, one of its ancestors or a dot-prefixed directory under it.
+    _resolve_scan_root() checked the template's text only, and a library folder replaced by a link (back to
+    /data/recordings, into .timeshift, or to Postgres's /data/db beside it, whose empty directories the scrub would then
+    remove as Dispatcharr's user, which owns them in the all-in-one image) by anyone who can write to the library was
+    walked (2026-11-28 security audit). Any link is refused, not only links to those places: telling a link the admin
+    made from one swapped in is not possible from here, and the template can name the real folder instead. The walk
+    then opens the root with O_NOFOLLOW at every component, so a link swapped in after this check is refused there."""
+    try:
+        real = Path(os.path.realpath(root))
+    except (OSError, ValueError) as exc:
+        errors.append(f"{root}: {exc}")
+        return None
+    # Both the recordings root's own name and its real one: with /data/recordings a link to /mnt/nas/recordings, an
+    # absolute template rooted at /mnt/nas has no link in its own path but walks the recordings root's top level.
+    recordings_roots = {_RECORDINGS_ROOT, Path(os.path.realpath(_RECORDINGS_ROOT))}
+    if real != root:
+        reason = (
+            f"reached through a symbolic link (it resolves to {real}); point the DVR path template at the real folder"
+        )
+    elif any(real == r or real in r.parents for r in recordings_roots):
+        reason = "the recordings root or above it"
+    elif any(r in real.parents and _is_under_dotted_dir(real, r) for r in recordings_roots):
+        reason = "inside a dot-prefixed directory"
+    else:
+        return real
+    message = f"{root}: {reason}; not scanned"
+    errors.append(message)
+    if logger:
+        logger.warning("recording_edl: %s", message)
+    return None
+
+
+def _remove_orphaned_sidecars_in(fd, path, file_names, removed, errors, logger):
+    """Removes, through the descriptor `fd` of the directory `path`, the sidecars of `file_names` (its listing, taken
+    just before) that no file there owns, appending each removed path to `removed`."""
+    for name in _orphaned_sidecar_names(file_names):
+        try:
+            # A symlinked sidecar whose target was an earlier removal is no longer a file, and the old per-file scan
+            # left it alone at that point.
+            if not stat.S_ISREG(os.stat(name, dir_fd=fd).st_mode):
+                continue
+            os.unlink(name, dir_fd=fd)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            errors.append(f"{path / name}: {exc}")
+            continue
+        removed.append(path / name)
+        if logger:
+            logger.info("recording_edl: removed orphaned sidecar %s", path / name)
 
 
 def _scrub_orphaned_recording_sidecars(logger):
@@ -536,31 +701,22 @@ def _scrub_orphaned_recording_sidecars(logger):
     removed_dirs = []
     errors = []
 
-    for root in _dvr_sidecar_scan_roots():
-        if not root.is_dir():
-            continue
+    real_roots = (_real_scan_root(root, errors, logger) for root in _dvr_sidecar_scan_roots())
+    for root in _dedupe_scan_roots([r for r in real_roots if r is not None]):
+        removed_here = []
 
-        # Each directory is listed once and judged from that one listing. Listing the parent again for every sidecar
-        # made the scan quadratic in a directory's size: 3,000 recordings in one directory took about 8 minutes on a
-        # local disk, holding a task-pool slot from Dispatcharr 0.34 on.
-        orphans = []
-        for directory, file_names in _iter_scan_dir_files(root):
-            orphans.extend(directory / name for name in _orphaned_sidecar_names(file_names))
+        def visit(fd, path, file_names, removed_here=removed_here):
+            _remove_orphaned_sidecars_in(fd, path, file_names, removed_here, errors, logger)
 
-        for path in sorted(orphans):
-            # A symlinked sidecar whose target was an earlier removal is no longer a file, and the old per-file scan
-            # left it alone at that point.
-            if not path.is_file():
-                continue
-            try:
-                path.unlink()
-            except OSError as exc:
-                errors.append(f"{path}: {exc}")
-                continue
-
-            removed_files.append(str(path))
-            if logger:
-                logger.info("recording_edl: removed orphaned sidecar %s", path)
+        # Each directory is listed once and its orphans removed straight from that listing, through its descriptor.
+        # Listing the parent again for every sidecar made the scan quadratic in a directory's size (3,000 recordings in
+        # one directory took about 8 minutes on a local disk); judging every directory of the root before removing
+        # anything (0.2.4) let a new recording reusing a deleted one's name appear in between, and its fresh EDL was
+        # removed as an orphan (2026-11-28 bug sweep).
+        walked = _walk_scan_root(root, errors, visit=visit)
+        removed_files.extend(str(p) for p in sorted(removed_here))
+        if not walked:
+            continue  # its error, if any, is already in `errors`; the empty-directory pass would add it again
 
         dirs_removed, dir_errors = _prune_empty_directories(root, logger)
         removed_dirs.extend(dirs_removed)
@@ -1037,22 +1193,27 @@ class Plugin:
 
         # The path is built from custom_properties, which is not trusted to stay near the recording:
         # it must resolve inside a DVR directory (a template root or the recordings root).
+        # The names come from custom_properties, so they are logged with %r: a control character in
+        # one cannot forge a log line.
         try:
-            confined = _is_under_any_root(edl_path, _dvr_hls_staging_scan_roots())
+            # Checked and then read as the one resolved path, not resolved again by the open.
+            real_path = Path(os.path.realpath(edl_path))
+            confined = _is_under_any_root(real_path, _dvr_hls_staging_scan_roots())
         except Exception:
             # Defensive: _dvr_hls_staging_scan_roots() already falls back to the default recordings
-            # root when the DVR settings cannot be read, so this is only reached if that changes.
+            # root when the DVR settings cannot be read, so this is only reached if that changes (or
+            # realpath() refuses the name, a NUL in it).
             confined = False
         if not confined:
             if logger:
-                logger.warning("recording_edl: refusing to read %s: outside the DVR directories", edl_path)
-            return {"status": "ok", "message": f"Could not read {edl_path.name} (see plugin log)", "entries": []}
+                logger.warning("recording_edl: refusing to read %r: outside the DVR directories", str(edl_path))
+            return {"status": "ok", "message": f"Could not read {edl_path.name!r} (see plugin log)", "entries": []}
 
         try:
-            text = _read_edl_text(edl_path)
+            text = _read_edl_text(real_path)
         except OSError as exc:
             if logger:
-                logger.warning("recording_edl: could not read %s: %s", edl_path, exc)
-            return {"status": "ok", "message": f"Could not read {edl_path.name} (see plugin log)", "entries": []}
+                logger.warning("recording_edl: could not read %r: %s", str(edl_path), exc)
+            return {"status": "ok", "message": f"Could not read {edl_path.name!r} (see plugin log)", "entries": []}
 
         return _edl_result(_parse_edl(text))

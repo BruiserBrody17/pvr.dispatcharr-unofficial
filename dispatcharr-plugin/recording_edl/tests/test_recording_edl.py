@@ -134,8 +134,8 @@ def test_isfinite_sanity_for_the_regression_above():
 
 
 def test_edl_path_for_resolves_a_normal_filename():
-    cp = {"comskip": {"edl": "recording.edl"}, "file_path": "/data/recordings/show.mkv"}
-    assert recording_edl_plugin._edl_path_for(cp) == Path("/data/recordings/recording.edl")
+    cp = {"comskip": {"edl": "show.edl"}, "file_path": "/data/recordings/show.mkv"}
+    assert recording_edl_plugin._edl_path_for(cp) == Path("/data/recordings/show.edl")
 
 
 def test_edl_path_for_none_when_edl_filename_missing():
@@ -169,18 +169,18 @@ def test_edl_path_for_none_when_cut_mode_already_deleted_the_file_the_real_bug_t
 
 def test_edl_path_for_still_resolves_mark_mode_which_never_deletes_the_file():
     cp = {
-        "comskip": {"status": "completed", "mode": "mark", "edl": "recording.edl", "commercials": 2},
+        "comskip": {"status": "completed", "mode": "mark", "edl": "show.edl", "commercials": 2},
         "file_path": "/data/recordings/show.mkv",
     }
-    assert recording_edl_plugin._edl_path_for(cp) == Path("/data/recordings/recording.edl")
+    assert recording_edl_plugin._edl_path_for(cp) == Path("/data/recordings/show.edl")
 
 
 def test_edl_path_for_still_resolves_the_no_commercials_skipped_branch():
     cp = {
-        "comskip": {"status": "completed", "skipped": True, "edl": "recording.edl"},
+        "comskip": {"status": "completed", "skipped": True, "edl": "show.edl"},
         "file_path": "/data/recordings/show.mkv",
     }
-    assert recording_edl_plugin._edl_path_for(cp) == Path("/data/recordings/recording.edl")
+    assert recording_edl_plugin._edl_path_for(cp) == Path("/data/recordings/show.edl")
 
 
 def test_edl_path_for_rejects_an_absolute_edl_filename():
@@ -596,15 +596,15 @@ def test_scrub_orphaned_recording_sidecars_lists_each_directory_once(tmp_path, m
     (tmp_path / "sub").mkdir()
     (tmp_path / "sub" / "x.edl").write_text("e")
     listed = []
-    real_scandir = recording_edl_plugin.os.scandir
+    real_list = recording_edl_plugin._list_scan_dir
 
-    def counting_scandir(path):
+    def counting_list(fd, path):
         listed.append(str(path))
-        return real_scandir(path)
+        return real_list(fd, path)
 
-    monkeypatch.setattr(recording_edl_plugin.os, "scandir", counting_scandir)
+    monkeypatch.setattr(recording_edl_plugin, "_list_scan_dir", counting_list)
     monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [tmp_path])
-    # The empty-directory sweep afterwards walks with rglob, which lists through os.scandir too.
+    # The empty-directory sweep afterwards lists every directory too.
     monkeypatch.setattr(recording_edl_plugin, "_prune_empty_directories", lambda root, logger: ([], []))
 
     removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
@@ -1213,10 +1213,22 @@ def test_edl_path_for_only_names_an_edl_file(name):
     assert recording_edl_plugin._edl_path_for(cp) is None
 
 
-@pytest.mark.parametrize("name", ["movie.edl", "Movie.EDL", "a b.edl"])
-def test_edl_path_for_accepts_an_edl_suffix_in_any_case(name):
-    cp = {"comskip": {"edl": name}, "file_path": "/data/recordings/TV/movie.mkv"}
-    assert recording_edl_plugin._edl_path_for(cp) == Path("/data/recordings/TV") / name
+@pytest.mark.parametrize(
+    "file_name, edl_name",
+    [("movie.mkv", "movie.edl"), ("a b.ts", "a b.edl"), ("S01E05.part.mkv", "S01E05.part.edl"), ("show", "show.edl")],
+)
+def test_edl_path_for_accepts_the_recordings_own_edl_name(file_name, edl_name):
+    # comskip_process_recording() names it os.path.splitext(file_path)[0] + ".edl".
+    cp = {"comskip": {"edl": edl_name}, "file_path": f"/data/recordings/TV/{file_name}"}
+    assert recording_edl_plugin._edl_path_for(cp) == Path("/data/recordings/TV") / edl_name
+
+
+@pytest.mark.parametrize("edl_name", ["S01E06.edl", "Movie.EDL", "movie.EDL", "movie.mkv.edl", "movie\nforged.edl"])
+def test_edl_path_for_refuses_any_edl_name_but_the_recordings_own(edl_name):
+    # 0.34.1's update serializer leaves comskip.edl writable by a DVR-manage account: a sibling episode's EDL would
+    # mark or cut this recording by another's breaks, and a newline went into the log raw (2026-11-28 security audit).
+    cp = {"comskip": {"edl": edl_name}, "file_path": "/data/recordings/TV/movie.mkv"}
+    assert recording_edl_plugin._edl_path_for(cp) is None
 
 
 def test_is_under_any_root_resolves_symlinks_and_dotdot(tmp_path):
@@ -1448,20 +1460,20 @@ def test_prune_empty_directories_goes_on_past_a_directory_that_cannot_be_listed_
     unremovable = tmp_path / "d" / "e" / "f"
     for d in (unlistable, unremovable, tmp_path / "z"):
         d.mkdir(parents=True)
-    real_iterdir, real_rmdir = Path.iterdir, Path.rmdir
+    real_list, real_rmdir = recording_edl_plugin._list_scan_dir, recording_edl_plugin.os.rmdir
 
-    def iterdir(self):
-        if self == unlistable:
+    def list_scan_dir(fd, path):
+        if path == unlistable:
             raise PermissionError("no")
-        return real_iterdir(self)
+        return real_list(fd, path)
 
-    def rmdir(self):
-        if self == unremovable:
+    def rmdir(name, dir_fd=None):
+        if name == unremovable.name:
             raise PermissionError("no")
-        return real_rmdir(self)
+        return real_rmdir(name, dir_fd=dir_fd)
 
-    monkeypatch.setattr(Path, "iterdir", iterdir)
-    monkeypatch.setattr(Path, "rmdir", rmdir)
+    monkeypatch.setattr(recording_edl_plugin, "_list_scan_dir", list_scan_dir)
+    monkeypatch.setattr(recording_edl_plugin.os, "rmdir", rmdir)
     removed, errors = recording_edl_plugin._prune_empty_directories(tmp_path, logger=None)
     assert str(tmp_path / "z") in removed
     assert not (tmp_path / "z").exists()
@@ -1476,3 +1488,293 @@ def test_scrub_orphaned_recording_sidecars_goes_on_past_a_scan_root_that_does_no
     removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
     assert errors == []
     assert [Path(f).name for f in removed_files] == ["ep.edl"]
+
+
+# ---------------------------------------------------------------------
+# The 2026-11-28 bug and security sweeps: the scrub's window between judging and removing, and symlinks
+# ---------------------------------------------------------------------
+
+
+def test_scrub_does_not_remove_a_new_recordings_edl_that_appears_while_it_runs(tmp_path, monkeypatch):
+    # A deleted recording left a/S01E05.edl; a new recording of the same episode reuses the name. 0.2.4 judged every
+    # directory before removing anything, so the new .mkv and its fresh EDL, written while the walk listed the rest of
+    # the root, lost the EDL to the removal pass.
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    (tmp_path / "a" / "S01E05.edl").write_text("stale")
+    real_list = recording_edl_plugin._list_scan_dir
+
+    def list_scan_dir(fd, path):
+        listing = real_list(fd, path)
+        if path == tmp_path / "b" and not (tmp_path / "a" / "S01E05.mkv").exists():  # once: the prune lists b again
+            (tmp_path / "a" / "S01E05.mkv").write_text("new recording")
+            (tmp_path / "a" / "S01E05.edl").write_text("fresh")
+        return listing
+
+    monkeypatch.setattr(recording_edl_plugin, "_list_scan_dir", list_scan_dir)
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [tmp_path])
+
+    removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert errors == []
+    assert removed_files == [str(tmp_path / "a" / "S01E05.edl")]  # the stale one, removed before the new one existed
+    assert (tmp_path / "a" / "S01E05.edl").read_text() == "fresh"
+
+
+def _recordings_layout(tmp_path, monkeypatch):
+    """A recordings root holding Dispatcharr's own dot directories, an orphan and an empty directory, none of which a
+    scrub may touch; returns it."""
+    recordings = tmp_path / "recordings"
+    (recordings / ".timeshift" / "empty").mkdir(parents=True)
+    (recordings / ".timeshift" / "o.edl").write_text("x")
+    (recordings / "Unrelated").mkdir()
+    (recordings / "stray.edl").write_text("x")
+    monkeypatch.setattr(recording_edl_plugin, "_RECORDINGS_ROOT", recordings)
+    return recordings
+
+
+def _untouched(recordings):
+    return all(
+        p.exists()
+        for p in (
+            recordings / ".timeshift" / "empty",
+            recordings / ".timeshift" / "o.edl",
+            recordings / "Unrelated",
+            recordings / "stray.edl",
+        )
+    )
+
+
+@pytest.mark.parametrize("target", ["", ".timeshift"], ids=["recordings-root", "dot-directory"])
+def test_scrub_refuses_a_scan_root_that_is_a_symlink_to_the_recordings_root_or_a_dot_directory(
+    tmp_path, monkeypatch, target
+):
+    # _resolve_scan_root() refuses the bare root by the template's text; a TV_Shows replaced by a link back to it (or
+    # into .timeshift) by anyone who can write to the library got past that.
+    recordings = _recordings_layout(tmp_path, monkeypatch)
+    (recordings / "TV_Shows").symlink_to(recordings / target if target else recordings)
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [recordings / "TV_Shows"])
+    logger = _CollectingLogger()
+
+    removed_files, removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=logger)
+
+    assert removed_files == [] and removed_dirs == []
+    assert len(errors) == 1 and "not scanned" in errors[0]
+    assert any("not scanned" in m for m in logger.warnings)
+    assert _untouched(recordings)
+
+
+@pytest.mark.parametrize("link_at", ["root", "ancestor"])
+def test_scrub_refuses_a_scan_root_reached_through_any_symlink(tmp_path, monkeypatch, link_at):
+    # TV_Shows replaced by a link to ../db (Postgres's data directory beside the recordings in the all-in-one image):
+    # the scrub removed every empty directory there. A link the admin made cannot be told from one swapped in, so any
+    # link in the root's path is refused (found by the branch's review).
+    recordings = _recordings_layout(tmp_path, monkeypatch)
+    db = tmp_path / "db"
+    (db / "pg_tblspc").mkdir(parents=True)
+    (db / "PG_VERSION").write_text("16")
+    if link_at == "root":
+        (recordings / "TV_Shows").symlink_to(db)
+        root = recordings / "TV_Shows"
+    else:
+        (tmp_path / "media").symlink_to(tmp_path)
+        root = tmp_path / "media" / "db"
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [root])
+
+    removed_files, removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert removed_files == [] and removed_dirs == []
+    assert len(errors) == 1 and "symbolic link" in errors[0] and "not scanned" in errors[0]
+    assert (db / "pg_tblspc").is_dir()
+
+
+def test_scrub_refuses_a_root_above_the_recordings_roots_real_folder(tmp_path, monkeypatch):
+    # /data/recordings a link to nas/recordings, and an absolute template rooted at nas: no link in the root's own path,
+    # but it is above the recordings root's real folder (found by the branch's second review).
+    nas = tmp_path / "nas"
+    (nas / "recordings" / "EmptyTop").mkdir(parents=True)
+    (nas / "recordings" / "stray.edl").write_text("x")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "recordings").symlink_to(nas / "recordings")
+    monkeypatch.setattr(recording_edl_plugin, "_RECORDINGS_ROOT", tmp_path / "data" / "recordings")
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [nas])
+
+    removed_files, removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert removed_files == [] and removed_dirs == []
+    assert len(errors) == 1 and "the recordings root or above it" in errors[0]
+    assert (nas / "recordings" / "stray.edl").exists() and (nas / "recordings" / "EmptyTop").is_dir()
+
+
+def test_walk_reports_a_link_swapped_into_an_ancestor_after_the_check(tmp_path):
+    # O_PATH | O_NOFOLLOW on the link fails with ENOTDIR, which had read as "the root is missing": nothing was walked,
+    # but nothing said so either.
+    (tmp_path / "real" / "TV").mkdir(parents=True)
+    (tmp_path / "share").symlink_to(tmp_path / "real")
+    errors = []
+
+    assert recording_edl_plugin._walk_scan_root(tmp_path / "share" / "TV", errors) is False
+    assert len(errors) == 1 and "symbolic link appeared" in errors[0]
+    (tmp_path / "plain").write_text("a file, not a directory")
+    assert recording_edl_plugin._walk_scan_root(tmp_path / "plain", errors) is False
+    assert len(errors) == 1  # a root that is a plain file is still skipped silently
+
+
+def test_scrub_opens_a_root_under_an_execute_only_ancestor(tmp_path, monkeypatch):
+    # The ancestors are passed through with O_PATH, needing only search permission, as the path-based walk did.
+    parent = tmp_path / "share"
+    (parent / "TV" / "Show").mkdir(parents=True)
+    (parent / "TV" / "Show" / "gone.edl").write_text("x")
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [parent / "TV"])
+    parent.chmod(0o311)
+    try:
+        removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+    finally:
+        parent.chmod(0o755)
+
+    assert errors == []
+    assert removed_files == [str(parent / "TV" / "Show" / "gone.edl")]
+
+
+def _open_fds():
+    return len(os.listdir("/proc/self/fd"))
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="counts descriptors through /proc")
+@pytest.mark.parametrize("where", ["root", "child"])
+def test_walk_closes_every_descriptor_when_a_visit_raises(tmp_path, where):
+    # A Celery soft time limit raises SoftTimeLimitExceeded (not an OSError) wherever the scrub is; the worker lives
+    # on, so a descriptor left open there is never closed (found by the branch's review).
+    (tmp_path / "Show").mkdir()
+
+    def visit(fd, path, names):
+        if where == "root" or path != tmp_path:
+            raise RuntimeError("soft time limit")
+
+    before = _open_fds()
+    with pytest.raises(RuntimeError):
+        recording_edl_plugin._walk_scan_root(tmp_path, [], visit=visit)
+    assert _open_fds() == before
+
+
+def test_scrub_reports_an_unopenable_root_and_the_depth_cap_once(tmp_path, monkeypatch):
+    # The sidecar pass and the empty-directory pass both walk the root; each problem is one line, not two.
+    deep = tmp_path / "ok"
+    deep.joinpath(*[f"d{i}" for i in range(recording_edl_plugin._MAX_SCAN_DEPTH + 1)]).mkdir(parents=True)
+    unopenable = tmp_path / "locked"
+    unopenable.mkdir()
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [unopenable, deep])
+    real_open = recording_edl_plugin._open_dir_nofollow
+
+    def open_dir(path):
+        if path == unopenable:
+            raise PermissionError(13, "Permission denied")
+        return real_open(path)
+
+    monkeypatch.setattr(recording_edl_plugin, "_open_dir_nofollow", open_dir)
+
+    _removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert len([e for e in errors if str(unopenable) in e]) == 1
+    assert len([e for e in errors if "levels, not scanned" in e]) == 1
+
+
+def test_scrub_does_not_follow_a_directory_swapped_for_a_symlink_after_the_listing(tmp_path, monkeypatch):
+    # Listed as a directory, then replaced by a link before the walk opens it: 0.2.4 removed by path name, so its
+    # removals (sidecars, then empty directories) landed wherever the link pointed.
+    root = tmp_path / "TV"
+    (root / "Show").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    (outside / "empty").mkdir(parents=True)
+    (outside / "o.edl").write_text("x")
+    real_list = recording_edl_plugin._list_scan_dir
+
+    def list_scan_dir(fd, path):
+        listing = real_list(fd, path)
+        if path == root and (root / "Show").is_dir() and not (root / "Show").is_symlink():
+            (root / "Show").rmdir()
+            (root / "Show").symlink_to(outside)
+        return listing
+
+    monkeypatch.setattr(recording_edl_plugin, "_list_scan_dir", list_scan_dir)
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [root])
+
+    removed_files, removed_dirs, _errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert removed_files == [] and removed_dirs == []
+    assert (outside / "o.edl").exists() and (outside / "empty").is_dir()
+
+
+def test_scrub_removes_through_the_directory_it_listed_when_a_parent_is_swapped(tmp_path, monkeypatch):
+    # Listed, then its parent moved away and a link to a look-alike tree put in its place: the removal goes to the
+    # directory that was judged, never to the same name under the link.
+    root = tmp_path / "TV"
+    (root / "Show" / "S01").mkdir(parents=True)
+    (root / "Show" / "S01" / "o.edl").write_text("judged orphan")
+    decoy = tmp_path / "decoy"
+    (decoy / "S01").mkdir(parents=True)
+    (decoy / "S01" / "o.edl").write_text("must survive")
+    real_list = recording_edl_plugin._list_scan_dir
+
+    def list_scan_dir(fd, path):
+        listing = real_list(fd, path)
+        if path == root / "Show" / "S01" and not (root / "Show").is_symlink():
+            (root / "Show").rename(tmp_path / "moved")
+            (root / "Show").symlink_to(decoy)
+        return listing
+
+    monkeypatch.setattr(recording_edl_plugin, "_list_scan_dir", list_scan_dir)
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [root])
+
+    removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert errors == []
+    assert removed_files == [str(root / "Show" / "S01" / "o.edl")]
+    assert not (tmp_path / "moved" / "S01" / "o.edl").exists()
+    assert (decoy / "S01" / "o.edl").read_text() == "must survive"
+
+
+def test_prune_empty_directories_skips_a_symlink_to_an_empty_directory_without_an_error(tmp_path):
+    # rglob's walk saw the link as a directory and failed to rmdir it; it is not a directory of the library at all.
+    (tmp_path / "elsewhere").mkdir()
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "link").symlink_to(tmp_path / "elsewhere")
+
+    removed, errors = recording_edl_plugin._prune_empty_directories(root, logger=None)
+
+    assert removed == [] and errors == []
+    assert (root / "link").is_symlink() and (tmp_path / "elsewhere").is_dir()
+
+
+def test_scrub_stops_descending_past_the_depth_cap(tmp_path, monkeypatch):
+    deep = tmp_path.joinpath(*[f"d{i}" for i in range(recording_edl_plugin._MAX_SCAN_DEPTH + 3)])
+    deep.mkdir(parents=True)
+    (deep / "o.edl").write_text("x")
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [tmp_path])
+
+    removed_files, removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert removed_files == [] and removed_dirs == []
+    assert errors and all("not scanned" in e for e in errors)
+    assert (deep / "o.edl").exists()
+
+
+def test_read_edl_text_refuses_a_symlink(tmp_path):
+    # get_edl reads the path realpath() resolved and confined; a link there now was swapped in after the check.
+    (tmp_path / "real.edl").write_text("0 10 3\n")
+    (tmp_path / "link.edl").symlink_to(tmp_path / "real.edl")
+    with pytest.raises(OSError):
+        recording_edl_plugin._read_edl_text(tmp_path / "link.edl")
+    assert recording_edl_plugin._read_edl_text(tmp_path / "real.edl") == "0 10 3\n"
+
+
+class _CollectingLogger:
+    def __init__(self):
+        self.warnings = []
+
+    def warning(self, fmt, *args):
+        self.warnings.append(fmt % args)
+
+    def info(self, fmt, *args):
+        pass
