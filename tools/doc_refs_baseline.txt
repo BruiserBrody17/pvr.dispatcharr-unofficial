@@ -128,6 +128,7 @@ docs/OPEN_ITEMS.md|function|passed_pull_request_run
 docs/OPEN_ITEMS.md|function|recordings_queryset_for_user
 docs/OPEN_ITEMS.md|setting|epg_default_days
 docs/OPEN_ITEMS.md|setting|epg_default_prev_days
+docs/OPEN_ITEMS.md|setting|permission_classes_by_action
 docs/PVR_HTS_COMPARISON.md|function|SendSubscribe
 docs/PVR_HTS_COMPARISON.md|function|SwitchToChannel
 docs/PVR_HTS_COMPARISON.md|function|profile_chain_work
