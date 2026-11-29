@@ -47,6 +47,14 @@ on a real recording once comskip has run) and `custom_properties.file_path`
 (used only to find the containing directory -- the `.edl` file lives
 alongside the recording), and returns the parsed entries.
 
+Since 2026-11-29 the stored name must be exactly the one comskip writes,
+the recording file's name with its extension replaced by `.edl`
+(`comskip_process_recording()`, read in the 0.34.1 source). Dispatcharr
+0.34.1's recording update serializer strips `file_path` but not
+`comskip.edl` from a client's `custom_properties`, so a non-admin account
+with DVR manage access could otherwise name a sibling episode's EDL, or a
+name with a newline in it that went into Dispatcharr's log raw.
+
 **Like every other companion-plugin action, `get_edl` needs a real
 Dispatcharr admin account** -- this isn't specific to this plugin or to
 EDL data: Dispatcharr's plugin `run/` API (`PluginRunAPIView`) is
@@ -201,6 +209,28 @@ separately refuses to touch anything dot-prefixed at any depth regardless
 of which root it started from -- confirmed live afterward against the
 exact same layout that caused the original incident: the genuine orphan
 was removed, `.dvr_*_hls` and `.timeshift` both survived.
+
+**Someone who can write to the library, 2026-11-29.** Both guards
+compared path text, and both removal passes removed by path name. A
+recordings library is often a share other machines and containers write
+to, with no Dispatcharr account needed: a scan root replaced by a symlink
+back to `/data/recordings` (or into `.timeshift`) got past the first
+guard, and a directory swapped for a symlink mid-scrub redirected the
+removals wherever it pointed, as Dispatcharr's user, which in the
+all-in-one image also owns Postgres's `/data/db` (four scratch repros,
+2026-11-28 security audit). The scrub now refuses a scan root reached
+through a symlink anywhere in its path, whatever it points at (a link to
+`../db` was the worst case, and a link the admin made cannot be told from
+one swapped in), as well as the recordings root, its ancestors and
+anything under a dot directory there; walks by directory descriptors
+opened with `O_NOFOLLOW`, one component at a time from `/` (the
+ancestors with `O_PATH`, so search permission is enough, as before); and
+removes through those descriptors. The same audit's bug sweep found
+that 0.2.4's one-listing-per-directory speedup had moved every removal to
+after the whole root's walk, so a new recording reusing a deleted one's
+name could appear in between and lose its fresh EDL. Each directory's
+orphans are now removed as soon as it is listed. `docs/CLOSED_ITEMS.md`
+has both entries.
 
 ## `.dvr_*_hls` staging directories: diagnose first, delete only what's provably safe
 

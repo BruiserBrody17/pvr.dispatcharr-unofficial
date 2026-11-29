@@ -6,6 +6,172 @@
 
 ### Fixed
 
+#### `recording_edl` 0.2.4's sidecar scrub can delete a new recording's EDL
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; unit-testable.** 0.2.4 made
+`_scrub_orphaned_recording_sidecars()` list each directory once and judge every sidecar from that listing (the closed
+entry "`recording_edl`'s orphaned-sidecar scrub re-lists the directory for every sidecar"), but it now removes the
+orphans only after walking the whole root and re-checks nothing but `path.is_file()`; 0.2.3 listed the sidecar's
+directory again just before each removal. When a deleted recording left `S01E05.edl` and a new recording of the same
+episode reuses the name, the walk can list the directory before the new `.mkv` exists (it appears only at the
+post-recording remux), and if the remux and comskip finish before the removal pass, the new recording's fresh EDL is
+deleted: mark mode loses its markers, and cut mode can fail with `edl_not_found`. It needs a stale same-named sidecar
+and a walk slower than a comskip run (0.07-0.1 s on a local disk), so realistically a slow network share. Confirmed with
+a scratch repro: 0.2.4 removes the live recording's EDL, 0.2.3 does not. Fix: list a directory again and re-apply
+`_orphaned_sidecar_names()` just before removing its orphans, which keeps the scan linear.
+
+**Fixed 2026-11-29 in `recording_edl` 0.2.4 (unreleased, so the regression never shipped), together with the symlink entry
+below.** Each directory is now judged and its orphans removed as soon as it is listed (`_remove_orphaned_sidecars_in()`
+from `_walk_scan_root()`'s `visit`), so the window is one directory's listing, not the whole root's walk; still one
+listing per directory. Test: `test_scrub_does_not_remove_a_new_recordings_edl_that_appears_while_it_runs` makes the
+new `.mkv` and its fresh EDL appear while a later directory is listed; it fails on a copy of the new code that defers
+the removals to after the walk, as 0.2.4 did. The race itself was not checked live (the window needs a slow share);
+the scrub's ordinary removals were, under the symlink entry below.
+
+#### `timeshift_buffer`'s file server drops the connection on an over-long file name
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; unit-testable (the `served` fixture in
+`tests/test_http_handler.py`).** For a request carrying the buffer's valid token and a path component too long for the
+file system (`/<uuid>/<300 characters>`, or the same under a segment path), `_resolve_and_authorize()` calls
+`target.is_file()`, which raises `OSError` (ENAMETOOLONG). Nothing catches it, so the handler's `handle_error()` logs a
+full traceback at error level and the client gets no response instead of a 404. Without a valid token the request is
+refused before that line, so this is log noise and a missing 404 for an authenticated viewer only. Found by a fuzzer
+driving the real handler over a loopback socket, under Python 3.12 (Dispatcharr 0.34.1 ships 3.13, not checked). Fix:
+check `_is_servable_name(target.name)` before `target.is_file()`, and answer 404 on an `OSError` there.
+
+**Fixed 2026-11-29 in `timeshift_buffer` 0.8.20 (unreleased), as proposed.** `_resolve_and_authorize()` checks
+`_is_servable_name()` first and answers 404 when `is_file()` raises `OSError`; the name check alone is not enough,
+since `seg_` followed by 300 digits still matches it. Test: `test_an_over_long_file_name_is_404_not_a_dropped_connection`
+(a long servable name, a long other name, a long directory, and a name under a file), `GET` and `HEAD` over a real
+socket, no traceback line and no heartbeat; the first three cases failed with `RemoteDisconnected` before the fix.
+Confirmed live 2026-11-29 on a throwaway Dispatcharr 0.34.1 all-in-one container (Python 3.13.18), the plugin as it stood on `Piers` as the control and this branch's after it, each loaded by every worker (the container restarted after each import, `plugin.py` md5-checked), with a running buffer and its valid token: `GET` of a 300-digit `seg_` name and of
+a 300-character other name dropped the connection on the control and logged "error while serving a request" with
+`OSError: [Errno 36] File name too long` for each, and answered 404 with nothing at error level on the branch. The
+branch's review had expected 3.13's `is_file()` to swallow the error; in that image it raises (`Path("/tmp/" + "x" *
+300).is_file()` raised errno 36), so the fix matters on 0.34.1.
+
+#### `timeshift_buffer` leaves a new ffmpeg untracked when the state write after its spawn fails
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; unit-testable; from reading the code, not
+reproduced.** `_start_buffer_locked()` re-checks the start locks after spawning ffmpeg and stops it if the check raises
+or the locks are gone (its comment says a failing check is treated that way because the state write would most likely
+fail too), but the `_set_buffer_state()` call after it is unguarded: a Redis error there propagates out of the action
+with ffmpeg still running, holding its upstream connection, and no Redis state for it. Bounded: the owner file exists,
+so the next `start_buffer` for that channel reaps it, or the orphan scrub does after 300 s if a reaper is alive; until
+then it writes segments that nothing sweeps. No test makes the write raise on this path. Fix: wrap the write like the
+check above it, stopping ffmpeg and re-raising.
+
+**Fixed 2026-11-29 in `timeshift_buffer` 0.8.20 (unreleased), as proposed.** The state write is wrapped like the lock
+check above it: on any exception the new ffmpeg is stopped and the exception re-raised. Test:
+`test_a_start_whose_state_write_fails_stops_its_own_ffmpeg` (the write raises a `ConnectionError`: the error propagates,
+the spawned pid and its start ticks are stopped, both start locks are released); it failed before the fix. Not checked
+live (needs Redis to fail at that one call).
+
+#### `timeshift_buffer`'s stream-switch restart thread never closes its database connection
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; the effect is live-only, the call can be pinned
+by a unit test; from reading the code.** The thread `_start_stream_switch_restart()` starts reads the database (the
+account's stream limit, the redirect check and a `User` lookup on the way to `_start_ffmpeg()`) and never calls
+`_close_thread_db_connections()`, which the file server's request threads were given for exactly this reason. On 0.34.1,
+whose Celery workers use Django's standard PostgreSQL backend, each restart leaves one idle Postgres connection until
+the finished thread's connection is garbage collected: one per stream switch, so small. Fix:
+`_close_thread_db_connections()` in a `finally` in the thread's `run()`.
+
+**Fixed 2026-11-29 in `timeshift_buffer` 0.8.20 (unreleased), as proposed.** The thread's `run()` calls
+`_close_thread_db_connections()` in its `finally`, before clearing the channel's running mark. Test:
+`test_the_background_restart_closes_its_database_connections` (the restart returning and raising: the close follows it
+both times and the mark is cleared); both cases failed before the fix. Confirmed live 2026-11-29 on a throwaway Dispatcharr 0.34.1 all-in-one container (Python 3.13.18), the plugin as it stood on `Piers` as the control and this branch's after it, each loaded by every worker (the container restarted after each import, `plugin.py` md5-checked): a buffer on a
+throwaway channel with two streams, three switches forced with `POST /proxy/ts/next_stream/<uuid>`, each followed by
+30 s of manifest polls (each switch restarted ffmpeg, per the plugin's log). `pg_stat_activity` on the control held an
+idle backend opened at the third restart's second whose last query was the restart's `accounts_user` lookup, still
+idle two minutes later (the earlier restarts' had been garbage collected by then, which is why the plain idle count,
+8 to 10, showed no trend). On the branch no backend opened at any of its three restarts remained.
+
+#### `recording_edl`'s sidecar scrub follows a symlinked scan root, and a directory swapped for a symlink mid-scrub
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; upper end; unit-testable.** `_resolve_scan_root()` refuses the recordings root and its
+ancestors by comparing normalized path text, never the real path, and the walks follow a scan root that is a symlink.
+`_scrub_orphaned_recording_sidecars()` lists the whole root before removing anything, and both removal passes remove
+by path name, so every parent component is resolved again at removal time. Someone who can write to the recordings
+library but has no Dispatcharr account (a shared NFS/SMB export, another container mounting it) can (a) replace a
+show's top-level directory with a symlink to elsewhere, including back to the recordings root itself, which gets past
+the "never the bare root" rule the README states; or (b) plant same-named directories or orphan sidecars plus decoys,
+and swap a directory for a symlink once the decoys start disappearing. The next "Scrub Orphaned EDL/Logo Files" an admin
+runs then removes empty directories and sidecars with no same-stem sibling wherever the link points, as Dispatcharr's
+user, which in the all-in-one image is also Postgres's (`/data/db` sits beside `/data/recordings`). Removal only; no
+read or code execution. Confirmed with four scratch repros (the symlinked root, the symlink to the bare root, and both
+swaps). The open entry "`recording_edl` 0.2.4's sidecar scrub can delete a new recording's EDL" is the same window
+without an attacker; listing again before removing narrows both but closes neither. Fix: resolve each scan root once
+with `os.path.realpath()` and apply the root and ancestor refusal to the result, then walk and remove through directory
+file descriptors (`O_DIRECTORY | O_NOFOLLOW` per component, `unlink`/`rmdir` with `dir_fd`), listing the open directory
+again just before removing from it. The `get_edl` check-then-open has the same shape (only lines that parse as numbers
+come back, so nothing leaks in practice); open what `realpath()` returned with `O_NOFOLLOW` in the same change. Then
+correct the README's scrub row.
+
+**Fixed 2026-11-29 in `recording_edl` 0.2.4 (unreleased), going further than proposed.** `_real_scan_root()` refuses
+(one error, one warning) a scan root whose `realpath()` differs from its own path, so any symlink in the root's path,
+whatever it points at, and one that is the recordings root, one of its ancestors or inside a dot-prefixed directory
+under it, by both the recordings root's own name and its real one (with `/data/recordings` a link, an absolute
+template above its target has no link of its own; the review's second pass). The proposal refused only the result's location, and the branch's review (an Opus reviewer) showed that left
+the headline case open: `TV_Shows` linked to `../db` was walked, and in a scratch copy of that layout the scrub removed
+Postgres's empty `pg_tblspc` and `pg_replslot`. In 0.34.1's all-in-one image uwsgi and Celery run as the Postgres user
+(`docker/entrypoint.sh`), so the scrub can. A link the admin made cannot be told from one swapped in, so a library
+reached through a link is no longer scrubbed; the error names the real folder for the template. `_walk_scan_root()`
+opens the root one component at a time from `/` with `O_NOFOLLOW` (the ancestors with `O_PATH`, which needs only the
+search permission the path-based walk needed), every directory below it relative to its parent's descriptor, lists the
+open descriptor, and both passes remove through it (`unlink`/`rmdir` with `dir_fd`), so a name swapped for a symlink
+after its listing is refused at the open, and a moved parent leaves the removal in the directory that was judged. Every
+descriptor is closed on any exception, a Celery soft time limit included. The walk stops at 32 levels (one error per
+directory not entered), which bounds the descriptors it holds; a root that cannot be opened is reported once, not by
+both passes, and a link swapped into an ancestor after the check (`O_PATH | O_NOFOLLOW` answers it with ENOTDIR,
+which had read as a missing root) is reported, not skipped silently. `get_edl` resolves the path once, confines that and reads it with `O_NOFOLLOW`. A symlink to an empty
+directory is now skipped without an error (it had been an `rmdir` error), and the empty-directory pass no longer
+descends into dot directories, which made the "Small leftovers" entry's `_prune_empty_directories()` half moot. Tests
+in `tests/test_recording_edl.py`: a scan root that is, or lies under, a link (refused, the link's target untouched,
+including the recordings root, `.timeshift` and a stand-in `db`), a root under an execute-only parent (scrubbed), a
+directory swapped for a link after the listing, a parent swapped for a link to a look-alike tree after its child was
+listed (the decoy survives), a link to an empty directory, the depth cap, one error per problem, no descriptor left
+open when a visit raises, and `_read_edl_text()` refusing a link. The refusal, permission, descriptor and single-error
+tests fail on the version the review read; the parent-swap test fails with path-name removal. The bind-mount case the
+review raised (a path comparison does not see two names for one directory) is an open item. Confirmed live
+2026-11-29 on a throwaway Dispatcharr 0.34.1 all-in-one container (Python 3.13.18), the plugin as it stood on `Piers` as the control and this branch's after it, each loaded by every worker (the container restarted after each import, `plugin.py` md5-checked), default DVR templates, each layout built fresh with `ZZZ_TEST` folders, a stray `.edl` and an
+empty folder at the recordings root, `.timeshift` and `.dvr_9_hls` there, and a stand-in for Postgres's directory
+(empty `pg_tblspc` and `pg_replslot`, a `PG_VERSION` and an orphan-looking `.edl`; never the real `/data/db`, which the
+workers' user owns in that image). Plain layout: both removed the two orphans and the empty show folder, kept the
+recording's own sidecar, the in-progress `.dvr_7_hls` and the dot folders. `TV_Shows` a link to `/data/recordings`:
+the control removed the root's stray `.edl` and its empty folder; the branch removed nothing and gave one error naming
+the real folder. `TV_Shows` a link to the stand-in: the control removed `pg_tblspc`, `pg_replslot` and the `.edl`,
+leaving only `PG_VERSION`; the branch removed nothing, one error. An absolute TV template under a root-owned 0311
+directory: both scrubbed it.
+
+#### A DVR-manage account can point `get_edl` at another recording's EDL and write lines into the log
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable.** On 0.34.1 a recording's update serializer
+(`apps/channels/serializers.py`) strips only `file_path`, `_hls_dir`, `file_name`, `file_url` and `output_file_url`
+from a client's `custom_properties`, so a non-admin account with DVR manage access can still set `comskip.edl` on a
+recording it can edit. `_edl_path_for()` accepts any `*.edl` name without a separator or `..`, so (a) naming a sibling
+episode's EDL in the same directory makes an admin's Kodi skip, or in cut mode cut, by another recording's markers, and
+(b) a name with a newline in it is written raw into Dispatcharr's log by the `get_edl` warnings and echoed in the
+action's message, forging log lines. Confirmed with a scratch repro and the serializer source, not against a live
+server. The comment above `_MAX_EDL_BYTES` and the closed entry on `get_edl` reading whatever file `custom_properties`
+named say a DVR-manage account can also write the recording's file path; on 0.34.1 only the EDL name is writable (the
+confinement is still right for older servers). Fix: require the name to equal the recording file's stem plus `.edl`,
+which is all comskip writes; log names with `%r`; correct the comment.
+
+**Fixed 2026-11-29 in `recording_edl` 0.2.4 (unreleased), as proposed.** `_edl_path_for()` accepts only
+`os.path.splitext(basename(file_path))[0] + ".edl"`, the name `comskip_process_recording()` writes (read again in the
+0.34.1 source); the `get_edl` warnings log the path with `%r` and the message quotes the name; the comment above
+`_MAX_EDL_BYTES` says only the EDL name is writable on 0.34.1. Tests: the recording's own name accepted for four file
+names (spaces, a multi-dot name, no extension), and a sibling episode, a different case, `movie.mkv.edl` and a name
+with a newline refused; a `get_edl` run whose names carry a newline logs and answers none; a symlinked sidecar inside
+the DVR directories still read. Five existing tests that used an EDL name unrelated to the recording now use the
+recording's own. Confirmed live 2026-11-29 on a throwaway Dispatcharr 0.34.1 all-in-one container (Python 3.13.18), the plugin as it stood on `Piers` as the control and this branch's after it, each loaded by every worker (the container restarted after each import, `plugin.py` md5-checked), through `run/` and recordings made with Django's ORM (files on
+disk, `custom_properties` as comskip leaves them): a name with spaces and several dots and a `_2` collision suffix
+returned their markers on both; a cut-mode recording answered "No EDL file" with no warning on both; a recording whose
+`comskip.edl` named its sibling episode's EDL got the sibling's markers on the control and "No EDL file" on the branch;
+a name with a newline split the control's warning over two log lines (the second starting with the forged text) and
+was one quoted line on the branch.
+
 #### The glue CI script reports "all glue scenarios passed" when a scenario left no result
 
 **Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; CI logic, a pytest with a stub `run.sh` could pin
@@ -1277,7 +1443,8 @@ sidecars, today's symlinked-directory handling and the per-path error strings. P
 **Fixed 2026-11-22 in `recording_edl` 0.2.4 (branch `edl-scrub-single-pass`).** Each directory is listed once
 (`_iter_scan_dir_files()`, an `os.scandir` walk that, like `rglob`, does not follow a symlinked directory, and now prunes
 dot-directories at descent) and judged by the pure `_orphaned_sidecar_names()`; the orphans are then removed in sorted
-path order, each re-checked as a file first. Confirmed by a differential test against the old function over 4,000
+path order, each re-checked as a file first (both replaced on 2026-11-29 by `_walk_scan_root()`, which removes as
+it lists: the "can delete a new recording's EDL" entry above). Confirmed by a differential test against the old function over 4,000
 random trees (nested and dotted directories, symlinks to files and directories, broken symlinks, multi-dot and
 extensionless names): the same removals, survivors and errors in every tree except two where a symlink pointed at
 another sidecar removed in the same run, where the old answer depended on removal order and the new one is decided

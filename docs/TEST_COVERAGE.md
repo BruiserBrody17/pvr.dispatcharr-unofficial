@@ -3095,6 +3095,23 @@ response text for every action branch that's Django-free or where the
 one Django-dependent call can itself be `monkeypatch`ed (the actual
 response a client sees, not just the underlying helpers in isolation).
 
+2026-11-29, still 0.2.4: the scrub walks by descriptors and removes as it lists (`docs/CLOSED_ITEMS.md`'s entries on
+the scrub deleting a new recording's EDL and on the symlinked scan root), and `get_edl` takes only the recording's own
+EDL name (the DVR-manage entry). `tests/test_recording_edl.py` hooks `_list_scan_dir()` to change the tree mid-walk:
+a new recording and its EDL appearing while a later directory is listed (fails when the removals wait for the end of
+the walk, as in 0.2.4), a directory swapped for a symlink after its parent's listing, a parent swapped for a link to a
+look-alike tree after its child's listing (the decoy survives; fails with path-name removal); plus a scan root linked
+to the recordings root and into `.timeshift` (refused, nothing touched; fails without `_real_scan_root()`), a root that
+is or lies under a link to a stand-in Postgres directory (refused), a root under an execute-only parent (scrubbed), a
+`/proc/self/fd` count around a visit that raises in the root and in a child, one error per unopenable root and depth
+cap (these four fail on the version the branch's review read), a link to an empty directory (skipped, no error), the
+32-level cap and `_read_edl_text()` refusing a link. The two older tests that counted `os.scandir` calls and patched
+`Path.iterdir`/`Path.rmdir` now count `_list_scan_dir()` calls and patch it and `os.rmdir`. `_edl_path_for()` tests
+cover the own name for four file names and refuse a sibling, a different case, `movie.mkv.edl` and a newline;
+`tests/test_django_boundary.py` checks a `get_edl` run whose names carry a newline logs none raw, and a symlinked
+sidecar inside the DVR directories is still read. Five older tests used an EDL name unrelated to the recording and now
+use the recording's own.
+
 ### `timeshift_buffer`
 
 `timeshift_buffer` covers `_channel_dir`, `Plugin._resolve_channel_uuid`,
@@ -3791,6 +3808,13 @@ valid token, naming the manifest route) over a real socket: `HTTP/1.0 400 Bad re
 line, no read of the buffer's state, no heartbeat; then a well-formed request on the same server is served. All 7 fail on the old handler. The unit
 test of the readers behind the entry points now expects each of them to raise, since none is reached with such a
 target.
+
+2026-11-29, still 0.8.20: three bug-sweep fixes (`docs/CLOSED_ITEMS.md`'s entries). `tests/test_http_handler.py` sends
+`GET` and `HEAD` for four over-long names (a long `seg_` name, which still matches the servable pattern, a long other
+name, a long directory, a long name under a file) and expects 404 with no traceback and no heartbeat; the first three
+dropped the connection before. `tests/test_timeshift_buffer.py` makes the state write after a fresh spawn raise and
+expects the error to propagate with that pid stopped and both start locks released, and runs the stream-switch restart
+thread inline (returning and raising) and expects `_close_thread_db_connections()` after it both times.
 
 ## Tools
 

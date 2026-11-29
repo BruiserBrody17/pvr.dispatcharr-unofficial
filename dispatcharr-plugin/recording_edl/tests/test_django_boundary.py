@@ -142,13 +142,13 @@ def test_get_edl_with_an_unreadable_file_is_ok_and_logged(monkeypatch, tmp_path)
     # The custom_properties name an .edl that is not there (deleted, or on a path the
     # worker cannot read): the addon must get an empty list, not an exception.
     _install_recording_model(
-        monkeypatch, {1: {"comskip": {"edl": "gone.edl"}, "file_path": str(tmp_path / "show.mkv")}}
+        monkeypatch, {1: {"comskip": {"edl": "gone.edl"}, "file_path": str(tmp_path / "gone.mkv")}}
     )
     logger = _Logger()
     result = _run_get_edl({"recording_id": 1}, logger=logger)
     assert result["status"] == "ok"
     assert result["entries"] == []
-    assert "gone.edl" in result["message"]
+    assert "'gone.edl'" in result["message"]
     assert any("could not read" in w for w in logger.warnings)
 
 
@@ -289,14 +289,18 @@ def test_get_edl_refuses_when_the_dvr_roots_cannot_be_determined(monkeypatch, tm
         raise RuntimeError("settings unavailable")
 
     monkeypatch.setattr(plugin, "_dvr_hls_staging_scan_roots", broken)
-    _install_recording_model(monkeypatch, {1: {"comskip": {"edl": "show.edl"}, "file_path": str(tmp_path / "s.mkv")}})
+    _install_recording_model(
+        monkeypatch, {1: {"comskip": {"edl": "show.edl"}, "file_path": str(tmp_path / "show.mkv")}}
+    )
     assert _run_get_edl({"recording_id": 1})["entries"] == []
 
 
 def test_get_edl_does_not_read_a_file_past_the_cap(monkeypatch, tmp_path):
     big = tmp_path / "show.edl"
     big.write_bytes(b"0 10 3\n" * (plugin._MAX_EDL_BYTES // 7 + 10))
-    _install_recording_model(monkeypatch, {1: {"comskip": {"edl": "show.edl"}, "file_path": str(tmp_path / "s.mkv")}})
+    _install_recording_model(
+        monkeypatch, {1: {"comskip": {"edl": "show.edl"}, "file_path": str(tmp_path / "show.mkv")}}
+    )
     logger = _Logger()
     result = _run_get_edl({"recording_id": 1}, logger=logger)
     assert result["entries"] == []
@@ -324,8 +328,33 @@ def test_get_edl_with_unreadable_dvr_settings_is_confined_to_the_default_recordi
     monkeypatch.setattr(plugin, "_dvr_sidecar_scan_roots", broken_roots)
     monkeypatch.setattr(plugin, "_dvr_hls_staging_scan_roots", _REAL_STAGING_ROOTS)
     assert _REAL_STAGING_ROOTS() == [plugin._RECORDINGS_ROOT]
-    _install_recording_model(monkeypatch, {1: {"comskip": {"edl": "show.edl"}, "file_path": str(tmp_path / "s.mkv")}})
+    _install_recording_model(
+        monkeypatch, {1: {"comskip": {"edl": "show.edl"}, "file_path": str(tmp_path / "show.mkv")}}
+    )
     # tmp_path is outside the default root, so it is refused...
     assert _run_get_edl({"recording_id": 1})["entries"] == []
     # ...while a file inside it would be read: the confinement check itself accepts it.
     assert plugin._is_under_any_root(plugin._RECORDINGS_ROOT / "TV" / "x.edl", _REAL_STAGING_ROOTS())
+
+
+def test_get_edl_logs_a_name_with_a_control_character_quoted(monkeypatch, tmp_path):
+    # The names come from custom_properties: a newline written raw by the warning forged a second log line.
+    name = "show\nERROR forged line"
+    _install_recording_model(
+        monkeypatch, {1: {"comskip": {"edl": f"{name}.edl"}, "file_path": str(tmp_path / f"{name}.mkv")}}
+    )
+    logger = _Logger()
+    result = _run_get_edl({"recording_id": 1}, logger=logger)
+    assert result["entries"] == []
+    assert logger.warnings and all("\n" not in w for w in logger.warnings)
+    assert "\n" not in result["message"]
+
+
+def test_get_edl_reads_a_symlinked_sidecar_that_stays_inside(monkeypatch, tmp_path):
+    # Resolved once and read as the resolved path (O_NOFOLLOW): a link within the DVR directories still works.
+    (tmp_path / "real.edl").write_text("0 10 3\n")
+    (tmp_path / "show.edl").symlink_to(tmp_path / "real.edl")
+    _install_recording_model(
+        monkeypatch, {1: {"comskip": {"edl": "show.edl"}, "file_path": str(tmp_path / "show.mkv")}}
+    )
+    assert _run_get_edl({"recording_id": 1})["entries"] == [{"start": 0, "end": 10000, "type": 3}]

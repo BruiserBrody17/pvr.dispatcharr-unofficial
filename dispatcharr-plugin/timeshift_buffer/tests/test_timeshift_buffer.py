@@ -9551,6 +9551,32 @@ def test_a_start_that_cannot_ask_after_spawning_stops_its_own_ffmpeg(monkeypatch
     assert len(calls["stopped"]) == 1 and calls["written"] == []
 
 
+def test_a_start_whose_state_write_fails_stops_its_own_ffmpeg(monkeypatch, tmp_path, start_locks):
+    # Unguarded, a Redis error here left the new ffmpeg running, holding its upstream connection, with no state for
+    # anything to find it by until the next start_buffer or the orphan scrub (2026-11-28 bug sweep).
+    calls = _fresh_start_spies(monkeypatch)
+
+    def failing_write(uuid, s):
+        raise ConnectionError("redis is down")
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_set_buffer_state", failing_write)
+    with pytest.raises(ConnectionError):
+        _run(
+            monkeypatch,
+            "start_buffer",
+            {"channel_uuid": _UUID},
+            {},
+            tmp_path,
+            acquire_lock=start_locks.acquire,
+            release_lock=start_locks.release,
+            renew_lock=start_locks.renew,
+        )
+
+    assert calls["spawned"] == [_UUID]
+    assert [(s["pid"], s["pid_start_ticks"]) for s in calls["stopped"]] == [(4242, 77)]
+    assert start_locks.held == set()
+
+
 def test_a_start_still_holding_its_locks_renews_both_before_the_spawn_and_before_the_state_write(
     monkeypatch, tmp_path, start_locks
 ):
@@ -11208,6 +11234,28 @@ def test_the_settled_poll_restarts_in_the_background_once_per_channel(monkeypatc
     finally:
         timeshift_buffer_plugin._stream_switch_restarts.discard(_UUID)
     assert _InlineThread.started == ["timeshift_buffer_switch_restart"] and len(rig.spawned) == 1
+
+
+@pytest.mark.parametrize("raises", [False, True], ids=["restarted", "restart-raised"])
+def test_the_background_restart_closes_its_database_connections(monkeypatch, raises):
+    """The restart reads the database on the way to _start_ffmpeg() (the stream limit, the redirect check, a User
+    lookup), and a thread nobody else cleans up after keeps Django's per-thread connection open: one idle Postgres
+    connection per stream switch on 0.34's workers (2026-11-28 bug sweep)."""
+    order = []
+
+    def restart(channel_uuid, state, upstream_stream_id, settings_dict, logger):
+        order.append("restart")
+        if raises:
+            raise RuntimeError("restart failed")
+
+    monkeypatch.setattr(timeshift_buffer_plugin.threading, "Thread", _InlineThread)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_restart_after_stream_switch", restart)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_close_thread_db_connections", lambda: order.append("close"))
+
+    timeshift_buffer_plugin._start_stream_switch_restart(_UUID, {}, "8", {}, _FakeLogger())
+
+    assert order == ["restart", "close"]
+    assert _UUID not in timeshift_buffer_plugin._stream_switch_restarts
 
 
 class _InlineThread:
