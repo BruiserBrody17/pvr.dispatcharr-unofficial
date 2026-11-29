@@ -26,8 +26,14 @@ manager (`PVR.GetTimers`/`PVR.DeleteTimer` via JSON-RPC) -- confirming:
   comparing a recording created with an explicit `custom_properties.title`
   (which got exactly that flat object back, nothing else) against one
   created with none (which got the full auto-populated object above).
-  `CreateOneTimeRecording()` no longer sends its own `custom_properties`
-  as a result, and `GetRecordings()` reads the nested `program.*` fields
+  `CreateOneTimeRecording()` no longer sends its own flat `custom_properties`
+  as a result (update 2026-11-29: a manual timer sends none; an EPG-based
+  one sends `custom_properties.program`, the programme window from
+  2026-09-29, see "Recording padding" below, and from 2026-10-13 the
+  programme's `id`/`title`/`sub_title`/`description`/`tvg_id`, looked up
+  with `GET /api/epg/programs/search/` in `BuildOneTimeRecordingCreateBody()`;
+  `docs/CLOSED_ITEMS.md`, "Recordings made from Kodi miss their title and
+  description when padding pushes them under Dispatcharr's 80% rule"), and `GetRecordings()` reads the nested `program.*` fields
   first, falling back to flat `custom_properties.title` etc. for anything
   that did set them directly.
   **Confirmed (this was previously flagged unconfirmed in
@@ -1667,6 +1673,14 @@ manager (`PVR.GetTimers`/`PVR.DeleteTimer` via JSON-RPC) -- confirming:
   showing as "changed" in Kodi's settings screen while Dispatcharr's real
   global setting silently didn't move. Not yet fixed -- flagged here so a
   future pass doesn't have to re-derive it from scratch.
+  **Update 2026-11-29: closed since.** A read-only `dispatcharr_is_admin`
+  setting, synced from Dispatcharr on every start
+  (`SyncAdminStatusFromDispatcharr()`), greys both padding settings out for
+  a non-admin account (`<dependency type="enable"
+  setting="dispatcharr_is_admin">` in `settings.xml`), so the push is never
+  offered to an account that cannot make it; and a push that does fail is
+  kept pending and retried by the background thread (`StartPaddingPush()`,
+  `RetryDeferredServerSyncs()`) instead of being dropped.
 
 ## Editing timers
 
@@ -1729,6 +1743,14 @@ manager (`PVR.GetTimers`/`PVR.DeleteTimer` via JSON-RPC) -- confirming:
     -- mirrors `CreateOneTimeRecording()`'s own existing choice not to
     send `custom_properties` at all, for the same underlying reason
     (avoid stomping Dispatcharr's own auto-enrichment).
+    **Update 2026-11-29:** two parts of this are dated. `CreateOneTimeRecording()`
+    does send `custom_properties.program` for an EPG-based timer now (see the
+    update in this file's first section); the edit still never sends it, and
+    sends a changed `channel` next to the times. And the 500 in (1) was the
+    Dispatcharr version tested then: 0.34.1's `RecordingSerializer.validate()`
+    falls back to the stored `start_time`/`end_time` on a partial update
+    (`apps/channels/serializers.py`). Always sending both times stays, since
+    it costs nothing.
 
 ## In-progress playback: later fixes
 

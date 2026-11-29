@@ -214,8 +214,8 @@ inline const nlohmann::json& UnwrapListResponse(const nlohmann::json& response,
 // a second page UnwrapListResponse() above would otherwise silently
 // discard, keeping only the first page as if it were the complete
 // list. A real, confirmed risk found via a project-wide review, not
-// reproduced live: DispatcharrClient.h's own top-of-file API summary
-// already documents the channel list specifically as "paginated", and
+// reproduced live: the channel list is paginated whenever a request
+// carries page/page_size (docs/API_NOTES.md's endpoint table), and
 // every UnwrapListResponse() call site's own comment already knew DRF's
 // pagination envelope carries "next" -- but nothing ever checked it,
 // so a genuinely multi-page response was cached as a complete,

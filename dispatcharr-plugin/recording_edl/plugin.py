@@ -18,9 +18,10 @@ confirmed via dispatcharr/settings.py). Plugins can't register their own
 URL routes either (confirmed via apps/plugins/loader.py -- no
 route-registration hook exists), so the plugin run/ API -- already used
 by this project's other companion plugin, timeshift_buffer -- is the only
-reachable mechanism. This plugin runs inside Dispatcharr's own process,
-so it can read the file straight off the same disk Dispatcharr itself
-wrote it to, no HTTP round-trip to the recording's storage needed.
+reachable mechanism. This plugin runs inside Dispatcharr (in its own
+process up to 0.33, in a Celery worker from 0.34, where every run/ action
+is a task), on the same filesystem, so it can read the file straight off
+the same disk Dispatcharr itself wrote it to, no HTTP round-trip to the recording's storage needed.
 
 Kept as its own small plugin rather than folded into timeshift_buffer:
 unrelated concern (comskip/recordings vs. live-channel buffering), no
@@ -314,7 +315,7 @@ def _is_under_dotted_dir(path: Path, root: Path) -> bool:
 def _resolve_scan_root(template: str):
     """Pure logic pulled out of _dvr_sidecar_scan_roots specifically so
     it's unit-testable without Dispatcharr's Django models (see
-    ../tests/test_plugin.py) -- resolves a single DVR path template
+    tests/test_recording_edl.py) -- resolves a single DVR path template
     string to its scan-root directory, or None if the template yields no
     usable subdirectory root. See _dvr_sidecar_scan_roots's own docstring
     for the full reasoning (absolute-vs-relative resolution, the "{"
@@ -622,7 +623,7 @@ def _classify_hls_dir_info(hls_dir: Path, recording_id: int, recording_exists: b
     already-resolved recording_exists/custom_properties instead of
     querying Django directly, so it's unit-testable standalone. See
     _classify_dvr_hls_dir's own docstring for the full classification/
-    incident background; see ../tests/test_recording_edl.py for the
+    incident background; see tests/test_recording_edl.py for the
     regression coverage."""
     if not recording_exists:
         classification = "orphaned"
@@ -930,7 +931,8 @@ class Plugin:
             "label": "List DVR HLS Staging Directories",
             "description": (
                 "Read-only diagnostic: finds every .dvr_*_hls staging "
-                "directory under /data/recordings and reports its best-"
+                "directory under /data/recordings and under any library an "
+                "absolute DVR path template points at, and reports its best-"
                 'effort classification -- "active" (a recording in '
                 'progress), "preserved_failure" (concat failed, kept as '
                 'the only surviving copy), "referenced" (a Recording row '

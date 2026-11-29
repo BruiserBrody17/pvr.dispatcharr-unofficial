@@ -3206,7 +3206,7 @@ was chosen over `X-Forwarded-For` in the first place). That's a real,
 if capped, blast radius: forged headers/spoofed attribution on
 Dispatcharr's own Stats screen, and blind request forgery against
 whatever else is reachable on that loopback interface. Capped because
-`run/` is already `IsAdmin`-gated (see "Endpoint access control" above)
+`run/` is already `IsAdmin`-gated (see "The permission requirement" above)
 -- unlike the `channel_uuid` bug, which let an admin account reach
 *outside* its own intended scope (`shutil.rmtree` beyond `storage_path`),
 this one doesn't cross a privilege boundary an admin wasn't already on
@@ -3419,8 +3419,11 @@ such single rule, and the review's conclusion is that it should not: see "Why th
 here is a bug found; the unbounded-or-slow spots it did find are listed after the tables and are open items.
 
 Every request on these paths is bounded by the `timeout` setting (`resources/settings.xml`, default 30 s, 5 to 180 s),
-applied as `CURLOPT_TIMEOUT` in `ApplyStandardCurlOptions()`; no request has a low-speed limit or a separate connect
-timeout (`WebSocketClient` aside). A manifest refresh made while a stream is playing uses the short bound instead
+applied as `CURLOPT_TIMEOUT` in `ApplyStandardCurlOptions()`; no request has a low-speed limit. (Update 2026-11-29: three
+requests on the live timeshift path have their own fixed bounds since: the file server keep-alive's HEAD, 2 s
+(`kTimeshiftKeepAliveTimeout`, `Head()`), the manifest route poll, 3 s or the short bound if lower
+(`kManifestRouteTimeout`, `FetchLiveManifestRoute()`), and the heartbeat action, 2 s (`SendTimeshiftHeartbeat()`). The
+first two also set a connect timeout of the same length; otherwise only `WebSocketClient` has one.) A manifest refresh made while a stream is playing uses the short bound instead
 (`ShortRequestTimeoutMs()`: the setting divided by six, clamped to 5 to 30 s, so 5 s by default). `ReadLiveStream()`,
 `SeekLiveStream()` and `ReadRecordedStream()` in `PVRDispatcharr.cpp` hand the client's return value to Kodi unchanged and
 add no timing of their own. In the tables, **0** is the end-of-stream answer (on a live channel a single 0 sets Kodi's end of
@@ -3470,12 +3473,14 @@ Both recording paths keep their stall handling in tested decision functions (`Re
 | Open | Waits for | Gives up on |
 |---|---|---|
 | Live, `start_buffer` | Up to 20 tries 500 ms apart, only while the plugin answers "retryable" (a buffer mid-teardown) | Anything else at once |
-| Live, first manifest | Up to 30 tries 500 ms apart, any non-fatal failure retries, each request taking the full `timeout`; also ends once 15 s plus one short bound (`ShortRequestTimeoutMs()`, 5 s by default) have passed (`ColdStartWallClockBudgetMs()`: 20 s, checked after each failed try, so a silent server ends the open after its first timed-out try, about 30 s). While the plugin itself keeps answering "live playlist not found" without `fatal` (its ffmpeg is alive, the channel is still starting) the limit is 60 tries, about 30 s (`ColdStartTryLimit()`); a try that got no answer from the plugin never earns the extension | A fatal answer from the plugin; on failure the viewer it registered is deregistered |
+| Live, first manifest | Up to 30 tries 500 ms apart, any non-fatal failure retries, each request taking the full `timeout` (update 2026-11-29: with plugin 0.8.19 or later each try asks the file server's manifest route first, 3 s bound, and only the action it falls back to takes the full `timeout`; "The manifest from the file server (0.8.19)" below); also ends once 15 s plus one short bound (`ShortRequestTimeoutMs()`, 5 s by default) have passed (`ColdStartWallClockBudgetMs()`: 20 s, checked after each failed try, so a silent server ends the open after its first timed-out try, about 30 s). While the plugin itself keeps answering "live playlist not found" without `fatal` (its ffmpeg is alive, the channel is still starting) the limit is 60 tries, about 30 s (`ColdStartTryLimit()`); a try that got no answer from the plugin never earns the extension | A fatal answer from the plugin; on failure the viewer it registered is deregistered |
 | In-progress recording, first manifest | Up to 90 tries 500 ms apart, but only a 404 "playlist not created yet" retries; also ends once 45 s plus one short bound have passed (50 s at the default). Each try sizes the backlog's segments 16 at a time, each HEAD taking the full `timeout`, and starts no further batch after one with a failed probe or once that budget has passed (`ShouldProbeNextBatch()`). A try that starts just inside the budget can still overrun it by its lookup, its playlist and its first batch, each up to one `timeout` (about 90 s in all at the default when the server goes silent mid-open); what the open left unsized is sized by later refreshes, at most one short bound of batches each | Any other failure at once |
 | Completed recording | One one-byte ranged GET (two with an API-key refresh), 4 MB cap | The first failure |
 
 Catch-up playback and the live mode "Off" (and "Local") hand Kodi a URL and read nothing in the addon, so Kodi's own
-rules apply to them and they are out of scope here.
+rules apply to them and they are out of scope here. (Update 2026-11-29: true of this branch; on Kodi 22 the `Piers`
+branch also opens the proxy URL itself in Off and Local modes, as a background warm-up that starts the channel before
+Kodi's own requests arrive and feeds Kodi nothing. Its account is in that branch's docs.)
 
 ### Why there is no single threshold
 

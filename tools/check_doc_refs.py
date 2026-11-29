@@ -5,7 +5,7 @@ section" references and backtick-quoted function/setting names -- not
 markdown [text](url) links, which a generic link-checker already covers
 and this project's docs barely use for cross-references.
 
-Four checks, each independent and best-effort (static text matching, not
+Five checks, each independent and best-effort (static text matching, not
 a real parser -- expect to eyeball the output, not treat every hit as a
 guaranteed bug):
 

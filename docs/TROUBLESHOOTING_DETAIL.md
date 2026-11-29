@@ -283,7 +283,11 @@ Dispatcharr server, worth writing down since it's easy to mistake for one:
   bounded by `recording_refresh_minutes` instead of "until next restart."
   Not eliminated: still a poll, not a push, so there's still up to that
   many minutes of lag, and two installs mid-refresh-cycle can briefly
-  disagree.
+  disagree. *(Update 2026-11-29: with `enable_realtime_updates` on, off
+  by default, the addon follows Dispatcharr's `/ws/` socket and the other
+  install is told about a recording within seconds -- see
+  [API_NOTES.md](API_NOTES.md)'s 0.32.0 section; the poll bound above is
+  what applies with it off.)*
 - **Playback resume position doesn't carry over between Kodi
   instances.** Kodi's "resume from where you left off" bookmark is
   stored in that Kodi installation's own local video database, not

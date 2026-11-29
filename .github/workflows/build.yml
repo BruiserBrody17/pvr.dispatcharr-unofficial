@@ -292,8 +292,8 @@ jobs:
 
   # The same suite under ThreadSanitizer (added 2026-10-06; docs/CLOSED_ITEMS.md, "ThreadSanitizer had never been run on
   # the C++ suite"). The one threaded fixture is WebSocketClient's local-server test, so this guards that class and
-  # whatever threading the pure helpers grow; the real DispatcharrClient/PVRDispatcharr glue is covered by the by-hand
-  # harness in tests/glue/ instead. Built without PIE and retried while TSan's runtime refuses the address-space
+  # whatever threading the pure helpers grow; the real DispatcharrClient/PVRDispatcharr glue is covered by the glue
+  # harness instead (the glue-harness job; its TSan variant is run by hand). Built without PIE and retried while TSan's runtime refuses the address-space
   # layout ("unexpected memory mapping", about half of all starts on a kernel with high mmap randomisation, or a
   # segfault before main on the CI runner's); a run that never gets as far as Catch2's summary is retried, and one that
   # never does in 40 attempts is a failure of this job, not a pass.

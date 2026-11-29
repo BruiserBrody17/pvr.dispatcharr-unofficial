@@ -6,8 +6,8 @@ plugin was designed alongside pvr.dispatcharr-unofficial, a Kodi PVR addon) can
 pause/rewind live TV without needing a local, on-device buffer the way
 inputstream.ffmpegdirect's own timeshift mode provides today.
 
-Design notes (see docs/API_NOTES.md in pvr.dispatcharr-unofficial and the
-conversation that produced this draft for the full reasoning):
+Design notes (see docs/TIMESHIFT.md and docs/API_NOTES.md in
+pvr.dispatcharr-unofficial for the full reasoning):
 
 - Reads from Dispatcharr's own live proxy (/proxy/ts/stream/<uuid>) rather
   than re-fetching from the upstream provider directly. Confirmed via
@@ -65,7 +65,7 @@ conversation that produced this draft for the full reasoning):
   not something this plugin can fix from the outside. Since plugins can't
   register their own URL routes either (confirmed via apps/plugins/loader.py
   -- no route-registration hook exists), this plugin instead runs its own
-  minimal HTTP server (see BufferHTTPServer below), bound to its own port
+  minimal HTTP server (see _BufferHTTPServer below), bound to its own port
   (http_port setting) directly on files under storage_path. That port needs
   to be exposed through your container config, the same way 9191 already
   is -- this is the one real infrastructure requirement beyond installing
@@ -74,18 +74,19 @@ conversation that produced this draft for the full reasoning):
   action -- reachability alone doesn't grant access, since this server has
   no other auth of its own (Dispatcharr's own session/API-key auth doesn't
   apply to it; nothing here proxies through Dispatcharr's normal web port).
-- Idle-timeout liveness comes from the HTTP server itself, not from a
-  client explicitly calling the heartbeat action: every successful file
-  fetch (playlist or segment) refreshes last_heartbeat. This matters
-  because a Kodi PVR addon using plain STREAMURL passthrough for live
-  channels (no OpenLiveStream/CloseLiveStream) gets no callback at all for
-  "the user stopped watching" -- but inputstream.ffmpegdirect re-fetches a
-  live .m3u8 on an interval for as long as playback continues and simply
-  stops once it doesn't, so the request stream to this server already *is*
-  the liveness signal, with nothing extra required from whatever's playing
-  the stream. A fetch that also carries a viewer_id query param (since
-  0.8.17; the addon's segment reads send one from the release after
-  0.14.2 / 0.13.2) refreshes that viewer's own last-seen time as well.
+- Idle-timeout liveness comes mostly from the HTTP server itself: every
+  successful file fetch (playlist or segment, GET or HEAD) and every
+  manifest route poll refreshes last_heartbeat, as do the heartbeat and
+  get_live_manifest actions. A playing viewer reads segments all the time;
+  the addon keeps a paused viewer, or one waiting at the live edge, alive
+  with a HEAD of the playlist on this server (src/TimeshiftFileServerKeepAlive.h
+  in the addon) and ends a buffer with stop_buffer when playback closes
+  (it uses OpenLiveStream/CloseLiveStream). A fetch that also carries a
+  viewer_id query param (since 0.8.17; the addon's segment reads send one
+  from the release after 0.14.2 / 0.13.2) refreshes that viewer's own
+  last-seen time as well. (The first design leaned on the request stream
+  alone, because the ffmpegdirect STREAMURL route described below gave the
+  addon no stop callback; that route is gone.)
 
 Verified live end-to-end against a real Dispatcharr instance and a real
 pvr.dispatcharr-unofficial build: buffer capture, this plugin's own HTTP serving,
@@ -141,8 +142,10 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 # ---------------------------------------------------------------------------
 # Redis-backed state. A plain Python module-level dict would NOT be shared
-# across uWSGI worker processes -- the worker that handles start_buffer may
-# not be the one that later handles stop_buffer or heartbeat. Redis is the
+# across Dispatcharr's worker processes (uWSGI workers up to 0.33, Celery
+# prefork worker processes from 0.34, where every action is a task) -- the
+# worker that handles start_buffer may not be the one that later handles
+# stop_buffer or heartbeat. Redis is the
 # same shared-state mechanism apps/proxy/live_proxy itself uses for exactly
 # this kind of cross-worker coordination (see RedisKeys/ChannelService in
 # that app for the established pattern this mirrors).
@@ -172,7 +175,8 @@ _REDIS_START_BUFFER_LOCK_PREFIX = _REDIS_PREFIX + "start_lock:"
 # here costs nothing in practice but erring short would reopen the exact
 # race this lock exists to close if a legitimately-slow _start_ffmpeg()
 # call ever outlived a too-short TTL. A start parked past it anyway (a gevent
-# worker busy elsewhere) finds out at _renew_start_buffer_lock().
+# worker busy elsewhere on 0.33 and earlier, or any stalled worker process)
+# finds out at _renew_start_buffer_lock().
 _START_BUFFER_LOCK_TTL = 30
 # Reserved lock name (not a channel uuid) for the section of start_buffer that counts the running buffers and
 # registers the new one, so max_concurrent_buffers holds across channels.
@@ -202,7 +206,9 @@ _MAX_SEGMENT_SECONDS = 20
 # 2-second segments (43,200) took 3.2 s for a worker's first manifest on local disk (0.6 s with the files in the page
 # cache) and was 6 MB of JSON per answer; 7200 is 4 hours at the default segment length (1 MB, 0.2 s with the files
 # cached), and a day still fits with 12-second segments. Moving the stat sweep out of _manifest_cache_lock would not
-# help: the workers are gevent greenlets and a stat() does not yield, so a long sweep holds the whole worker either way.
+# have helped on 0.33 and earlier, whose workers are gevent greenlets: a stat() does not yield, so a long sweep held the
+# whole worker either way. That reasoning has not been redone for 0.34's Celery prefork processes and the file server's
+# threaded manifest route; the cap is what bounds the sweep on any version.
 _MAX_VISIBLE_SEGMENTS = 7200
 
 _HTTP_THREAD_NAME = "timeshift_buffer_http"
@@ -594,9 +600,10 @@ return 0
 
 def _renew_start_buffer_lock(channel_uuid: str, token: str) -> bool:
     """Whether this caller still holds the lock, and if so a fresh _START_BUFFER_LOCK_TTL on it. A start checks this
-    before it spawns ffmpeg and before it writes its state: Dispatcharr's workers are gevent greenlets, and another
-    greenlet's blocking work on the same worker (a teardown's `rmtree` of a large buffer) can park this one at any
-    Redis call past the TTL. A start on another worker can then take the lock and start its own buffer, and the parked
+    before it spawns ffmpeg and before it writes its state: up to 0.33 Dispatcharr's workers are gevent greenlets, and
+    another greenlet's blocking work on the same worker (a teardown's `rmtree` of a large buffer) can park this one at
+    any Redis call past the TTL (from 0.34 an action runs in a Celery prefork process, which a stall can hold the same
+    way). A start on another worker can then take the lock and start its own buffer, and the parked
     one resuming would stop that ffmpeg as untracked and write its state over the other's. Renewing, not only
     checking, gives the step that follows a full TTL of its own, so only a second park of that length inside it can
     still lose the lock; _start_ffmpeg() checks again after the one wait it can make. A lock that merely expired, with
@@ -734,7 +741,7 @@ def _parse_request_url(request_path: str):
 def _resolve_url_path(raw: str, storage_path: str):
     """Pure logic pulled out of _BufferRequestHandler._resolve_path
     specifically so it's unit-testable without a real HTTP request/server
-    (see ../tests/test_timeshift_buffer.py) -- resolves a request's
+    (see tests/test_timeshift_buffer.py) -- resolves a request's
     percent-decoded path (_parse_request_url()) against storage_path, returning
     (channel_uuid, resolved_filesystem_path), or (None, None) if the
     request doesn't map to a real location under storage_path.
@@ -1329,7 +1336,7 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
     def _content_type_for(path) -> str:
         """Pure content-type selection for a served file -- pulled out of
         do_GET() specifically so it's unit-testable standalone; see
-        ../tests/test_timeshift_buffer.py. mimetypes.guess_type() doesn't
+        tests/test_timeshift_buffer.py. mimetypes.guess_type() doesn't
         know either of these extensions on every platform/Python build, so
         both are pinned explicitly rather than left to guesswork; anything
         else falls back to a generic octet-stream."""
@@ -1348,7 +1355,7 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
         (whole-file) response, matching do_GET()'s own unbounded f.read().
         Caller checks range_result is _RANGE_UNSATISFIABLE separately (a
         416 has no body to seek/read at all). Pulled out specifically so
-        it's unit-testable standalone; see ../tests/test_timeshift_buffer.py."""
+        it's unit-testable standalone; see tests/test_timeshift_buffer.py."""
         if range_result is None:
             return 200, 0, None, None
         start, end = range_result
@@ -1639,8 +1646,9 @@ def _create_http_server(port: int, logger):
 
 def _ensure_http_server_running(storage_path: str, port: int, logger):
     # Serialized: every run() calls this first, and several can land at once on
-    # the first requests after a worker starts (gevent workers run each request in
-    # its own greenlet). Unlocked, two of them both pass the "not running yet"
+    # the first requests after a worker starts (0.33's gevent workers run each
+    # request in its own greenlet; a 0.34 Celery prefork process runs one action
+    # at a time, where the lock costs nothing). Unlocked, two of them both pass the "not running yet"
     # check and both bind -- SO_REUSEPORT lets the second succeed -- and the
     # module keeps only the second server's handle, so the first listener can
     # never be shut down by stop() and answers requests for the life of the worker.
@@ -1890,7 +1898,7 @@ def _int_setting(
 ) -> int:
     """Parses a numeric plugin setting, falling back to `default` for
     anything `int()` can't handle -- pulled out specifically so it's
-    unit-testable standalone; see ../tests/test_timeshift_buffer.py.
+    unit-testable standalone; see tests/test_timeshift_buffer.py.
 
     Fixed a real, confirmed bug found via a project-wide review, not
     itself independently reproduced: every one of this plugin's numeric
@@ -2060,7 +2068,7 @@ def _internal_base_url(settings_dict: dict, environ, loopback_answers) -> str:
 def _compute_segment_counts(buffer_minutes: int, segment_seconds: int) -> tuple[int, int]:
     """Pure arithmetic core of _start_ffmpeg's segment-count sizing --
     pulled out specifically so it's unit-testable standalone; see
-    ../tests/test_timeshift_buffer.py. Returns (visible_segments,
+    tests/test_timeshift_buffer.py. Returns (visible_segments,
     wrap_segments).
 
     visible_segments floors at 1 (max(1, ...)) so a segment_seconds
@@ -2077,9 +2085,10 @@ def _compute_segment_counts(buffer_minutes: int, segment_seconds: int) -> tuple[
 
     wrap_segments (how many segment files are kept on disk, listed or not) is deliberately a larger count
     than what the playlist advertises as visible, so a client that just
-    requested an old segment has headroom before ffmpeg overwrites that
-    same filename in place -- the same class of "don't reveal/rely on
-    something about to move under you" caution this project already
+    requested an old segment has headroom before the reaper's sweep deletes it
+    (the state's `segment_keep_extra`, wrap minus visible; the name is from 0.7.x,
+    when ffmpeg wrapped and overwrote filenames in place, which nothing does now) -- the same
+    class of "don't reveal/rely on something about to move under you" caution this project already
     applied to its own gradual-cap fix for in-progress-recording
     playback (see pvr.dispatcharr-unofficial's docs/RECORDINGS.md --
     that mechanism has since been replaced by a native-demuxer approach
@@ -2104,7 +2113,7 @@ def _build_ffmpeg_command(
 ) -> list[str]:
     """Pure argv-assembly core of _start_ffmpeg -- pulled out specifically
     so the exact flag order is unit-testable standalone without touching
-    subprocess/the filesystem; see ../tests/test_timeshift_buffer.py.
+    subprocess/the filesystem; see tests/test_timeshift_buffer.py.
 
     `audio_map` is the spelling _usable_audio_map() found this ffmpeg accepts. None is the fallback, 0.8.18's own
     fallback argv unchanged: no -map (ffmpeg's default pick of one video and one audio stream), -sn and the `hls` muxer.
@@ -5499,15 +5508,16 @@ class Plugin:
         "https://github.com/BruiserBrody17/pvr.dispatcharr-unofficial/tree/Omega/dispatcharr-plugin/timeshift_buffer"
     )
 
-    # The single source of truth for fields/actions -- confirmed live that
-    # plugin.json's own copies (which Plugins.md's Quick Start example
-    # duplicates alongside these, but this project doesn't) are never
-    # actually read: PluginImportAPIView hardcodes an empty fields/actions
-    # preview for a not-yet-trusted plugin regardless of plugin.json, and
-    # once trusted/loaded, the running Plugin class (here) is what's
-    # actually introspected. Tested directly: stripping fields/actions out
-    # of plugin.json entirely while leaving this class untouched produced
-    # an identical plugin listing.
+    # The single source of truth for fields/actions: this plugin's plugin.json
+    # carries none (Plugins.md's Quick Start example duplicates them there) and
+    # declares no manifest_version, so it is a version-0 manifest and a loaded
+    # plugin shows what this class declares. Tested directly on a pre-0.34
+    # server: stripping fields/actions out of plugin.json left an identical
+    # listing. Dispatcharr 0.34's loader (apps/plugins/loader.py) does read
+    # plugin.json's copies: for a disabled or unloadable plugin's placeholder,
+    # as a fallback when the class has none, and, for a manifest_version 2
+    # plugin, as the authority for actions over the class's. Moving to
+    # manifest_version 2 means declaring every action in plugin.json.
     fields = [
         {
             "id": "about",
@@ -5557,10 +5567,7 @@ class Plugin:
                 "segment closes, so shorter segments mean less stalling/"
                 "rebuffering during ordinary playback, at the cost of more, "
                 "smaller files on disk and more requests to this plugin's own "
-                "file server. Confirmed live at the default (2s) with several "
-                "channels buffering concurrently -- steady, error-free segment "
-                "production throughout, see the addon's own docs/TIMESHIFT.md "
-                "for the full account. At most 20."
+                "file server. At most 20."
             ),
         },
         {
@@ -5609,9 +5616,7 @@ class Plugin:
             "help_text": (
                 "Port this plugin's own file server listens on (playlists "
                 "and segments are served directly by the plugin, not "
-                "through Dispatcharr's normal web port -- confirmed live "
-                "that Dispatcharr's /media/ static route is unreachable in "
-                "this deployment mode, see plugin.py's module docstring). "
+                "through Dispatcharr's normal web port). "
                 "Every request needs a per-buffer access token, issued only "
                 "via the authenticated start_buffer action -- reachable "
                 "doesn't mean readable without one. Still must be mapped "

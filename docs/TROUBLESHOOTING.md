@@ -1,7 +1,10 @@
 # Troubleshooting
 
 What to check when something doesn't work. If your problem isn't here, switch on **Enable verbose debug logging** in the
-addon's settings, reproduce it, and look in `kodi.log` for lines that start with `pvr.dispatcharr-unofficial`.
+addon's settings and Kodi's own **Settings > System > Logging > Enable debug logging**, reproduce it, and look in
+`kodi.log` for lines that start with `pvr.dispatcharr-unofficial`. The addon's switch is in its **Advanced** category,
+which the settings dialog shows only at the Advanced or Expert settings level (the level button in the dialog); most of
+the extra lines it adds appear only while Kodi's own debug logging is on.
 
 Each entry says what you see, why, and what to do. The long investigations behind them (how each cause was confirmed,
 what was tried) are in [TROUBLESHOOTING_DETAIL.md](TROUBLESHOOTING_DETAIL.md).
@@ -16,6 +19,7 @@ what was tried) are in [TROUBLESHOOTING_DETAIL.md](TROUBLESHOOTING_DETAIL.md).
 | The guide is empty or errors after moving a Kodi 21 profile to Kodi 22 | [Guide after upgrading](#the-guide-is-empty-or-errors-after-moving-a-kodi-21-profile-to-kodi-22) |
 | A recording made on another device isn't listed, or recording playback fails with 401 | [More than one Kodi client](#known-limitations-with-more-than-one-kodi-client) |
 | No Record button or Timers window, or "You do not have permission" when recording | [Permissions](#recording-is-refused-or-record-and-delete-are-missing) |
+| Deleting a series timer fails with a notice that it was left in place | [Series timers](#kodi-wont-delete-a-series-timer) |
 | Nothing works after install or reboot, every PVR call fails | [Kodi startup](#kodi-does-not-start-the-addon) |
 | Something odd in Kodi's own screens (guide grid, timers list, a recording's length) | [Kodi quirks](#known-kodi-core-quirks-confirmed-not-this-addons-bug) |
 

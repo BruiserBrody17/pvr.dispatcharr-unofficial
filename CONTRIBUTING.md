@@ -48,6 +48,11 @@ handled here.
 - `dispatcharr-plugin/timeshift_buffer/`, `dispatcharr-plugin/recording_edl/`
   -- the two server-side Python plugins, independent of the addon and
   of each other. Each has its own README.
+- `kodi-repository/` -- the Kodi repository addon users install the addon and its updates from.
+- `tests/` -- the C++ unit tests (Catch2) and, in `tests/glue/`, the harness that drives the real client code against
+  a fake Dispatcharr.
+- `tools/` -- the project's own Python tooling (the release gate, the zip tools, the doc-reference checker), with its
+  tests in `tools/tests/`.
 - `docs/` -- engineering history for this project: root causes, things
   confirmed live against a real Dispatcharr instance, approaches tried
   and reverted. Written for people working on the code, not end users
@@ -120,7 +125,7 @@ handled here.
 
 ## Versioning
 
-The addon and each of the two plugins version independently (see
+The addon, each of the two plugins and the Kodi repository addon version independently (see
 [CHANGELOG.md](CHANGELOG.md) for the pattern). You don't need to bump a
 version yourself as part of a PR -- the maintainer handles that at
 merge/release time. If you do want to include one, see `CLAUDE.md`'s

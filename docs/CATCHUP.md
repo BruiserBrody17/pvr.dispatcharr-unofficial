@@ -42,6 +42,21 @@ actually is, since it's easy to conflate with TVHeadend-style timeshifting:
   provider's *actual* current archive depth per programme, so this is a
   best-effort window check, not a guarantee the archive still has that
   exact programme.
+- **Two account/instance gates come on top of the channel's own flag**
+  (`ShouldOfferCatchup()`, `EpgTagUtil.h`): Dispatcharr refuses catch-up
+  with "Catch-up is disabled" when either the instance-wide
+  `system_settings.catchup_enabled` or the user's own
+  `custom_properties.catchup_enabled` is false, so the addon offers it only
+  when the channel, the instance and the user all allow it (both read at
+  startup, fail-open on a fetch error).
+- **Playback goes through a catch-up session**: `POST /api/catchup/sessions/`
+  (`CreateCatchupSession()`) returns a session-bound `playback_url`, and a
+  session is reused for 5 s (`kCatchupSessionCacheMaxAge`,
+  `CatchupSessionCache.h`) so Kodi 21's second call for the same Play does
+  not create a second one. The guide fetch asks for already-aired programmes with
+  `?prev_days=N` when any channel offers catch-up (`ComputeGuidePrevDays()`).
+  The request shapes are in [API_NOTES.md](API_NOTES.md)'s endpoint table,
+  the guide side in [EPG.md](EPG.md).
 
 ## `GetChannels()` never reported which channels actually have catch-up
 

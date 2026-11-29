@@ -7,8 +7,8 @@
 **44 open, 472 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
-- Two from the 2026-10-10 source reviews: the Tvheadend addon ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)) and
-  Dispatcharr with its plugin catalogue ([DISPATCHARR_SOURCE_REVIEW.md](DISPATCHARR_SOURCE_REVIEW.md)).
+- Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
+  from the same day's review of Dispatcharr and its plugin catalogue ([DISPATCHARR_SOURCE_REVIEW.md](DISPATCHARR_SOURCE_REVIEW.md)).
 - One upstream note from the 2026-10-25 review of Dispatcharr 0.33.0, and one from the 2026-11-01 live check of a
   recurring rule on a spring-forward day.
 - One upstream note on Kodi from the 2026-11-16 live check of the settings re-delivery: a GUI deadlock after a PVR
@@ -40,7 +40,8 @@ recording's 20 s retry budget), or from the 2026-11-21 bug-hunting sweep, made o
 source and checked against `Omega`'s code (all fourteen findings held here, all fixed: the MEDIUM, the five tooling
 findings, the three `timeshift_buffer` findings, the EDL fetch's timeout, the series-rule parser and the glue fake on
 2026-11-23, the two DVR padding findings on 2026-11-24). The CI speed sweeps of 2026-11-27 and 2026-11-28 left nothing open
-either.
+either, nor did the 2026-11-29 documentation sweep, made on `Piers` and checked against `Omega`'s docs (six read-only reviews by
+area, 68 findings, all LOW or MEDIUM, fixed the same day).
 
 | Section | Entries |
 |---|---|
@@ -301,7 +302,7 @@ real answer measured; for JSON the depth callback above can also count elements.
 `resources/settings.xml` is an edit control without `<hidden>true</hidden>`, while `password` is masked. On 0.34.1 an
 API key authenticates the whole API for its user, is stored in plain text on the server and stays valid until
 regenerated (`apps/accounts/authentication.py`, `api_views.py`), and Server-side timeshift needs an admin account, so the
-key on that settings page (Expert level) and in any screenshot of it is an admin credential that does not expire.
+key on that settings page (Advanced level) and in any screenshot of it is an admin credential that does not expire.
 Confirmed by reading the file. Fix: add `<hidden>true</hidden>`; the cost is that a pasted key can no longer be checked
 by eye.
 
@@ -462,8 +463,16 @@ short programme, and check the file.
 the sweep belongs there: since 0.34.0 the live proxy answers HEAD with 200 and the output container's Content-Type,
 without registering a client or opening upstream (`stream_ts()` in `apps/proxy/live_proxy/views.py` in 0.34.1; it used
 to answer 405). Kodi 21 sends one GET and is not affected; on `Piers` it decides whether Kodi 22's first-play warm-up is
-still needed (filed there). The API-key limit in the 429 entry under "Fix known" belongs there too. Fix: add the
-section.
+still needed (filed there). The API-key limit in the 429 entry under "Fix known" belongs there too. More material,
+read in 0.34.1's source during the 2026-11-29 documentation sweep: list and retrieve on channels, channel groups and
+core settings need `IsStandardUser` (`user_level >= 1`, `apps/accounts/permissions.py`), so a Streamer account gets
+nothing with any credential; the XMLTV export's past-days cap and defaults are a server policy
+(`epg_settings.epg_history_max_days`, `epg_default_prev_days`, `epg_default_days`); the `updates` socket withholds
+`ADMIN_ONLY_UPDATE_TYPES` (stats and plugin-task messages, `dispatcharr/consumers.py`) from non-admins, none of them
+the recording or refresh events the addon follows; recordings list and retrieve need `IsDVRViewer` and are scoped to
+the channels the user may reach (`recordings_queryset_for_user()`, `apps/channels/dvr_access.py`); `/swagger/` is a
+permanent redirect to `/api/swagger/`; and plugin actions run as Celery tasks, with a 500 for a plugin's own error.
+Fix: add the section.
 
 #### `SECURITY.md` and the plugin docs understate what the plugins expose
 

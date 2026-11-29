@@ -4,10 +4,14 @@ CHANGELOG.md|setting|sports_extra_padding_minutes
 CLAUDE.md|file|docs/BRANCHES.md
 docs/API_NOTES.md|function|_dvr_capture_url
 docs/API_NOTES.md|function|_ghost_timeout_for_client
+docs/API_NOTES.md|function|permissions_for_action
+docs/API_NOTES.md|setting|dvr_settings
 docs/API_NOTES.md|setting|is_staff
 docs/API_NOTES.md|setting|is_superuser
 docs/API_NOTES.md|setting|partial_update
+docs/API_NOTES.md|setting|permission_classes_by_action
 docs/API_NOTES.md|setting|setting_recommendation
+docs/API_NOTES.md|setting|system_settings
 docs/API_NOTES.md|setting|user_level
 docs/API_NOTES.md|setting|version_update
 docs/BUILDING.md|function|add_internal
@@ -112,6 +116,7 @@ docs/CLOSED_ITEMS.md|setting|user_edited
 docs/CLOSED_ITEMS.md|setting|validate_redirect_urls
 docs/DISPATCHARR_SOURCE_REVIEW.md|function|close_old_connections
 docs/DISPATCHARR_SOURCE_REVIEW.md|function|log_system_event
+docs/DISPATCHARR_SOURCE_REVIEW.md|setting|epg_settings
 docs/OPEN_ITEMS.md|function|CreateChannelEpg
 docs/OPEN_ITEMS.md|function|GetWindow
 docs/OPEN_ITEMS.md|function|WaitForUpdateFinish
@@ -120,6 +125,9 @@ docs/OPEN_ITEMS.md|function|_dvr_capture_url
 docs/OPEN_ITEMS.md|function|_ghost_timeout_for_client
 docs/OPEN_ITEMS.md|function|fill_template
 docs/OPEN_ITEMS.md|function|passed_pull_request_run
+docs/OPEN_ITEMS.md|function|recordings_queryset_for_user
+docs/OPEN_ITEMS.md|setting|epg_default_days
+docs/OPEN_ITEMS.md|setting|epg_default_prev_days
 docs/PVR_HTS_COMPARISON.md|function|SendSubscribe
 docs/PVR_HTS_COMPARISON.md|function|SwitchToChannel
 docs/PVR_HTS_COMPARISON.md|function|profile_chain_work
@@ -173,6 +181,8 @@ docs/TEST_COVERAGE.md|function|source_time
 docs/TEST_COVERAGE.md|setting|dvr_settings
 docs/TEST_COVERAGE.md|setting|escaped_exception
 docs/TEST_COVERAGE.md|setting|escaped_exception_ctor
+docs/TEST_COVERAGE.md|setting|offset_cross_check
+docs/TEST_COVERAGE.md|setting|refresh_events
 docs/TIMESHIFT.md|function|CallChannelMenuHook
 docs/TIMESHIFT.md|function|CheckDependencies
 docs/TIMESHIFT.md|function|CloseFile

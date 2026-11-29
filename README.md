@@ -154,9 +154,10 @@ overrides the other, and the addon tells Kodi to re-read right after each downlo
 new data.
 
 Most settings take effect immediately after saving. Connection settings
-(host, port, HTTPS, username, password, SSL certificate verification and
-connection timeout) and real-time updates need a Kodi restart -- Kodi will
-tell you when one does.
+(host, port, HTTPS, username, password, API key, SSL certificate verification
+and connection timeout) and real-time updates need the addon to restart: when
+you save one, Kodi says so and restarts the addon by itself (playback stops
+while it does). No Kodi restart is needed.
 
 If something doesn't work as expected -- a channel that is slow to start, an empty guide, a recording that doesn't
 show up on another device -- see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
