@@ -33,7 +33,9 @@ CoreELEC), so no platform gets a weaker gate than another. Per zip it checks:
   has no blocklist and checks the patterns only; a `--blocklist` path or a set `$PRIVACY_BLOCKLIST` that does not
   exist is an error, never a fallback to another list;
 - ELF members: no `.debug_*`, `.zdebug_*` or `.symtab` section (an unstripped library carries the build machine's
-  source paths, which is how the hand-built Android libraries once shipped them).
+  source paths, which is how the hand-built Android libraries once shipped them);
+- a repository addon's `addon.xml` (one declaring `xbmc.addon.repository`): no `http://` URL. Its index is read with
+  hashes off, so a plain-HTTP index, checksum or datadir lets anyone on a user's network choose what Kodi installs.
 
 An empty `--blocklist` or `--expect-release` (an unset shell variable) is an error, as is a VERSION that is not three
 dot-separated numbers. `--expect-release VERSION` additionally fails unless the given zips are exactly the release's
@@ -44,7 +46,13 @@ stale or mixed-up zip renamed to the new release's name does not pass:
   VERSION plus its package revision), and the library it names is the binary its asset name promises (a PE x86-64
   DLL for Windows, a Mach-O arm64 one for macOS, an ELF of the right class and machine for the rest) and a regular
   entry, not a symlink (Kodi installs a symlink entry as a file holding its link text);
-- the six addon zips share one timestamp (one tag, one normalisation);
+- the six addon zips share one timestamp (one tag, one normalisation), declare the same `kodi.binary.*` imports at
+  the same versions (one pinned Kodi tree: a hand-built zip from another tree can import an API version the
+  release's Kodi refuses), and import `kodi.binary.instance.pvr` at this branch's major (PVR_API_MAJOR; another
+  major is a zip built for the other Kodi line);
+- each addon zip's `resources/` files are the gate's own tree's `pvr.dispatcharr-unofficial/resources/`, line
+  endings folded (the Windows build checks them out with CRLF), so a zip built from a dirty tree, or with the
+  export-the-tag step skipped, does not ship settings the tag does not have;
 - each plugin zip holds only its own folder, its `plugin.json` version equals its `Plugin` class version and the
   `plugin.json` of the gate's own tree (`dispatcharr-plugin/` beside this `tools/`, so the gate is run from the
   release's tree), its files are that tree's plugin folder byte for byte (less `tests/` and `__pycache__/`, as CI
@@ -182,6 +190,16 @@ ARCHIVE_MAGIC = (b"PK\x03\x04", b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00", b"7z\xbc\x
 # The compression methods Kodi's zip reader opens: stored and deflated (xbmc/filesystem/ZipFile.cpp; Python's zipfile
 # also reads bzip2 and LZMA, so without this a zip Kodi cannot install passed).
 KODI_COMPRESS_TYPES = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+
+# The kodi.binary.instance.pvr major this branch's builds import: 9 for Kodi 22 (Piers), 8 for Kodi 21 (Omega), as in
+# tools/build_kodi_repo.py's KODI_LINES (docs/BRANCHES.md). A zip with another major was built for the other Kodi line.
+PVR_API_MAJOR = 9
+ADDON_XML_IMPORT = re.compile(rb"<import\b[^>]*>")
+KODI_BINARY_PREFIX = "kodi.binary."
+
+# Files an addon zip may carry under resources/ beyond the tree's: CoreELEC's addon packaging adds the distribution's
+# default fanart (seen in the 0.14.5 zip; package.mk does not name it).
+EXTRA_RESOURCES = {"-coreelec-": {"resources/fanart.png"}}
 
 # What --expect-release takes: the plain version, as addon.xml carries it, not the tag (`0.14.0`, not `0.14.0-Piers`).
 RELEASE_VERSION = re.compile(r"\d+\.\d+\.\d+")
@@ -573,6 +591,19 @@ def _is_archive(name, data):
     return lowered.endswith(ARCHIVE_SUFFIXES) or data.startswith(ARCHIVE_MAGIC) or data[257:262] == b"ustar"
 
 
+# A repository addon's addon.xml (the Kodi repository's zip, tools/build_kodi_repo.py): every URL must be https.
+REPOSITORY_EXTENSION = re.compile(rb"<extension\b[^>]*\bpoint=\"xbmc\.addon\.repository\"")
+PLAIN_HTTP_URL = re.compile(rb"http://[^\s<\"']*")
+
+
+def plain_http_urls(name, data):
+    """The http:// URLs a repository addon's addon.xml names (empty for any other member)."""
+    if posixpath.basename(name) != "addon.xml" or not REPOSITORY_EXTENSION.search(data):
+        return []
+    without_comments = re.sub(rb"<!--.*?-->", b"", data, flags=re.S)
+    return [m.decode("utf-8", errors="replace") for m in PLAIN_HTTP_URL.findall(without_comments)]
+
+
 def check_zip(path, blocklist_terms):
     """All the problems found in one zip (a list of strings; empty means it passes)."""
     base = os.path.basename(path)
@@ -642,6 +673,12 @@ def check_zip(path, blocklist_terms):
                 problems.append("%s: entry %s is an archive, whose contents this does not check" % (base, name))
             for line in scan_member(name, data, blocklist_terms):
                 problems.append("%s: %s" % (base, line))
+            plain = plain_http_urls(name, data)
+            if plain:
+                problems.append(
+                    "%s: %s is a repository addon naming %d plain-HTTP URL(s) (%s); Kodi reads its index with hashes "
+                    "off, so every URL must be https" % (base, name, len(plain), plain[0])
+                )
             sections = elf_debug_sections(data)
             if sections:
                 problems.append("%s: %s is not stripped (%s)" % (base, name, ", ".join(sorted(set(sections))[:4])))
@@ -708,6 +745,95 @@ def _outside(base, archive, folder):
 def _xml_attribute(xml, regex):
     match = regex.search(xml)
     return match.group(1).decode("utf-8", errors="replace") if match else None
+
+
+def kodi_binary_imports(xml):
+    """{addon: version} of the kodi.binary.* imports an addon.xml declares."""
+    imports = {}
+    for element in ADDON_XML_IMPORT.findall(re.sub(rb"<!--.*?-->", b"", xml, flags=re.S)):
+        addon = _xml_attribute(element, re.compile(rb"\saddon=\"([^\"]+)\""))
+        if addon and addon.startswith(KODI_BINARY_PREFIX):
+            imports[addon] = _xml_attribute(element, re.compile(rb"\sversion=\"([^\"]+)\""))
+    return imports
+
+
+def _import_problems(addon_imports):
+    """The addon zips' kodi.binary.* imports against each other and this branch's PVR API major."""
+    problems = []
+    for base, imports in sorted(addon_imports.items()):
+        pvr = imports.get("kodi.binary.instance.pvr")
+        if pvr is None:
+            problems.append("%s: addon.xml imports no kodi.binary.instance.pvr" % base)
+        elif pvr.split(".")[0] != str(PVR_API_MAJOR):
+            problems.append(
+                "%s: imports kodi.binary.instance.pvr %s, not %d.x (built against the other Kodi line?)"
+                % (base, pvr, PVR_API_MAJOR)
+            )
+    by_set = {}
+    for base, imports in addon_imports.items():
+        by_set.setdefault(tuple(sorted(imports.items())), []).append(base)
+    if len(by_set) > 1:
+        # Name only the imports the sets disagree on, so the odd zip out stands out.
+        names = sorted({name for imports in addon_imports.values() for name in imports})
+        varying = [n for n in names if len({dict(key).get(n) for key in by_set}) > 1]
+        details = "; ".join(
+            "%s in %s"
+            % (", ".join("%s %s" % (n, dict(key).get(n) or "absent") for n in varying), ", ".join(sorted(bases)))
+            for key, bases in sorted(by_set.items(), key=lambda item: sorted(item[1]))
+        )
+        problems.append(
+            "the addon zips declare %d different sets of kodi.binary.* imports (built against different Kodi trees?): "
+            "%s" % (len(by_set), details)
+        )
+    return problems
+
+
+def _fold_line_endings(data):
+    return data.replace(b"\r\n", b"\n")
+
+
+def _resource_differences(base, archive, tree):
+    """An addon zip's resources/ against the gate's own tree's, line endings folded. Only the plugin zips were held to
+    the tag's tree, so an addon zip built from a dirty tree, or with the export-the-tag step skipped, shipped a
+    settings.xml or strings.po the tag does not have."""
+    source = os.path.join(tree, ADDON_ID, "resources")
+    if not os.path.isdir(source):
+        return ["%s: no %s to compare its resources/ with (run the gate from the release's own tree)" % (base, source)]
+    expected = {}
+    for folder, _dirs, files in os.walk(source):
+        for name in files:
+            path = os.path.join(folder, name)
+            member = ADDON_ID + "/" + os.path.relpath(path, os.path.dirname(source)).replace(os.sep, "/")
+            with open(path, "rb") as handle:
+                expected[member] = handle.read()
+    prefix = ADDON_ID + "/resources/"
+    found = {
+        info.filename: info for info in archive.infolist() if info.filename.startswith(prefix) and not info.is_dir()
+    }
+    allowed = set()
+    for marker, extras in EXTRA_RESOURCES.items():
+        if marker in base:
+            allowed |= {ADDON_ID + "/" + extra for extra in extras}
+    problems = []
+    extra, missing = set(found) - set(expected) - allowed, set(expected) - set(found)
+    if extra:
+        problems.append("%s: holds %s, which this tree's resources/ does not" % (base, _names(extra)))
+    if missing:
+        problems.append("%s: lacks %s, which this tree's resources/ has" % (base, _names(missing)))
+    differing = []
+    for name in set(found) & set(expected):
+        try:
+            same = _fold_line_endings(archive.read(found[name])) == _fold_line_endings(expected[name])
+        except READ_ERRORS:
+            same = False  # check_zip reports why
+        if not same:
+            differing.append(name)
+    if differing:
+        problems.append(
+            "%s: %s differ(s) from this tree's resources/ (built from an uncommitted or other tree?)"
+            % (base, _names(differing))
+        )
+    return problems
 
 
 def _addon_contents(base, archive, version):
@@ -836,9 +962,12 @@ def _stamp(date_time):
 
 
 def check_release_contents(paths, version, plugin_source=None):
-    """Problems with what the release's zips say about themselves (the module docstring lists them)."""
+    """Problems with what the release's zips say about themselves (the module docstring lists them). The addon zips'
+    resources/ are compared with the tree `plugin_source` sits in."""
+    plugin_source = plugin_source or PLUGIN_SOURCE
+    tree = os.path.dirname(os.path.abspath(plugin_source))
     problems = []
-    addon_stamps, plugin_stamps = {}, {}
+    addon_stamps, plugin_stamps, addon_imports = {}, {}, {}
     for path in paths:
         base = os.path.basename(path)
         try:
@@ -850,9 +979,14 @@ def check_release_contents(paths, version, plugin_source=None):
             if base.startswith(PREFIX):
                 addon_stamps[base] = stamps
                 problems += _addon_contents(base, archive, version)
+                xml = _read(archive, ADDON_ID + "/addon.xml")
+                if xml is not None:
+                    addon_imports[base] = kodi_binary_imports(xml)
+                problems += _resource_differences(base, archive, tree)
             elif base.endswith(".zip"):
                 plugin_stamps[base] = stamps
-                problems += _plugin_contents(base, archive, plugin_source or PLUGIN_SOURCE)
+                problems += _plugin_contents(base, archive, plugin_source)
+    problems += _import_problems(addon_imports)
     shared = set().union(*addon_stamps.values()) if addon_stamps else set()
     if len(shared) > 1:
         problems.append(

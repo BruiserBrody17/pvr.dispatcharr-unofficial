@@ -10,6 +10,7 @@ Dispatcharr actually runs once trusted). Reads this repo's real files, like
 test_timezone_settings_sync.py.
 """
 
+import ast
 import json
 import re
 from pathlib import Path
@@ -99,3 +100,31 @@ def test_plugin_version_has_a_changelog_entry(plugin):
     assert f"## `{plugin}` [{version}]" in CHANGELOG.read_text(
         encoding="utf-8"
     ), f"no CHANGELOG.md entry for {plugin} {version}"
+
+
+# plugin.json is the import preview a user reads before trusting the plugin, and these fields are duplicated in the
+# Plugin class by hand (the 2026-11-28 refactoring sweep found them matching, with nothing to keep them so).
+_PREVIEW_FIELDS = ("name", "description", "author", "help_url")
+
+
+def _plugin_class_fields(plugin: str) -> dict:
+    """The Plugin class's literal attributes, read from the source rather than by importing it (it imports Django)."""
+    tree = ast.parse((REPO_ROOT / "dispatcharr-plugin" / plugin / "plugin.py").read_text(encoding="utf-8"))
+    (cls,) = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Plugin"]
+    fields = {}
+    for node in cls.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            value = node.value
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                fields[node.targets[0].id] = ast.literal_eval(value)
+    return fields
+
+
+@pytest.mark.parametrize("plugin", PLUGINS)
+def test_plugin_json_preview_fields_match_the_plugin_class(plugin):
+    manifest = json.loads((REPO_ROOT / "dispatcharr-plugin" / plugin / "plugin.json").read_text(encoding="utf-8"))
+    fields = _plugin_class_fields(plugin)
+    assert fields.get("version") == manifest["version"]  # the same answer as the regex above, by another route
+    for field in _PREVIEW_FIELDS:
+        assert field in manifest, f"{plugin}: plugin.json has no {field}"
+        assert fields.get(field) == manifest[field], f"{plugin}: plugin.json and the Plugin class disagree on {field}"

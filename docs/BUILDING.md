@@ -977,10 +977,11 @@ Cutting a release, in order:
    `python3 tools/normalize_zip.py "$(git log -1 --format=%ct <tag>)" <zip>...`.
 4. Run the tag's own gate once over all of them, with the private blocklist (not in this repository; the script looks
    for `--blocklist FILE`, then `$PRIVACY_BLOCKLIST`, then `~/.privacy-blocklist.txt`). The gate checks each plugin zip
-   against the `dispatcharr-plugin/` beside its own `tools/`, so export both from the tag rather than running a working
-   tree's copy, whose plugins may have moved on:
+   against the `dispatcharr-plugin/` beside its own `tools/`, and each addon zip's `resources/` against the
+   `pvr.dispatcharr-unofficial/` there, so export all three from the tag rather than running a working tree's copy,
+   whose files may have moved on:
    ```bash
-   mkdir <gate-dir> && git archive <tag> tools dispatcharr-plugin | tar -x -C <gate-dir>
+   mkdir <gate-dir> && git archive <tag> tools dispatcharr-plugin pvr.dispatcharr-unofficial | tar -x -C <gate-dir>
    python3 <gate-dir>/tools/check_release_zip.py --require-blocklist --expect-release <version> <all eight zips>
    ```
    It fails on a build-machine path (`/home/`, `/root/`, `/Users/`, `/var/folders/`, `/media/`, `/run/media/`,
@@ -997,15 +998,19 @@ Cutting a release, in order:
    With `--expect-release` it also opens the zips: each addon zip must hold only `pvr.dispatcharr-unofficial/`, its
    `addon.xml` must carry that id and the version (CoreELEC's, the version plus its package revision), and its library
    must be the binary its name promises (a PE x86-64 DLL, a Mach-O arm64 dylib, an ELF of the right class and machine);
-   the six addon zips must share one timestamp; each plugin zip must hold only its own folder, its `plugin.json`
+   the six addon zips must share one timestamp and declare one identical set of `kodi.binary.*` imports, with
+   `kodi.binary.instance.pvr` at this branch's major (a zip built against another Kodi tree, or for the other Kodi
+   line, fails), and each one's `resources/` must be the tag's, line endings folded (CoreELEC's packaging may add its
+   `fanart.png`); each plugin zip must hold only its own folder, its `plugin.json`
    version must equal its `Plugin` class version and the tag's `plugin.json`, its files must be the tag's plugin
    folder byte for byte (less `tests/` and `__pycache__/`), and it must be no older than the addon zips. An empty
    `--blocklist` or `--expect-release` (an unset variable), a version that is not three dot-separated numbers, a
    `--blocklist` path or a set `$PRIVACY_BLOCKLIST` that does not exist, a list with no terms (with
    `--require-blocklist`) and a UTF-16 list are errors. The handful of upstream strings it has to allow (the Windows
    zip's two prebuilt DLLs carry Kodi's own dependency-build path) are listed in the script with the reason each
-   is safe. CI runs the pattern half of the same gate on every zip it builds; only a local run has the
-   blocklist. Fix the cause and rebuild, never edit the gate to make
+   is safe. On every zip, with or without `--expect-release`, a repository addon naming an `http://` URL fails
+   (`tools/build_kodi_repo.py` refuses one unless given `--allow-http`, for a local test server only). CI runs the
+   pattern half of the same gate on every zip it builds; only a local run has the blocklist. Fix the cause and rebuild, never edit the gate to make
    a zip pass.
 5. Only then publish: `gh release create <tag> --title <tag> --notes-file <notes> <the eight zips>`. The release page and its notes are made by hand; the notes rules are below.
 6. Point the Kodi repository at the new release ("Distribution: the Kodi repository" below), from the same zips. A

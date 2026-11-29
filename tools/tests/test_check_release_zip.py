@@ -559,6 +559,31 @@ def _plugin_files(plugin, declared, running):
     }
 
 
+# The four kodi.binary.* imports every 0.14.5 addon zip declares, with this branch's PVR major, and an optional
+# dependency that is not a kodi.binary.* one (the gate leaves it alone).
+_IMPORTS = {
+    "kodi.binary.global.main": "2.0.3",
+    "kodi.binary.global.general": "1.0.5",
+    "kodi.binary.global.filesystem": "1.1.11",
+    "kodi.binary.instance.pvr": "%d.2.0" % gate.PVR_API_MAJOR,
+}
+
+# The addon's resources/ as the tree and every zip hold them (the Windows zip with CRLF line endings, as it ships).
+_RESOURCES = {
+    "resources/settings.xml": b'<?xml version="1.0"?>\n<settings version="1">\n</settings>\n',
+    "resources/language/resource.language.en_gb/strings.po": b'msgctxt "#30000"\nmsgid "General"\nmsgstr ""\n',
+}
+
+
+def _addon_xml(version, attribute, library, imports):
+    requires = "".join('<import addon="%s" version="%s"/>\n' % kv for kv in imports.items())
+    return (
+        '<?xml version="1.0"?>\n<addon id="pvr.dispatcharr-unofficial" version="%s" name="x">\n<requires>\n%s'
+        '<import addon="inputstream.ffmpegdirect" version="3.0.0" optional="true"/>\n</requires>\n'
+        '<extension point="kodi.pvrclient" %s="%s"/>\n</addon>' % (version, requires, attribute, library)
+    ).encode()
+
+
 def _release(
     tmp_path,
     version,
@@ -568,11 +593,17 @@ def _release(
     libraries=None,
     members=None,
     source_versions=None,
+    imports=None,
 ):
-    """A full release set of small zips, each addon zip with its addon.xml and library, each plugin zip with its two
-    versions, plus the plugin sources the gate compares them with (`tmp_path/dispatcharr-plugin`, the same files at
-    `source_versions`, with a tests/ and __pycache__/ the zips leave out). `libraries` swaps an addon zip's library
-    image, `members` adds or replaces members of any zip ({zip: {member: bytes}}), not of the sources."""
+    """A full release set of small zips, each addon zip with its addon.xml (its kodi.binary.* imports `imports` gives,
+    else _IMPORTS), library and resources/, each plugin zip with its two versions, plus the tree the gate compares them
+    with (`tmp_path/dispatcharr-plugin`, the same files at `source_versions`, with a tests/ and __pycache__/ the zips
+    leave out; `tmp_path/pvr.dispatcharr-unofficial/resources`). `libraries` swaps an addon zip's library image,
+    `members` adds or replaces members of any zip ({zip: {member: bytes}}), not of the sources."""
+    for member, data in _RESOURCES.items():
+        source = tmp_path / "pvr.dispatcharr-unofficial" / member
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(data)
     paths = []
     for name in _concrete(version):
         contents, stamp = {}, (stamps or {}).get(name, _STAMP)
@@ -580,11 +611,12 @@ def _release(
             default = version + ".1" if "-coreelec-" in name else version
             found = (addon_versions or {}).get(name, default)
             attribute, library, image = next(v for s, v in _LIBRARIES.items() if name.endswith(s))
-            contents["pvr.dispatcharr-unofficial/addon.xml"] = (
-                '<?xml version="1.0"?>\n<addon id="pvr.dispatcharr-unofficial" version="%s" name="x">\n'
-                '<extension point="kodi.pvrclient" %s="%s"/>\n</addon>' % (found, attribute, library)
-            ).encode()
+            declared = (imports or {}).get(name, _IMPORTS)
+            contents["pvr.dispatcharr-unofficial/addon.xml"] = _addon_xml(found, attribute, library, declared)
             contents["pvr.dispatcharr-unofficial/" + library] = (libraries or {}).get(name, image)
+            for member, data in _RESOURCES.items():
+                crlf = name.endswith("-windows-x86_64.zip")
+                contents["pvr.dispatcharr-unofficial/" + member] = data.replace(b"\n", b"\r\n") if crlf else data
         else:
             plugin = name[: -len(".zip")]
             declared, running = (plugin_versions or {}).get(name, ("1.2.3", "1.2.3"))
@@ -792,6 +824,118 @@ def test_a_symlink_chain_beside_the_named_library_passes(tmp_path):
     _add_symlink(zip_path, "pvr.dispatcharr-unofficial.so.22.0", b"pvr.dispatcharr-unofficial.so.9.9.9")
     _add_symlink(zip_path, "pvr.dispatcharr-unofficial.so", b"pvr.dispatcharr-unofficial.so.22.0")
     assert _contents(tmp_path, paths, "9.9.9") == []
+
+
+# The 2026-11-28 sweep's finding: only the id, version and library kind of an addon zip were checked, so a hand-built
+# zip from another Kodi tree (kodi.binary.global.main 2.0.4, which Kodi 22 RC1 refuses), one built for the other Kodi
+# line, or one whose resources/ differ from the tag's, passed.
+
+
+def test_an_addon_zip_built_against_another_kodi_tree_fails(tmp_path):
+    macos = gate.PREFIX + "9.9.9-osx-arm64.zip"
+    paths = _release(tmp_path, "9.9.9", imports={macos: dict(_IMPORTS, **{"kodi.binary.global.main": "2.0.4"})})
+    problems = _contents(tmp_path, paths, "9.9.9")
+    assert len(problems) == 1, problems
+    assert "2 different sets of kodi.binary.* imports" in problems[0]
+    assert "kodi.binary.global.main 2.0.4 in %s" % macos in problems[0]
+
+
+def test_an_addon_zip_missing_a_kodi_binary_import_fails(tmp_path):
+    android = gate.PREFIX + "9.9.9-android-armv7.zip"
+    fewer = {k: v for k, v in _IMPORTS.items() if k != "kodi.binary.global.filesystem"}
+    problems = _contents(tmp_path, _release(tmp_path, "9.9.9", imports={android: fewer}), "9.9.9")
+    assert any("different sets of kodi.binary.* imports" in p for p in problems), problems
+
+
+def test_a_release_built_for_the_other_kodi_line_fails_even_when_consistent(tmp_path):
+    other = dict(_IMPORTS, **{"kodi.binary.instance.pvr": "%d.2.0" % (gate.PVR_API_MAJOR - 1)})
+    paths = _release(tmp_path, "9.9.9", imports={name: other for name in _concrete("9.9.9")})
+    problems = _contents(tmp_path, paths, "9.9.9")
+    assert len(problems) == 6, problems  # one per addon zip, and no "different sets"
+    assert all("not %d.x (built against the other Kodi line?)" % gate.PVR_API_MAJOR in p for p in problems)
+
+
+def test_an_addon_zip_importing_no_pvr_api_fails(tmp_path):
+    linux = gate.PREFIX + "9.9.9-linux.zip"
+    none = {k: v for k, v in _IMPORTS.items() if k != "kodi.binary.instance.pvr"}
+    problems = _contents(tmp_path, _release(tmp_path, "9.9.9", imports={linux: none}), "9.9.9")
+    assert "%s: addon.xml imports no kodi.binary.instance.pvr" % linux in problems
+
+
+def test_kodi_binary_imports_reads_attributes_in_any_order_and_skips_comments():
+    xml = (
+        b'<addon><requires><!-- <import addon="kodi.binary.global.gui" version="9.9.9"/> -->'
+        b'<import version="2.0.3" addon="kodi.binary.global.main"/>'
+        b'<import addon="kodi.binary.instance.pvr" minversion="9.0.0" version="9.2.0"/>'
+        b'<import addon="inputstream.ffmpegdirect" version="3.0.0" optional="true"/></requires></addon>'
+    )
+    assert gate.kodi_binary_imports(xml) == {"kodi.binary.global.main": "2.0.3", "kodi.binary.instance.pvr": "9.2.0"}
+
+
+_SETTINGS = "pvr.dispatcharr-unofficial/resources/settings.xml"
+
+
+def test_an_addon_zip_whose_resources_differ_from_the_tree_fails(tmp_path):
+    linux = gate.PREFIX + "9.9.9-linux.zip"
+    edited = {linux: {_SETTINGS: _RESOURCES["resources/settings.xml"] + b"<!-- uncommitted -->\n"}}
+    problems = _contents(tmp_path, _release(tmp_path, "9.9.9", members=edited), "9.9.9")
+    assert problems == [
+        "%s: %s differ(s) from this tree's resources/ (built from an uncommitted or other tree?)" % (linux, _SETTINGS)
+    ]
+
+
+def test_line_endings_alone_do_not_fail_but_any_other_byte_does(tmp_path):
+    # the Windows zip in _release already carries CRLF and passes; a CR on its own is a real difference
+    windows = gate.PREFIX + "9.9.9-windows-x86_64.zip"
+    stray = {windows: {_SETTINGS: _RESOURCES["resources/settings.xml"].replace(b"\n", b"\r")}}
+    problems = _contents(tmp_path, _release(tmp_path, "9.9.9", members=stray), "9.9.9")
+    assert len(problems) == 1 and windows in problems[0] and "differ(s)" in problems[0], problems
+
+
+def test_an_addon_zip_with_an_extra_or_missing_resource_fails(tmp_path):
+    android = gate.PREFIX + "9.9.9-android-aarch64.zip"
+    extra = {android: {"pvr.dispatcharr-unofficial/resources/notes.txt": b"left in the tree"}}
+    problems = _contents(tmp_path, _release(tmp_path, "9.9.9", members=extra), "9.9.9")
+    assert problems == [
+        "%s: holds pvr.dispatcharr-unofficial/resources/notes.txt, which this tree's resources/ does " "not" % android
+    ]
+    paths = _release(tmp_path, "9.9.9")
+    added = tmp_path / "pvr.dispatcharr-unofficial" / "resources" / "icon.png"
+    added.write_bytes(b"PNG")
+    problems = _contents(tmp_path, paths, "9.9.9")
+    assert len(problems) == 6 and all("lacks pvr.dispatcharr-unofficial/resources/icon.png" in p for p in problems)
+
+
+def test_only_the_coreelec_zip_may_carry_its_packagings_fanart(tmp_path):
+    fanart = {"pvr.dispatcharr-unofficial/resources/fanart.png": b"PNG"}
+    coreelec = next(n for n in _concrete("9.9.9") if "-coreelec-" in n)
+    linux = gate.PREFIX + "9.9.9-linux.zip"
+    assert _contents(tmp_path, _release(tmp_path, "9.9.9", members={coreelec: fanart}), "9.9.9") == []
+    problems = _contents(tmp_path, _release(tmp_path, "9.9.9", members={linux: fanart}), "9.9.9")
+    assert len(problems) == 1 and linux in problems[0] and "fanart.png" in problems[0], problems
+
+
+def test_a_gate_without_the_addon_resources_beside_it_fails_rather_than_passes(tmp_path):
+    paths = _release(tmp_path, "9.9.9")
+    (tmp_path / "pvr.dispatcharr-unofficial").rename(tmp_path / "moved")
+    problems = _contents(tmp_path, paths, "9.9.9")
+    assert len(problems) == 6 and all("release's own tree" in p for p in problems), problems
+
+
+def test_the_gate_compares_with_the_addon_resources_of_its_own_tree():
+    tree = Path(gate.PLUGIN_SOURCE).parent / "pvr.dispatcharr-unofficial" / "resources"
+    assert (tree / "settings.xml").is_file()
+
+
+def test_the_pvr_api_major_is_the_one_the_repository_index_expects_of_this_branch():
+    # Each branch's gate has its own PVR_API_MAJOR; the Kodi repository's line for this branch is the one whose six
+    # asset suffixes are this gate's (the two differ only in the CoreELEC one).
+    spec = importlib.util.spec_from_file_location("build_kodi_repo", _PATH.parent / "build_kodi_repo.py")
+    repo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(repo)
+    ours = set(gate.ADDON_LIBRARIES)
+    (line,) = [v for v in repo.KODI_LINES.values() if {"-%s.zip" % s for s in v[3]} == ours]
+    assert line[1] == gate.PVR_API_MAJOR
 
 
 def test_main_checks_the_contents_with_expect_release(tmp_path, monkeypatch):
@@ -1174,3 +1318,26 @@ def test_an_8bit_form_matches_only_its_own_term(tmp_path):
 def test_a_stray_byte_does_not_join_the_text_around_it_into_a_term(tmp_path):
     path = _zip(tmp_path / "a.zip", {"addon/readme.txt": b"jo\xffs\xc3\xa9"})
     assert gate.check_zip(path, [_TERM]) == []
+
+
+_REPOSITORY_XML = (
+    b'<addon id="repository.example" version="1.0.0"><!-- once served from http://example.invalid/ -->'
+    b'<extension point="xbmc.addon.repository" name="r"><dir><info>%s</info></dir></extension></addon>'
+)
+
+
+@pytest.mark.parametrize(
+    "xml,flagged",
+    [
+        (_REPOSITORY_XML % b"http://example.invalid/addons.xml", True),
+        (_REPOSITORY_XML % b"https://example.invalid/addons.xml", False),  # a URL in a comment is not read by Kodi
+        # Only a repository addon's index decides what Kodi installs; another addon's website link is not checked.
+        (b'<addon id="x"><extension point="xbmc.pvrclient"/><website>http://example.invalid/</website></addon>', False),
+    ],
+)
+def test_a_repository_addon_naming_a_plain_http_url_fails(tmp_path, xml, flagged):
+    path = _zip(tmp_path / "repository.example-1.0.0.zip", {"repository.example/addon.xml": xml})
+    problems = gate.check_zip(path, [])
+    assert bool(problems) == flagged, problems
+    if flagged:
+        assert "1 plain-HTTP URL(s) (http://example.invalid/addons.xml)" in problems[0]

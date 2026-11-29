@@ -6,6 +6,134 @@
 
 ### Fixed
 
+#### The glue CI script reports "all glue scenarios passed" when a scenario left no result
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; CI logic, a pytest with a stub `run.sh` could pin
+it.** `tests/glue/ci.sh` counts `FAIL` lines in the result files that exist and never compares their number with the
+scenarios started, and `RES=$(mktemp -d)` is unchecked. A scenario whose background shell dies before its `mv` (killed,
+or a full temp directory) leaves no file: the script exits 0, and `show_finished` stops printing at the gap, so later
+results, FAIL details included, are never shown. If `mktemp` fails, every write goes to `/N.tmp` and the script exits 0
+whatever failed. Confirmed on a copy with a stub `run.sh`: one shell killed gave exit 0 with 47 of 120 results printed;
+a missing `TMPDIR` with every scenario failing gave exit 0. Fix: `RES=$(mktemp -d) || exit 1`; after `wait`, fail unless
+the number of result files equals the number started, and print every result that exists.
+
+**Fixed 2026-11-29 (branch `tooling-sweep-fixes`).** `RES=$(mktemp -d)` is checked (no results directory exits 1).
+After `wait`, `tests/glue/ci.sh` prints every result after the first gap, names each scenario that left no file as a
+`FAIL` with "left no result", and counts a missing file as a failure, so the verdict covers every scenario started
+("N of M glue scenario(s) failed"). `tools/tests/test_glue_ci_script.py` (new) runs a copy of the real script against
+a stub `run.sh` that passes, fails or kills its own scenario's shell: all passing passes with 120 results; one shell
+killed fails, names it and still prints the last scenario's `FAIL`; a missing `TMPDIR` fails. Three of its four tests
+fail on the old script, as the entry describes (exit 0 both ways).
+
+#### The release gate does not check which Kodi an addon zip was built against, or its resource files
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; unit-testable.** `check_release_zip.py`'s
+`_addon_contents()` checks only the id, version and library kind of each addon zip. A hand-built zip (macOS, either
+Android ABI, CoreELEC) built against a Kodi tree other than the pinned commit and declaring `kodi.binary.global.main`
+2.0.4, which Kodi 22 RC1 refuses (the Kodi 22 entry under "Release, CI and manual testing"), passes; so does one built
+against the other Kodi line (PVR API 8.x), which `build_kodi_repo.py` catches only after the assets are published; and
+so does one whose `resources/settings.xml` or `strings.po` differs from the tag's (a dirty tree, or the export-the-tag
+step skipped), while the plugin zips are held to the tag's tree byte for byte. Confirmed with a probe over a full
+eight-zip test set built with the repo's own test helpers. A check is feasible: on the `0.14.5-Piers` zips all six addon
+zips declare the same four `kodi.binary.*` versions, and the resource files match the tag's in five and differ only by
+CRLF in the Windows zip. Fix: with `--expect-release`, require all six addon zips to declare identical `kodi.binary.*`
+imports and the branch's PVR major, and compare each file under `pvr.dispatcharr-unofficial/resources/` with the tag's
+after folding CRLF.
+
+**Fixed 2026-11-29 (branch `tooling-sweep-fixes`).** With `--expect-release`, `check_release_zip.py` reads each addon
+zip's `kodi.binary.*` imports (`kodi_binary_imports()`, comments skipped, attributes in any order) and fails a release
+whose six zips do not declare one identical set, naming only the imports that differ and which zips carry each; it
+also fails a zip whose `kodi.binary.instance.pvr` is missing or not this branch's major (`PVR_API_MAJOR`, 9 on
+`Piers`; a test pins it to `build_kodi_repo.py`'s line for this branch's assets). Each addon zip's files under
+`resources/` are compared with the gate's own tree's `pvr.dispatcharr-unofficial/resources/` (the tree
+`dispatcharr-plugin/` sits in), CRLF folded to LF; a file the tree lacks fails, except the `fanart.png` CoreELEC's
+packaging adds (`EXTRA_RESOURCES`, the CoreELEC zip only). Run from an export of `0.14.5-Piers` against the real eight
+0.14.5 zips: clean (all six declare `kodi.binary.global.main` 2.0.3, `global.general` 1.0.5, `global.filesystem`
+1.1.11 and `instance.pvr` 9.2.0; the Windows zip's CRLF resources pass). Run from the current tree, whose `strings.po`
+changed since the tag, it fails all six addon zips on that file. `test_check_release_zip.py`: a zip importing another
+`global.main`, a missing import, a whole set built for the other line (one problem per zip), no PVR import, an edited
+`settings.xml`, a lone CR, an extra or missing resource, the fanart outside the CoreELEC zip and a gate run without the
+tree's resources all fail; its release fixture now carries the imports and resources (the Windows zip with CRLF).
+
+#### The CI skip for a commit that passed a pull-request run accepts any pull request's run
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; hardening, unit-testable; from reading the
+code.** `passed_pull_request_run()` in `tools/ci_build_needed.py` skips a branch push when any successful pull-request
+run of the same commit exists, on the premise that it diffed the same base. That holds only when the pull request
+targeted the pushed branch and ran every job. A fork's pull request skips `build-windows` by design and still concludes
+success, so fast-forwarding its head onto the branch would leave Windows unbuilt until the tag (the hazard `CLAUDE.md`
+names for `[skip ci]`); a pull request based on another feature branch diffed only the top of the stack, possibly docs
+only. Neither happens in today's workflow (a fork's pull request is squashed to a new commit, and there are no stacked
+pull requests). Fix: also require the run's pull request to target the pushed branch and come from this repository
+(`pull_requests[].base.ref` and the head repository, where the forge returns them), and otherwise not skip.
+
+**Fixed 2026-11-29 (branch `tooling-sweep-fixes`).** `passed_pull_request_run()` takes the pushed branch and counts a
+run only when one of its `pull_requests` has `base.ref` equal to that branch and `head.repo.id` equal to
+`base.repo.id`. Both forges list them: the primary forge's runs API answer for a pull-request run, read on
+2026-11-29, carries `pull_requests[]` with `head`/`base` each holding `ref`, `sha` and `repo` (`id`, `name`, `url`),
+the shape GitHub documents, and GitHub leaves the list empty for a fork's pull request. A run without them, or with
+the list empty, does not count, so the push builds by paths. `test_ci_build_needed.py`: a pull request into another
+branch, a full ref name, another head repository, missing repository ids, an empty, absent or malformed list do not
+count; a run whose second pull request targets the branch does; a push to another branch is not already tested.
+
+#### `build_kodi_repo.py` and the release gate accept plain-HTTP repository URLs
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable.** `fill_template()` accepts `https?://` for the site and download URLs,
+and `check_release_zip.py` does not look at the repository addon's URLs, so a `--site-url http://...` left over from a
+local test produces a repository zip whose index, checksum and datadir are plain HTTP, and the gate passes it. With
+hashes off (the Kodi repository entry under "Release, CI and manual testing") a MITM on a user's network could then
+install native code; Kodi only logs a warning. Confirmed: built with `http://` site and download URLs on
+`example.invalid`, the zip's `addon.xml` held 11 plain-HTTP URLs and the gate printed "1 zip(s) clean". Fix: require
+`https://` in `fill_template()` unless an explicit flag for local tests is passed, and have the gate fail a repository
+zip that names an `http://` URL.
+
+**Fixed 2026-11-29 (branch `tooling-sweep-fixes`).** `fill_template()` requires `https://` unless `--allow-http` is
+passed (for a test server on the local machine only; the refusal names the flag), and `check_release_zip.py` fails any
+zip whose `addon.xml` declares `xbmc.addon.repository` and names an `http://` URL outside a comment (`plain_http_urls()`,
+on every run, with or without `--expect-release`; another addon's `addon.xml` is not checked). `test_build_kodi_repo.py`:
+an `http://` site or download URL is refused and nothing is written, the command line refuses it unless told, and the
+zip built with `--allow-http` (the entry's reproduction) now fails the gate with one problem naming the URL.
+`test_check_release_zip.py`: a repository addon with an `http://` index fails, one with `http://` only in a comment
+passes, and a PVR addon's `http://` website is left alone. Nothing in the repository, its docs or the workflow used a
+plain-HTTP site URL.
+
+#### `gen_unicode_tables.py` rewrites the committed tables when given any argument but `--check`
+
+**Opened 2026-11-29, from the 2026-11-29 documentation sweep; LOW; unit-testable.** `main()` looks only for
+`--check` in `sys.argv[1:]` and otherwise regenerates `src/UnicodeTables.inc`, so `--help`, a mistyped `--chek` or any
+other argument rewrites a committed source file instead of printing usage or refusing. Found when a reviewer ran
+`python3 tools/gen_unicode_tables.py --help` as a help probe: on this workspace's glibc the output was byte-identical,
+so only the file's mtime changed, but on a machine whose glibc has different Unicode data it would silently replace the
+tables (no message says the file changed). Fix: parse arguments with `argparse` (`--check`, and `--write` or no
+argument for the rewrite), so an unknown argument exits 2 with usage and `--help` prints the docstring's usage; a
+`tools/tests/` test can pin that `--help` and an unknown flag leave the output path untouched (point `OUTPUT` at a
+temporary file).
+
+**Fixed 2026-11-29 (branch `tooling-sweep-fixes`).** `main()` parses its arguments with `argparse` before anything is
+generated: `--check`, `--write` (the default, spelled out) or nothing; `--help` prints the docstring's usage and an
+unknown argument exits 2 with usage. `tools/tests/test_gen_unicode_tables.py` (new) points `OUTPUT` at a temporary
+file and stubs out glibc: `--help`, `-h`, `--chek`, a bare `check` and `--check --write` leave it untouched, `--check`
+reports it stale without writing, and no argument or `--write` rewrites it. All nine fail on the old script.
+`python3 tools/gen_unicode_tables.py --check` still reports the committed file up to date.
+
+#### Two drift guards are missing from the cross-file checks
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; tests only.**
+`test_settings_ids_sync.py` checks that every `settings.xml` label has a `strings.po` entry, but not the reverse; both
+sweeps checked for unused ids by hand (109 defined, 109 used today; `src/` uses no localized string ids, which the test
+should say). `test_version_sync.py` pins each plugin's `plugin.json` `version` to its `Plugin` class, but not `name`,
+`description`, `author` or `help_url`, which are duplicated by hand and match today; `plugin.json` is the import preview
+a user sees before trusting the plugin. Read the class body with `ast.literal_eval`, as the version check avoids
+importing the plugin.
+
+**Fixed 2026-11-29 (branch `tooling-sweep-fixes`).** `test_settings_ids_sync.py` also requires every `strings.po`
+entry to be a label or help id `settings.xml` uses (109 defined, 109 used), and a second test fails if `src/` ever
+calls `GetLocalizedString()` or `GetLocalizedServerString()`, saying to extend the reverse check rather than delete it.
+`test_version_sync.py` reads each plugin's `Plugin` class with `ast` (its string attributes through
+`ast.literal_eval()`, never importing the plugin) and requires `name`, `description`, `author` and `help_url` to equal
+`plugin.json`'s, and the class's `version` to agree with the regex check by that second route. Both plugins match
+today.
+
 #### CI: what is left after the 2026-11-27 speed sweep, measured
 
 **Opened 2026-11-28, from the 2026-11-27 CI speed sweep; closed 2026-11-28 after a second sweep, every idea done or

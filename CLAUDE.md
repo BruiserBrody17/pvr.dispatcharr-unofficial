@@ -185,7 +185,8 @@ request cancels its older run.
   full history, release assets and issues/PRs) and resolve a real finding with a `git-filter-repo` rewrite, never a plain
   commit; the local hooks are a backstop and do not see release assets. All eight zips are published only after
   `python3 tools/check_release_zip.py --require-blocklist --expect-release <version> <all eight zips>` passes, run from
-  the tag's own `tools/` and `dispatcharr-plugin/` (it checks the plugin zips against the latter); fix a
+  the tag's own `tools/`, `dispatcharr-plugin/` and `pvr.dispatcharr-unofficial/` (it checks the plugin zips and the
+  addon zips' resources against them); fix a
   failure at its cause, never the gate. Everything else: `docs/BUILDING.md`'s "Release assets".
 - **The CoreELEC package isn't part of CI** and won't be (`docs/BUILDING.md`'s CoreELEC section says why); its zip is
   built by hand.

@@ -4034,6 +4034,29 @@ sources it names and every file they include, transitively), requires each to tr
 `src/` and `tests/` to be exactly those five and the glue harness. It failed both ways it should, checked by a test
 including `PVRDispatcharr.h` and by `tests/CMakeLists.txt` naming `DispatcharrClient.cpp`.
 
+2026-11-29: the tooling findings of the 2026-11-28 sweeps and the 2026-11-29 documentation sweep (`CLOSED_ITEMS.md`,
+each entry's "Fixed 2026-11-29"). `test_gen_unicode_tables.py` (new; `OUTPUT` pointed at a temporary file, glibc
+stubbed out): `--help`, `-h`, an unknown flag, a bare word and two modes at once leave the file untouched, `--check`
+does not write, no argument or `--write` does (all nine fail on the old script, whose `main()` read `sys.argv` only
+for `--check`). `test_glue_ci_script.py` (new): a copy of the real `tests/glue/ci.sh` beside a stub `run.sh` that passes,
+fails, or kills its own scenario's shell (each ancestor up to `ci.sh`'s pid): a killed scenario fails the run, is named
+and every later result still prints; a missing `TMPDIR` fails; all passing passes with every scenario's line (three of
+the four fail on the old script). `test_ci_build_needed.py`: a passed run counts only when one of its
+`pull_requests` targets the pushed branch from the same repository id; another branch, another head repository, no
+repository ids and an empty, absent or malformed list all leave the push to the path lists (the fixture's shape is the
+primary forge's real runs API answer). `test_build_kodi_repo.py` and `test_check_release_zip.py`: an `http://` site or
+download URL is refused without `--allow-http`; the zip built with it fails the gate, as does any repository addon
+naming `http://` outside a comment, while a PVR addon's `http://` website does not. `test_check_release_zip.py`: the
+release fixture's addon zips declare the four `kodi.binary.*` imports of the real 0.14.5 zips and carry the tree's
+`resources/` (CRLF in the Windows zip); one zip importing another `global.main`, a missing import, a whole set for the
+other Kodi line, no PVR import, an edited or lone-CR `settings.xml`, an extra or missing resource, CoreELEC's
+`fanart.png` in another zip and a gate run without the tree's resources all fail, and `PVR_API_MAJOR` equals
+`build_kodi_repo.py`'s major for the line with this gate's six asset suffixes. The new gate passes the real eight
+0.14.5 zips from an export of `0.14.5-Piers` and fails all six addon zips from a later tree whose `strings.po` moved.
+`test_settings_ids_sync.py`: every `strings.po` id is used by `settings.xml`, and `src/` calls no
+`GetLocalizedString()`. `test_version_sync.py`: each plugin's `plugin.json` `name`, `description`, `author` and
+`help_url` equal its `Plugin` class's, read with `ast`.
+
 `test_claude_md_size.py` pins `CLAUDE.md` at 30 KB or less: the file is loaded in full at the start of every assistant
 session and had grown to about 200 KB as each fix appended its own history, so a change that needs more than a pointer
 there fails and goes to `docs/` instead (CLAUDE.md, "Keep this file short").

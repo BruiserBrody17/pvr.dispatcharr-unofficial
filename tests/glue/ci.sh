@@ -11,7 +11,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 # so the job sharing the runner loses next to nothing; a scenario that cannot take 16 at once should get its own fix,
 # not a lower JOBS.
 JOBS=${JOBS:-16}
-RES=$(mktemp -d); trap 'rm -rf "$RES"' EXIT
+# Unchecked, a failed mktemp left RES empty: every result went to /N.tmp and the script passed whatever failed.
+RES=$(mktemp -d) || { echo "ci.sh: cannot create a results directory" >&2; exit 1; }
+trap 'rm -rf "$RES"' EXIT
 n=0; shown=0
 scenario() {  # scenario <index> <label> <env assignments...> -- <run.sh args...>
   local idx=$1 label=$2; shift 2
@@ -171,9 +173,22 @@ run "PVR: connection report scheduled during destroy" BIN=pvr_harness T=60 CTL="
 run "PVR: connection, lost mid-session" BIN=pvr_harness T=120 -- connection_loss
 run "PVR: connection, five-second blip" BIN=pvr_harness T=60 -- connection_blip
 start_all; wait; show_finished
-failed=$(cat "$RES"/[0-9]* | grep -c '^FAIL  ')
+# A scenario whose shell died before its mv (killed, or a full temp directory) leaves no file. Counting FAIL lines in the
+# files that exist passed such a run, and show_finished stops at the gap, so every result after it went unprinted.
+failed=0
+for ((idx = shown + 1; idx <= n; idx++)); do
+  if [ -f "$RES/$idx" ]; then
+    cat "$RES/$idx"
+  else
+    eval "set -- ${entries[idx]}"
+    echo "FAIL  $1"; echo "        (left no result: its shell died before writing one)"
+  fi
+done
+for ((idx = 1; idx <= n; idx++)); do
+  if [ ! -f "$RES/$idx" ] || grep -q '^FAIL  ' "$RES/$idx"; then failed=$((failed + 1)); fi
+done
 if [ "$failed" -ne 0 ]; then
-  echo "$failed glue scenario(s) failed"
+  echo "$failed of $n glue scenario(s) failed"
   exit 1
 fi
 echo "all glue scenarios passed"
