@@ -2595,6 +2595,10 @@ distinct airings -- not true of an onscreen-sourced episode number,
 which is a real, deliberate per-episode identity a provider chose to
 express without a season.
 
+2026-11-29: a programme's `<icon src>` is kept only as an `http(s)` address (`docs/CLOSED_ITEMS.md`'s entry on the
+guide icon's scheme). Twelve cases: `http` and `https` kept; `smb://`, a UNC path, `nfs://`, `ftp://`, `special://`,
+POSIX and Windows paths, `zip://`, a leading space and empty cleared (nine fail without the check).
+
 ### Glue and threading notes (not unit-tested)
 
 `EnsureEpgLoaded()` defers when the forced channel refresh it follows did not happen (not unit-tested -- member state --
@@ -4032,6 +4036,10 @@ other Kodi line, no PVR import, an edited or lone-CR `settings.xml`, an extra or
 `test_claude_md_size.py` pins `CLAUDE.md` at 30 KB or less: the file is loaded in full at the start of every assistant
 session and had grown to about 200 KB as each fix appended its own history, so a change that needs more than a pointer
 there fails and goes to `docs/` instead (CLAUDE.md, "Keep this file short").
+
+2026-11-29: `test_settings_ids_sync.py` checks that every visible setting whose id names a credential (`password`,
+`api_key`, a token or a secret) has a masked (`<hidden>true</hidden>`) edit control; it fails on the `settings.xml` that
+showed the API key in clear text.
 
 ### `kodi_smoke_test.py`
 

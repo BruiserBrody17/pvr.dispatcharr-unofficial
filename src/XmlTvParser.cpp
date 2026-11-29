@@ -276,7 +276,14 @@ bool XmlTvParser::Parse(std::string&& xmlContent, std::unordered_map<std::string
         entry.categories.push_back(std::move(value));
     }
 
+    // Only an http(s) address, as for a recording's poster_url (RecordingParser.cpp): Dispatcharr passes the XMLTV
+    // provider's value through unchanged, and Kodi opens an artwork path through its own file layer, which also serves
+    // smb://, nfs://, ftp://, special:// and local paths, so a hostile or compromised guide source chose where the Kodi
+    // machine connected just by showing the guide (on Windows an smb:// or UNC path can offer the logged-in user's NTLM
+    // credentials; the 2026-11-28 security audit).
     entry.iconPath = programme.child("icon").attribute("src").as_string();
+    if (entry.iconPath.rfind("http://", 0) != 0 && entry.iconPath.rfind("https://", 0) != 0)
+      entry.iconPath.clear();
 
     pugi::xml_node credits = programme.child("credits");
     if (credits)

@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**34 open, 486 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**32 open, 488 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -25,9 +25,10 @@ confirmed. The open ones came from:
   only, and the HEAD change is filed here as the missing 0.34 notes); its three tooling findings (the glue CI script's
   verdict, the release gate's Kodi and resources check, the CI skip's pull-request check), its four plugin findings and
   its four untested helper behaviours were fixed on 2026-11-29.
-- Eight from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
+- Six from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
   0.34.1's source, every finding checked against the code before it was filed, all LOW); its plain-HTTP repository
-  URLs were refused, and its two `recording_edl` findings fixed, on 2026-11-29.
+  URLs were refused, and its two `recording_edl` findings, the guide icon's scheme and the clear-text API key fixed, on
+  2026-11-29.
 - One from the 2026-11-29 documentation sweep, not a documentation finding (those were all fixed the same day): a lock
   in `timeshift_buffer` that its follow-up on Dispatcharr 0.34's workers found held across file reads. The tooling
   hazard a reviewer ran into (`gen_unicode_tables.py` rewriting on any argument) was fixed on 2026-11-29.
@@ -55,7 +56,7 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 2 |
-| Open: Fix known, not yet done | 7 |
+| Open: Fix known, not yet done | 5 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 1 |
 | Open: Release, CI and manual testing | 2 |
@@ -63,7 +64,7 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 13 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 430 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 432 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -171,22 +172,6 @@ the pointer or a const reference, and bound the depth at parse time in `ParseJso
 callback, discarding only a too-deep subtree (so one deep value does not empty a whole list, the 2026-10-19 entry's
 objection to a cap), since the DVR settings PATCH still copies and dumps a row's value. Test with `RunOnSmallStack`.
 
-#### A guide programme's icon reaches Kodi with any scheme
-
-**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable (`tests/test_xmltv_parser.cpp`).** `XmlTvParser::Parse()` copies a
-programme's `<icon src>` unchanged into `iconPath`, which `GetEPGForChannel()` hands to Kodi as the guide entry's
-artwork, while a recording's `poster_url` is kept only when it is an `http(s)` address (the closed entry on the
-recording artwork fields). Dispatcharr 0.34.1 stores the XMLTV provider's value verbatim (`apps/epg/tasks.py`) and
-re-emits it in `/output/epg` with only HTML escaping (`apps/output/epg.py`), so a hostile or compromised EPG source, or a
-MITM on a plain-HTTP XMLTV feed upstream of Dispatcharr, chooses the path. Kodi wraps it as an image URL and opens it
-through its own file layer, which also serves `smb://`, `nfs://`, `ftp://`, `dav://`, `zip://`, `special://` and local
-paths, so showing the guide makes the Kodi machine connect to a host and protocol the provider chose. On Windows,
-`smb://` and UNC paths go through the system's SMB client, which can offer the logged-in user's NTLM credentials to the
-attacker's host. Confirmed: a scratch repro shows the real parser returning six such paths unchanged; the Dispatcharr
-side from its source; the Kodi side read from its source only (`PVRCachedImage.cpp`, `TextureCacheJob.cpp`,
-`FileFactory.cpp`), not run on a device. `plugin://` paths are not executed this way. Fix: keep `iconPath` only when it
-starts with `http://` or `https://`, as for posters.
-
 #### `recording_edl`'s scrub compares scan roots by path, so a bind mount of the recordings root under another name is walked
 
 **Opened 2026-11-29, from the review of the scrub's descriptor walk; LOW; pre-existing; unit-testable only in part.**
@@ -209,16 +194,6 @@ Android with overcommit the out-of-memory killer is likely to act first (not run
 plain-HTTP setup to send the full bytes, since compressed answers are not accepted. Fix: cap what is built, not only
 what is read: stop the XMLTV loop at an entry count, and/or lower the 64-bit caps to a small multiple of the largest
 real answer measured; for JSON the depth callback above can also count elements.
-
-#### The API key setting is shown in clear text
-
-**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; the look is live-only, the settings cross-file test could pin it.** `api_key` in
-`resources/settings.xml` is an edit control without `<hidden>true</hidden>`, while `password` is masked. On 0.34.1 an
-API key authenticates the whole API for its user, is stored in plain text on the server and stays valid until
-regenerated (`apps/accounts/authentication.py`, `api_views.py`), and Server-side timeshift needs an admin account, so the
-key on that settings page (Advanced level) and in any screenshot of it is an admin credential that does not expire.
-Confirmed by reading the file. Fix: add `<hidden>true</hidden>`; the cost is that a pasted key can no longer be checked
-by eye.
 
 #### A Streamer-role account is reported as connected and shows an empty channel list with no explanation
 
@@ -569,8 +544,8 @@ correct the comment. One HEAD and one connection fewer per Server-side channel o
   times: a pure `DescribeBoundedFetchFailure` function beside `BoundedStringSink`, with a Catch2 case. The messages must
   stay word for word (grep `docs/`).
 - `InvalidateAccessTokenIfCurrent()`, `LiveTimeshiftAccessToken()` and `SendTimeshiftHeartbeat()` (and `Piers`'
-  warm-hold release) are public with no caller outside the class; `FirstAvailableLiveByteOffset()` is public but needs
-  the private `m_liveStateMutex` (the glue driver's unlocked call, under "Fix known").
+  warm-hold release) are public with no caller outside the class (`FirstAvailableLiveByteOffset()`, which needs the
+  private `m_liveStateMutex`, was made private on 2026-11-29 with a locked accessor for the glue driver).
 
 About 25 lines fewer and no early return that can leak a handle or a list.
 

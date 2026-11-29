@@ -6,6 +6,46 @@
 
 ### Fixed
 
+#### The API key setting is shown in clear text
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; the look is live-only, the settings cross-file test could pin it.** `api_key` in
+`resources/settings.xml` is an edit control without `<hidden>true</hidden>`, while `password` is masked. On 0.34.1 an
+API key authenticates the whole API for its user, is stored in plain text on the server and stays valid until
+regenerated (`apps/accounts/authentication.py`, `api_views.py`), and Server-side timeshift needs an admin account, so the
+key on that settings page (Advanced level) and in any screenshot of it is an admin credential that does not expire.
+Confirmed by reading the file. Fix: add `<hidden>true</hidden>`; the cost is that a pasted key can no longer be checked
+by eye.
+
+**Fixed 2026-11-29, as proposed.** `api_key`'s edit control carries `<hidden>true</hidden>`, as `password`'s does.
+`test_settings_ids_sync.py` now fails for any visible setting whose id names a credential (`password`, `api_key`, a
+token or a secret) without a masked edit control (it fails on the old `settings.xml`). The masked look itself is
+Kodi's; not checked on a device.
+
+#### A guide programme's icon reaches Kodi with any scheme
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable (`tests/test_xmltv_parser.cpp`).** `XmlTvParser::Parse()` copies a
+programme's `<icon src>` unchanged into `iconPath`, which `GetEPGForChannel()` hands to Kodi as the guide entry's
+artwork, while a recording's `poster_url` is kept only when it is an `http(s)` address (the closed entry on the
+recording artwork fields). Dispatcharr 0.34.1 stores the XMLTV provider's value verbatim (`apps/epg/tasks.py`) and
+re-emits it in `/output/epg` with only HTML escaping (`apps/output/epg.py`), so a hostile or compromised EPG source, or a
+MITM on a plain-HTTP XMLTV feed upstream of Dispatcharr, chooses the path. Kodi wraps it as an image URL and opens it
+through its own file layer, which also serves `smb://`, `nfs://`, `ftp://`, `dav://`, `zip://`, `special://` and local
+paths, so showing the guide makes the Kodi machine connect to a host and protocol the provider chose. On Windows,
+`smb://` and UNC paths go through the system's SMB client, which can offer the logged-in user's NTLM credentials to the
+attacker's host. Confirmed: a scratch repro shows the real parser returning six such paths unchanged; the Dispatcharr
+side from its source; the Kodi side read from its source only (`PVRCachedImage.cpp`, `TextureCacheJob.cpp`,
+`FileFactory.cpp`), not run on a device. `plugin://` paths are not executed this way. Fix: keep `iconPath` only when it
+starts with `http://` or `https://`, as for posters.
+
+**Fixed 2026-11-29, as proposed.** `XmlTvParser::Parse()` keeps `iconPath` only when it starts with `http://` or
+`https://`, the rule `RecordingParser.cpp` applies to `poster_url`, and clears it otherwise, so the guide entry shows no
+picture. Checked in the 0.34.1 source that nothing legitimate is lost: `/output/epg` writes a provider's own `icon`
+unchanged and builds the address of its own poster proxy as an absolute one from the request's own scheme, host and
+port (`apps/output/epg.py`), never a relative one. Test: `tests/test_xmltv_parser.cpp`
+keeps an `http` and an `https` icon and clears `smb://`, a UNC path, `nfs://`, `ftp://`, `special://`, an absolute
+POSIX and a Windows path, `zip://`, one with a leading space and an empty one (nine of the twelve cases fail without the
+check). Not checked on a device: Kodi's side was read in its source only.
+
 #### Four behaviours in the series-rule, staleness and time zone helpers are not pinned by a test
 
 **Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW, test coverage only; no bug.** Mutation testing of

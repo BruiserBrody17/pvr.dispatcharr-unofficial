@@ -109,3 +109,22 @@ def test_src_shows_no_localized_string_of_its_own():
         if re.search(r"\bGetLocalizedString\s*\(|\bGetLocalizedServerString\s*\(", path.read_text(encoding="utf-8"))
     ]
     assert not users, f"src/ reads localized strings in {users}; extend test_every_strings_po_entry_is_used..."
+
+
+_CREDENTIAL_ID = re.compile(r"password|api_key|token|secret")
+
+
+def test_every_visible_credential_setting_is_masked():
+    # The API key was an unmasked edit control beside the masked password (the 2026-11-28 security audit): a key that
+    # authenticates the whole API and never expires, shown on the settings page and in any screenshot of it. A setting
+    # hidden from the dialog altogether (<visible>false</visible>) is not shown, so it is not held to this.
+    unmasked = []
+    for setting in ET.parse(SETTINGS_XML).getroot().iter("setting"):
+        sid = setting.get("id", "")
+        if not _CREDENTIAL_ID.search(sid) or (setting.findtext("visible") or "").strip() == "false":
+            continue
+        control = setting.find("control")
+        if control is None or (control.findtext("hidden") or "").strip() != "true":
+            unmasked.append(sid)
+    assert unmasked == [], f"credential settings shown in clear text: {unmasked}"
+    assert {"password", "api_key"} <= {s.get("id") for s in ET.parse(SETTINGS_XML).getroot().iter("setting")}

@@ -25,6 +25,10 @@ compare against.
 
 ### Fixed
 
+- The **Dispatcharr API key** setting is now masked like the password.
+- A TV guide programme's picture is shown only when the guide gives a web (`http` or `https`) address for it. Anything
+  else, such as a network share or a local file path, is ignored, so a guide source can no longer make Kodi connect to
+  a computer or service of its choosing just by being shown.
 - Opening a recording that is still in progress no longer hangs for minutes when the server stops answering partway
   through the open (a Wi-Fi drop, a busy or sleeping server), and a slow server no longer makes the open take longer
   the further the recording has got. It now gives up, or starts playing, within about a minute and a half at the
