@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**36 open, 484 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**34 open, 486 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -17,14 +17,14 @@ confirmed. The open ones came from:
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Thirteen from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
-  addon or plugins): twelve proposals and one data race in the glue harness's driver; its two missing drift guards
-  were added on 2026-11-29.
-- Three from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
+- Twelve from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
+  addon or plugins), all proposals; its two missing drift guards were added, and the glue harness driver's unlocked
+  read closed, on 2026-11-29.
+- Two from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
   every finding checked against the code before it was filed, all LOW; its PVR and Kodi 22 warm-up findings are `Piers`
   only, and the HEAD change is filed here as the missing 0.34 notes); its three tooling findings (the glue CI script's
-  verdict, the release gate's Kodi and resources check, the CI skip's pull-request check) and its four plugin findings
-  were fixed on 2026-11-29.
+  verdict, the release gate's Kodi and resources check, the CI skip's pull-request check), its four plugin findings and
+  its four untested helper behaviours were fixed on 2026-11-29.
 - Eight from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
   0.34.1's source, every finding checked against the code before it was filed, all LOW); its plain-HTTP repository
   URLs were refused, and its two `recording_edl` findings fixed, on 2026-11-29.
@@ -55,7 +55,7 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 2 |
-| Open: Fix known, not yet done | 9 |
+| Open: Fix known, not yet done | 7 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 1 |
 | Open: Release, CI and manual testing | 2 |
@@ -63,7 +63,7 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 13 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 428 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 430 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -134,16 +134,6 @@ own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparin
 
 ### Fix known, not yet done
 
-#### The glue stream driver reads the first available byte offset without the client's state lock
-
-**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; LOW, test harness only.** The chaos
-seeker in `tests/glue/stream_driver.cpp` calls `cl.FirstAvailableLiveByteOffset()`, which walks
-`m_liveTimeshiftStream.segments` and is documented as needing `m_liveStateMutex` held, a private member no outside
-caller can take. A manifest refresh on another thread appends to and prunes that list, so the call is a data race in
-the harness (not in the addon, whose two callers hold the lock). Not run under the glue harness's TSan build. Fix: make
-the method private and give the driver a locked accessor (see the DispatcharrClient tidy entry under "Refactoring and
-optimization").
-
 #### A 429 from Dispatcharr's failed-API-key limit ends a recording read, and a refused key can trip the limit
 
 **Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; the classification is unit-testable, the pacing
@@ -162,21 +152,6 @@ boxes behind one router. A scratch glue scenario sent 74 refused requests in 3 s
 since the glue fake does not implement the limit. Fix: treat 429 on the `X-API-Key` paths as transient within the
 existing in-call budget; after a 401 whose key recovery failed, do not send the same key again for a short cooldown;
 record the limit in `API_NOTES.md`.
-
-#### Four behaviours in the series-rule, staleness and time zone helpers are not pinned by a test
-
-**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW, test coverage only; no bug.** Mutation testing of
-the pure-logic code changed since the 2026-11-21 sweep (71 mutants, each run against the whole Catch2 suite: 60 killed,
-7 of the 11 survivors equivalent) left four changes no test notices. In `SeriesRuleTextMatch.cpp`: accepting only
-one-digit placeholder keys (no test has more than ten quoted phrases, so the eleventh phrase onward could stop expanding
-unnoticed), and dropping the leading-zero rule (a `P01` after a phrase would then be declined, though the server
-evaluates it). In `Staleness.h`: `ChooseInProgressRefreshInterval()`'s 30,000 ms near-the-end threshold changed from `<`
-to `<=` (`TEST_COVERAGE.md` says both sides of the threshold are pinned, but the boundary itself is not). In
-`TimeZoneUtil.cpp`: `NthWeekdayOfMonth()` broken for years after 2037 (`WeekdayOfCivilDate()` is pinned past 2038, but
-no `ComputeKnownZoneOffsetMinutes()` case uses a later date, the path the shared-helpers refactor moved off `timegm()`).
-The code itself is right: 0 disagreements with 0.34.1's `parse_text_query` in 180,000 random pairs of up to 22 phrases.
-Fix: four test rows (an eleven-phrase query, a `P01` control, the exact 30,000 ms boundary, and a US/Canada zone's
-offsets in summer and winter of a year after 2037).
 
 #### A deeply nested core-settings or current-user answer overflows the stack again
 

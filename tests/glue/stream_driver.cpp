@@ -198,7 +198,7 @@ static void live_play(DispatcharrClient& cl, int durMs, bool chaosSeekThread, co
             lastSeek = ms();
             int kind = rng() % 4;
             int64_t np = -1;
-            int64_t first = cl.FirstAvailableLiveByteOffset();
+            int64_t first = cl.LockedFirstAvailableLiveByteOffset();
             int64_t len = cl.GetLiveTimeshiftStreamLength();
             if (kind == 0)
               np = cl.SeekLiveTimeshiftStream(0, SEEK_END);

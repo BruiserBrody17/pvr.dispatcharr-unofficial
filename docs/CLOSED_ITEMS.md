@@ -6,6 +6,49 @@
 
 ### Fixed
 
+#### Four behaviours in the series-rule, staleness and time zone helpers are not pinned by a test
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW, test coverage only; no bug.** Mutation testing of
+the pure-logic code changed since the 2026-11-21 sweep (71 mutants, each run against the whole Catch2 suite: 60 killed,
+7 of the 11 survivors equivalent) left four changes no test notices. In `SeriesRuleTextMatch.cpp`: accepting only
+one-digit placeholder keys (no test has more than ten quoted phrases, so the eleventh phrase onward could stop expanding
+unnoticed), and dropping the leading-zero rule (a `P01` after a phrase would then be declined, though the server
+evaluates it). In `Staleness.h`: `ChooseInProgressRefreshInterval()`'s 30,000 ms near-the-end threshold changed from `<`
+to `<=` (`TEST_COVERAGE.md` says both sides of the threshold are pinned, but the boundary itself is not). In
+`TimeZoneUtil.cpp`: `NthWeekdayOfMonth()` broken for years after 2037 (`WeekdayOfCivilDate()` is pinned past 2038, but
+no `ComputeKnownZoneOffsetMinutes()` case uses a later date, the path the shared-helpers refactor moved off `timegm()`).
+The code itself is right: 0 disagreements with 0.34.1's `parse_text_query` in 180,000 random pairs of up to 22 phrases.
+Fix: four test rows (an eleven-phrase query, a `P01` control, the exact 30,000 ms boundary, and a US/Canada zone's
+offsets in summer and winter of a year after 2037).
+
+**Fixed 2026-11-29, as proposed: test rows only.** `tests/test_series_rule_text_match.cpp`: an eleven-phrase query (its
+eleventh key `\0P10\0`) matches a text holding all eleven and not one missing the last; `P01` between the keys of
+phrases 2 and 3 is evaluated, while `P1` there is declined (the leading-zero rule matters only below the left key's
+index, so the entry's `P01` after phrase 1 would not have caught it). `tests/test_staleness.cpp`: with one byte per
+millisecond, content ahead of exactly 30,000 ms backs off and one millisecond less keeps the short interval.
+`tests/test_timezone_util.cpp`: `America/New_York` at its 2040 transitions (a second either side of 11 March 07:00 UTC
+and 4 November 06:00 UTC) and mid-winter and mid-summer, skipped on a 32-bit `time_t`. Mutation-checked: one-digit keys,
+no leading-zero rule, `<=` at the threshold and `NthWeekdayOfMonth()` computing from the wrong year after 2037 each fail
+exactly the new rows.
+
+#### The glue stream driver reads the first available byte offset without the client's state lock
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; LOW, test harness only.** The chaos
+seeker in `tests/glue/stream_driver.cpp` calls `cl.FirstAvailableLiveByteOffset()`, which walks
+`m_liveTimeshiftStream.segments` and is documented as needing `m_liveStateMutex` held, a private member no outside
+caller can take. A manifest refresh on another thread appends to and prunes that list, so the call is a data race in
+the harness (not in the addon, whose two callers hold the lock). Not run under the glue harness's TSan build. Fix: make
+the method private and give the driver a locked accessor (see the DispatcharrClient tidy entry under "Refactoring and
+optimization").
+
+**Fixed 2026-11-29, as proposed; test harness and a private-member change only.** `FirstAvailableLiveByteOffset()` is
+private (its two callers in `DispatcharrClient.cpp` already hold `m_liveStateMutex`), and the driver calls a new
+`LockedFirstAvailableLiveByteOffset()` that takes the lock. The addon's behaviour is unchanged. ThreadSanitizer found
+nothing to fix in practice: the harness's TSan build reported no race on the old code in `live` (20 s of play with the
+random seeks that make the call) or `live_chaos` (whose seek thread skips the call), nor on the new; the change makes
+the method's documented precondition hold rather than curing an observed race. The glue scenarios pass (CI's ASan set
+by hand on Kodi 22's headers).
+
 #### `recording_edl` 0.2.4's sidecar scrub can delete a new recording's EDL
 
 **Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; unit-testable.** 0.2.4 made

@@ -5571,6 +5571,12 @@ int64_t DispatcharrClient::FirstAvailableLiveByteOffset() const
   return index < stream.segments.size() ? stream.segments[index].byteOffset : 0;
 }
 
+int64_t DispatcharrClient::LockedFirstAvailableLiveByteOffset() const
+{
+  std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
+  return FirstAvailableLiveByteOffset();
+}
+
 int64_t DispatcharrClient::GetLiveTimeshiftStreamBeginMs()
 {
   std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
