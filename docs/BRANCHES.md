@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`90c0c8b`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`0591759`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -308,6 +308,8 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `6852983` | `c1e253e` (`git cherry-pick -x`; by hand: the `src/` comment hunks applied one by one, the `Piers`-only names left out (the recorded-stream registry, `GetRecordedStreamTimes()`, the `Impl` renames, the shared in-progress snapshot), and the Kodi 22 notes in `TIMESHIFT.md` reworded) | The documentation sweep's second-pass fixes |
 | `b960f80` | `eaaa5bc` (by hand, the same entry with `Omega`'s own counts, worded for the branch it was seen on) | The Streamer-role account reported as connected filed |
 | `90c0c8b` | `59f1c73` (by hand, the same entry with `Omega`'s own counts; the plugin is the same file on both) | The timeshift manifest lock held across file reads filed |
+| `9718cbb` | `e4f519f` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md` by hand with `Omega`'s own counts, `PVR_API_MAJOR = 8` in the release gate, the doc-reference baseline regenerated) | The six tooling findings of the 2026-11-28 sweeps fixed |
+| `0591759` | `ab42796` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md` by hand with `Omega`'s own counts; the plugins are the same files on both) | The six plugin findings of the 2026-11-28 sweeps fixed (`timeshift_buffer`, `recording_edl`), the bind-mount scrub case filed |
 
 ## Dependencies that differ by Kodi release
 
