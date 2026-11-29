@@ -33,6 +33,8 @@ docs/CLOSED_ITEMS.md|function|FetchContent_Declare
 docs/CLOSED_ITEMS.md|function|FindLatestPendingTitleForChannel
 docs/CLOSED_ITEMS.md|function|GetAddonProperties
 docs/CLOSED_ITEMS.md|function|GetClientCapabilities
+docs/CLOSED_ITEMS.md|function|GetLocalizedServerString
+docs/CLOSED_ITEMS.md|function|GetLocalizedString
 docs/CLOSED_ITEMS.md|function|GetRecordedStreamTimes
 docs/CLOSED_ITEMS.md|function|GetText
 docs/CLOSED_ITEMS.md|function|GetTimezoneBias
@@ -84,12 +86,16 @@ docs/CLOSED_ITEMS.md|function|check_settings
 docs/CLOSED_ITEMS.md|function|check_user_stream_limits
 docs/CLOSED_ITEMS.md|function|check_zip
 docs/CLOSED_ITEMS.md|function|discover_plugins
+docs/CLOSED_ITEMS.md|function|fill_template
 docs/CLOSED_ITEMS.md|function|gmtime_r
+docs/CLOSED_ITEMS.md|function|kodi_binary_imports
 docs/CLOSED_ITEMS.md|function|library_kind
 docs/CLOSED_ITEMS.md|function|line_version
 docs/CLOSED_ITEMS.md|function|live_manifest_answer
 docs/CLOSED_ITEMS.md|function|log_system_event
 docs/CLOSED_ITEMS.md|function|needs_build
+docs/CLOSED_ITEMS.md|function|passed_pull_request_run
+docs/CLOSED_ITEMS.md|function|plain_http_urls
 docs/CLOSED_ITEMS.md|function|run_action
 docs/CLOSED_ITEMS.md|function|scan_member
 docs/CLOSED_ITEMS.md|function|scan_name
@@ -120,11 +126,8 @@ docs/DISPATCHARR_SOURCE_REVIEW.md|setting|epg_settings
 docs/OPEN_ITEMS.md|function|CreateChannelEpg
 docs/OPEN_ITEMS.md|function|GetWindow
 docs/OPEN_ITEMS.md|function|WaitForUpdateFinish
-docs/OPEN_ITEMS.md|function|_addon_contents
 docs/OPEN_ITEMS.md|function|_dvr_capture_url
 docs/OPEN_ITEMS.md|function|_ghost_timeout_for_client
-docs/OPEN_ITEMS.md|function|fill_template
-docs/OPEN_ITEMS.md|function|passed_pull_request_run
 docs/OPEN_ITEMS.md|function|recordings_queryset_for_user
 docs/OPEN_ITEMS.md|setting|epg_default_days
 docs/OPEN_ITEMS.md|setting|epg_default_prev_days
@@ -171,6 +174,7 @@ docs/RECURRING_RULES.md|function|FindDvrSettingsRow
 docs/RECURRING_RULES.md|function|GetTimezoneBias
 docs/RECURRING_RULES.md|setting|system_settings
 docs/TEST_COVERAGE.md|function|FindLatestPendingTitleForChannel
+docs/TEST_COVERAGE.md|function|GetLocalizedString
 docs/TEST_COVERAGE.md|function|GetTimezoneBias
 docs/TEST_COVERAGE.md|function|IsApiKeyValidFor
 docs/TEST_COVERAGE.md|function|_release

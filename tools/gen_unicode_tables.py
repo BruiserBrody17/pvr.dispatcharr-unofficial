@@ -24,9 +24,11 @@ code points.
 Usage (Linux with glibc only; the output is committed, nothing builds from
 this script):
   python3 tools/gen_unicode_tables.py            # rewrite src/UnicodeTables.inc
+  python3 tools/gen_unicode_tables.py --write    # the same, spelled out
   python3 tools/gen_unicode_tables.py --check    # exit 1 if the committed file is stale
 """
 
+import argparse
 import ctypes
 import ctypes.util
 import sys
@@ -130,10 +132,25 @@ def render(libc):
     return "\n".join(lines)
 
 
-def main():
+def parse_args(argv):
+    # Any argument but --check used to fall through to the rewrite (a `--help` probe rewrote the committed file), so
+    # an unknown one exits 2 with usage, before anything is generated or written.
+    parser = argparse.ArgumentParser(
+        prog="gen_unicode_tables.py",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="exit 1 if the committed file is stale; write nothing")
+    mode.add_argument("--write", action="store_true", help="rewrite the committed file (the default)")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(sys.argv[1:] if argv is None else argv)
     libc = load_libc()
     text = render(libc)
-    if "--check" in sys.argv[1:]:
+    if args.check:
         current = OUTPUT.read_text() if OUTPUT.exists() else ""
         if current != text:
             print(f"gen_unicode_tables: {OUTPUT.name} is stale -- rerun this script", file=sys.stderr)

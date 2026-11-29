@@ -17,7 +17,11 @@ not precise enough for that: the Linux build says `linux` (which an ARM Linux al
 leaves the tag empty (docs/BUILDING.md's CoreELEC section), which Kodi reads as "every platform".
 
 usage: build_kodi_repo.py index --kodi {21,22} --tag TAG --site DIR <addon zip> [...]
-       build_kodi_repo.py repository --site DIR [--site-url URL] [--download-url URL] [--time UNIX]
+       build_kodi_repo.py repository --site DIR [--site-url URL] [--download-url URL] [--allow-http] [--time UNIX]
+
+The repository URLs must be https://: with the index's hashes off, a plain-HTTP index lets anyone on a user's network
+choose the native code Kodi installs. `--allow-http` is for a test server on the local machine only; the release gate
+fails a repository zip that names an http:// URL.
 """
 
 import argparse
@@ -263,10 +267,15 @@ def build_index(site, kodi, tag, zips):
     return sorted(entries), skipped
 
 
-def fill_template(text, site_url, download_url):
+def fill_template(text, site_url, download_url, allow_http=False):
+    # http:// was accepted, so a --site-url left over from a local test built a repository zip whose index, checksum
+    # and datadir were all plain HTTP, and the release gate passed it.
+    scheme = r"https?" if allow_http else r"https"
     for url in (site_url, download_url):
-        if not re.fullmatch(r"https?://[^\s\"'<>&]+/", url):
-            raise RepoError("%r is not an http(s) URL ending in /" % url)
+        if not re.fullmatch(scheme + r"://[^\s\"'<>&]+/", url):
+            if allow_http:
+                raise RepoError("%r is not an http(s) URL ending in /" % url)
+            raise RepoError("%r is not an https URL ending in / (--allow-http takes http:// for a local test)" % url)
     text = text.replace("@SITE_URL@", site_url).replace("@DOWNLOAD_URL@", download_url)
     left = re.findall(r"@[A-Z_]+@", text)
     if left:
@@ -333,10 +342,10 @@ README</a>.</p>
 """
 
 
-def build_repository(site, site_url, download_url, stamp):
+def build_repository(site, site_url, download_url, stamp, allow_http=False):
     site = Path(site)
     template = (REPOSITORY_SOURCE / "addon.xml.in").read_text(encoding="utf-8")
-    addon_xml = fill_template(template, site_url, download_url)
+    addon_xml = fill_template(template, site_url, download_url, allow_http)
     root = ET.fromstring(addon_xml.encode("utf-8"))
     version = root.get("version")
     members = {REPOSITORY_ID + "/": b"", REPOSITORY_ID + "/addon.xml": addon_xml.encode("utf-8")}
@@ -373,6 +382,7 @@ def main(argv):
     rep.add_argument("--site", required=True)
     rep.add_argument("--site-url", default=SITE_URL)
     rep.add_argument("--download-url", default=DOWNLOAD_URL)
+    rep.add_argument("--allow-http", action="store_true", help="accept http:// URLs (a local test server only)")
     rep.add_argument("--time", type=int, help="zip entry time (default: the source's last commit)")
     args = parser.parse_args(argv[1:])
     try:
@@ -383,7 +393,8 @@ def main(argv):
             print("kodi%s: %s %s for %s" % (args.kodi, ADDON_ID, args.tag, ", ".join(platforms)))
         else:
             stamp = args.time if args.time is not None else source_time()
-            print("wrote %s" % build_repository(args.site, args.site_url, args.download_url, stamp))
+            zip_name = build_repository(args.site, args.site_url, args.download_url, stamp, args.allow_http)
+            print("wrote %s" % zip_name)
     except (RepoError, ET.ParseError, zipfile.BadZipFile, OSError, subprocess.CalledProcessError) as e:
         print("error: %s" % e, file=sys.stderr)
         return 1

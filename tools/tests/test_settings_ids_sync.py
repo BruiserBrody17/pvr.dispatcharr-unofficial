@@ -9,7 +9,10 @@ which covers the one dropdown; this covers the rest).
   reference settings included: the addon writes them), so a renamed or removed
   setting can't linger in the dialog doing nothing.
 - Every label/help id settings.xml uses, on a category, a setting or an option,
-  has a strings.po entry, or Kodi shows the bare number.
+  has a strings.po entry, or Kodi shows the bare number; and every strings.po
+  entry is one settings.xml uses, so a label left behind by a removed setting
+  is found. That direction holds only while src/ shows no localized string
+  of its own, which is checked too.
 Reads this repo's real files on purpose: the real triple is what is checked.
 """
 
@@ -89,3 +92,20 @@ def test_every_label_and_help_id_has_a_strings_po_entry():
 def test_strings_po_ids_are_unique():
     ids = re.findall(r'^msgctxt "#(\d+)"', STRINGS_PO.read_text(encoding="utf-8"), re.MULTILINE)
     assert len(ids) == len(set(ids)), "duplicate msgctxt ids in strings.po"
+
+
+# The 2026-11-28 refactoring sweep checked the reverse direction by hand (109 defined, 109 used).
+def test_every_strings_po_entry_is_used_by_settings_xml():
+    unused = _po_ids() - _xml_label_ids()
+    assert not unused, f"strings.po entries no settings.xml label/help uses: {sorted(unused)}"
+
+
+def test_src_shows_no_localized_string_of_its_own():
+    # If this fails, src/ has started using strings.po ids itself: add them to the reverse check above rather than
+    # deleting the check.
+    users = [
+        path.name
+        for path in sorted(SRC_DIR.glob("*.cpp")) + sorted(SRC_DIR.glob("*.h"))
+        if re.search(r"\bGetLocalizedString\s*\(|\bGetLocalizedServerString\s*\(", path.read_text(encoding="utf-8"))
+    ]
+    assert not users, f"src/ reads localized strings in {users}; extend test_every_strings_po_entry_is_used..."

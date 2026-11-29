@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**47 open, 472 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**41 open, 478 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -17,16 +17,19 @@ confirmed. The open ones came from:
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Fourteen from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
-  addon or plugins): thirteen proposals and one data race in the glue harness's driver.
-- Ten from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
+- Thirteen from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
+  addon or plugins): twelve proposals and one data race in the glue harness's driver; its two missing drift guards
+  were added on 2026-11-29.
+- Seven from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
   every finding checked against the code before it was filed, all LOW; its PVR and Kodi 22 warm-up findings are `Piers`
-  only, and the HEAD change is filed here as the missing 0.34 notes).
-- Eleven from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
-  0.34.1's source, every finding checked against the code before it was filed, all LOW).
-- Two from the 2026-11-29 documentation sweep, neither a documentation finding (those were all fixed the same day): a
-  tooling hazard a reviewer ran into, and a lock in `timeshift_buffer` that its follow-up on Dispatcharr 0.34's workers
-  found held across file reads.
+  only, and the HEAD change is filed here as the missing 0.34 notes); its three tooling findings (the glue CI script's
+  verdict, the release gate's Kodi and resources check, the CI skip's pull-request check) were fixed on 2026-11-29.
+- Ten from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
+  0.34.1's source, every finding checked against the code before it was filed, all LOW); its plain-HTTP repository
+  URLs were refused on 2026-11-29.
+- One from the 2026-11-29 documentation sweep, not a documentation finding (those were all fixed the same day): a lock
+  in `timeshift_buffer` that its follow-up on Dispatcharr 0.34's workers found held across file reads. The tooling
+  hazard a reviewer ran into (`gen_unicode_tables.py` rewriting on any argument) was fixed on 2026-11-29.
 - One from the 2026-11-29 live check of a Streamer-role account: the addon reports it connected and shows nothing.
 
 Nothing is left from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s
@@ -53,12 +56,12 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Open: Fix known, not yet done | 14 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 1 |
-| Open: Release, CI and manual testing | 3 |
+| Open: Release, CI and manual testing | 2 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 7 |
 | Open: Known gaps, deliberately deferred | 2 |
-| Open: Tooling (tools/) | 4 |
-| Open: Refactoring and optimization | 14 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 416 |
+| Open: Tooling (tools/) | 0 |
+| Open: Refactoring and optimization | 13 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 422 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -347,17 +350,6 @@ it is a coordinated plugin and addon change, verified live) or keep the query st
 
 ### Release, CI and manual testing
 
-#### The glue CI script reports "all glue scenarios passed" when a scenario left no result
-
-**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; CI logic, a pytest with a stub `run.sh` could pin
-it.** `tests/glue/ci.sh` counts `FAIL` lines in the result files that exist and never compares their number with the
-scenarios started, and `RES=$(mktemp -d)` is unchecked. A scenario whose background shell dies before its `mv` (killed,
-or a full temp directory) leaves no file: the script exits 0, and `show_finished` stops printing at the gap, so later
-results, FAIL details included, are never shown. If `mktemp` fails, every write goes to `/N.tmp` and the script exits 0
-whatever failed. Confirmed on a copy with a stub `run.sh`: one shell killed gave exit 0 with 47 of 120 results printed;
-a missing `TMPDIR` with every scenario failing gave exit 0. Fix: `RES=$(mktemp -d) || exit 1`; after `wait`, fail unless
-the number of result files equals the number started, and print every result that exists.
-
 #### The Kodi repository checks nothing per zip, so its index alone decides what Kodi installs
 
 **Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; the tool side is unit-testable, Kodi's behaviour is live-only.** All three `<dir>`
@@ -534,54 +526,7 @@ handling in `OnAddonSettingChanged()` are the work. Not started.
 
 ### Tooling (tools/)
 
-#### The release gate does not check which Kodi an addon zip was built against, or its resource files
-
-**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; unit-testable.** `check_release_zip.py`'s
-`_addon_contents()` checks only the id, version and library kind of each addon zip. A hand-built zip (macOS, either
-Android ABI, CoreELEC) built against the other Kodi line (Kodi 22's PVR API 9.x) passes, which `build_kodi_repo.py`
-catches only after the assets are published, and so does one built against a Kodi tree other than the pinned commit; and
-so does one whose `resources/settings.xml` or `strings.po` differs from the tag's (a dirty tree, or the export-the-tag
-step skipped), while the plugin zips are held to the tag's tree byte for byte. Confirmed with a probe over a full
-eight-zip test set built with the repo's own test helpers. A check is feasible: on the `0.14.5-Piers` zips all six addon
-zips declare the same four `kodi.binary.*` versions, and the resource files match the tag's in five and differ only by
-CRLF in the Windows zip. Fix: with `--expect-release`, require all six addon zips to declare identical `kodi.binary.*`
-imports and the branch's PVR major, and compare each file under `pvr.dispatcharr-unofficial/resources/` with the tag's
-after folding CRLF.
-
-#### The CI skip for a commit that passed a pull-request run accepts any pull request's run
-
-**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; hardening, unit-testable; from reading the
-code.** `passed_pull_request_run()` in `tools/ci_build_needed.py` skips a branch push when any successful pull-request
-run of the same commit exists, on the premise that it diffed the same base. That holds only when the pull request
-targeted the pushed branch and ran every job. A fork's pull request skips `build-windows` by design and still concludes
-success, so fast-forwarding its head onto the branch would leave Windows unbuilt until the tag (the hazard `CLAUDE.md`
-names for `[skip ci]`); a pull request based on another feature branch diffed only the top of the stack, possibly docs
-only. Neither happens in today's workflow (a fork's pull request is squashed to a new commit, and there are no stacked
-pull requests). Fix: also require the run's pull request to target the pushed branch and come from this repository
-(`pull_requests[].base.ref` and the head repository, where the forge returns them), and otherwise not skip.
-
-#### `build_kodi_repo.py` and the release gate accept plain-HTTP repository URLs
-
-**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable.** `fill_template()` accepts `https?://` for the site and download URLs,
-and `check_release_zip.py` does not look at the repository addon's URLs, so a `--site-url http://...` left over from a
-local test produces a repository zip whose index, checksum and datadir are plain HTTP, and the gate passes it. With
-hashes off (the Kodi repository entry under "Release, CI and manual testing") a MITM on a user's network could then
-install native code; Kodi only logs a warning. Confirmed: built with `http://` site and download URLs on
-`example.invalid`, the zip's `addon.xml` held 11 plain-HTTP URLs and the gate printed "1 zip(s) clean". Fix: require
-`https://` in `fill_template()` unless an explicit flag for local tests is passed, and have the gate fail a repository
-zip that names an `http://` URL.
-
-#### `gen_unicode_tables.py` rewrites the committed tables when given any argument but `--check`
-
-**Opened 2026-11-29, from the 2026-11-29 documentation sweep; LOW; unit-testable.** `main()` looks only for
-`--check` in `sys.argv[1:]` and otherwise regenerates `src/UnicodeTables.inc`, so `--help`, a mistyped `--chek` or any
-other argument rewrites a committed source file instead of printing usage or refusing. Found when a reviewer ran
-`python3 tools/gen_unicode_tables.py --help` as a help probe: on this workspace's glibc the output was byte-identical,
-so only the file's mtime changed, but on a machine whose glibc has different Unicode data it would silently replace the
-tables (no message says the file changed). Fix: parse arguments with `argparse` (`--check`, and `--write` or no
-argument for the rewrite), so an unknown argument exits 2 with usage and `--help` prints the docstring's usage; a
-`tools/tests/` test can pin that `--help` and an unknown flag leave the output path untouched (point `OUTPUT` at a
-temporary file).
+None open.
 
 ### Refactoring and optimization
 
@@ -695,16 +640,6 @@ devices.
 - `tools/build_kodi_repo.py`'s `asset_platform`: no caller anywhere.
 
 About 60 lines of source and 25 of tests.
-
-#### Two drift guards are missing from the cross-file checks
-
-**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; tests only.**
-`test_settings_ids_sync.py` checks that every `settings.xml` label has a `strings.po` entry, but not the reverse; both
-sweeps checked for unused ids by hand (109 defined, 109 used today; `src/` uses no localized string ids, which the test
-should say). `test_version_sync.py` pins each plugin's `plugin.json` `version` to its `Plugin` class, but not `name`,
-`description`, `author` or `help_url`, which are duplicated by hand and match today; `plugin.json` is the import preview
-a user sees before trusting the plugin. Read the class body with `ast.literal_eval`, as the version check avoids
-importing the plugin.
 
 #### The live open probes the file server it has just heard from
 

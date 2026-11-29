@@ -423,14 +423,34 @@ def test_main_prints_every_output_and_builds_everything_when_unclear(args, expec
 _SHA = "c" * 40
 
 
+def _pr(base_ref="Omega", head_repo_id=1, base_repo_id=1):
+    # The shape both forges give a run's pull_requests (checked against the primary forge's runs API on 2026-11-29).
+    return {
+        "id": 7,
+        "number": 7,
+        "head": {"ref": "a-branch", "sha": _SHA, "repo": {"id": head_repo_id, "name": "r"}},
+        "base": {"ref": base_ref, "sha": "b" * 40, "repo": {"id": base_repo_id, "name": "r"}},
+    }
+
+
 def _run(**overrides):
-    run = {"head_sha": _SHA, "event": "pull_request", "status": "completed", "conclusion": "success"}
+    run = {
+        "head_sha": _SHA,
+        "event": "pull_request",
+        "status": "completed",
+        "conclusion": "success",
+        "pull_requests": [_pr()],
+    }
     run.update(overrides)
     return run
 
 
 def test_a_passed_pull_request_run_of_the_commit_counts():
-    assert gate.passed_pull_request_run([_run()], _SHA)
+    assert gate.passed_pull_request_run([_run()], _SHA, "Omega")
+
+
+def test_a_run_counts_when_any_of_its_pull_requests_targets_the_branch():
+    assert gate.passed_pull_request_run([_run(pull_requests=[_pr(base_ref="Piers"), _pr()])], _SHA, "Omega")
 
 
 @pytest.mark.parametrize(
@@ -444,14 +464,30 @@ def test_a_passed_pull_request_run_of_the_commit_counts():
         _run(conclusion="cancelled"),
         _run(conclusion="skipped"),
         "not a run",
+        # The 2026-11-28 sweep's finding: any pull request's run counted. One into another branch (a stacked pull
+        # request diffed only the top of the stack) or from a fork (build-windows skipped) does not stand in for the
+        # push run, and neither does a run that does not say which pull request it was.
+        _run(pull_requests=[_pr(base_ref="Piers")]),
+        _run(pull_requests=[_pr(base_ref="refs/heads/Omega")]),
+        _run(pull_requests=[_pr(head_repo_id=2)]),
+        _run(pull_requests=[_pr(head_repo_id=None, base_repo_id=None)]),
+        _run(pull_requests=[]),  # GitHub's answer for a fork's pull request
+        _run(pull_requests=None),
+        _run(pull_requests=[{"base": {"ref": "Omega"}}]),
+        _run(pull_requests=["not a pull request"]),
+        {k: v for k, v in _run().items() if k != "pull_requests"},
     ],
 )
 def test_any_other_run_does_not(run):
-    assert not gate.passed_pull_request_run([run], _SHA)
+    assert not gate.passed_pull_request_run([run], _SHA, "Omega")
 
 
 def test_no_runs_do_not():
-    assert not gate.passed_pull_request_run([], _SHA)
+    assert not gate.passed_pull_request_run([], _SHA, "Omega")
+
+
+def test_a_push_to_another_branch_is_not_already_tested():
+    assert not gate.already_tested("push", "refs/heads/Piers", _SHA, _env(), lambda *args: [_run()])
 
 
 def _env(**overrides):

@@ -6,8 +6,9 @@ A push that touches only docs, packaging, the changelog or tools that no build s
 produce or test, and the Windows leg is the slowest. Lint and unit-tests-python still run on every push: the
 cross-file checks under tools/tests (version sync, doc citations, pins) catch a "docs only" commit that was not.
 
-A push to a branch whose head commit already passed a pull-request run says false for every group: a port is
-fast-forwarded onto its branch after its pull request's run, and the push run would test the same commit again. It asks
+A push to a branch whose head commit already passed a run of a pull request into that branch, from this repository,
+says false for every group: a port is fast-forwarded onto its branch after its pull request's run, and the push run
+would test the same commit again. It asks
 the forge's API (CI_API_URL, CI_REPOSITORY and CI_TOKEN from the environment); any doubt there (no token, an HTTP
 error, a reply it cannot read) leaves the answer to the path lists.
 
@@ -94,17 +95,42 @@ def decide(event, ref, base, head, relevant, run_git=None):
     return True if files is None else needs(relevant, files)
 
 
-def passed_pull_request_run(runs, sha):
-    """True when one of `runs` (the runs API's `workflow_runs`) is a finished, successful pull-request run of `sha`.
+def _same_repository_pull_request_into(pull_requests, branch):
+    """True when one of a run's `pull_requests` targets `branch` from a branch of the same repository.
 
-    Only a pull-request run counts: it diffed the same base the fast-forward push does (the push can only
-    fast-forward when its branch has not moved past the pull request's base), so its path decisions were the same."""
+    A fork's pull request skips build-windows by design and still concludes success, and one based on another feature
+    branch diffed only the top of the stack, so neither stands in for the push run. Both forges list
+    `pull_requests[].base.ref` and `.head.repo.id`/`.base.repo.id` (GitHub leaves the list empty for a fork's pull
+    request); a run without them does not count."""
+    if not isinstance(pull_requests, list):
+        return False
+    for pr in pull_requests:
+        if not isinstance(pr, dict):
+            continue
+        base, head = pr.get("base"), pr.get("head")
+        if not (isinstance(base, dict) and isinstance(head, dict)) or base.get("ref") != branch:
+            continue
+        base_repo, head_repo = base.get("repo"), head.get("repo")
+        if isinstance(base_repo, dict) and isinstance(head_repo, dict):
+            base_id, head_id = base_repo.get("id"), head_repo.get("id")
+            if base_id is not None and base_id == head_id:
+                return True
+    return False
+
+
+def passed_pull_request_run(runs, sha, branch):
+    """True when one of `runs` (the runs API's `workflow_runs`) is a finished, successful run of `sha` for a pull
+    request into `branch` from this repository.
+
+    Only such a run counts: it diffed the same base the fast-forward push does (the push can only fast-forward when
+    its branch has not moved past the pull request's base) and ran every job, so its decisions were the same."""
     return any(
         isinstance(run, dict)
         and run.get("head_sha") == sha
         and run.get("event") == "pull_request"
         and run.get("status") == "completed"
         and run.get("conclusion") == "success"
+        and _same_repository_pull_request_into(run.get("pull_requests"), branch)
         for run in runs
     )
 
@@ -135,7 +161,7 @@ def already_tested(event, ref, head, environ, fetch=None):
     if event != "push" or not ref.startswith("refs/heads/"):
         return False
     runs = (fetch or fetch_runs)(environ.get("CI_API_URL"), environ.get("CI_REPOSITORY"), head, environ.get("CI_TOKEN"))
-    return runs is not None and passed_pull_request_run(runs, head)
+    return runs is not None and passed_pull_request_run(runs, head, ref[len("refs/heads/") :])
 
 
 def _git(args):

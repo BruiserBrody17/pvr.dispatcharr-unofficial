@@ -457,6 +457,36 @@ def test_template_urls_are_checked(tmp_path):
     for bad in ("https://example.invalid/no-slash", "ftp://example.invalid/", "https://exa mple.invalid/"):
         with pytest.raises(repo.RepoError):
             _build_repository(tmp_path, site_url=bad)
+        with pytest.raises(repo.RepoError):
+            _build_repository(tmp_path, site_url=bad, allow_http=True)
+
+
+# The 2026-11-28 security sweep's finding: an http:// site and download URL built a repository zip with 11 plain-HTTP
+# URLs in its addon.xml, and the gate printed "1 zip(s) clean". The index is read with hashes off, so a man in the
+# middle could choose the native code Kodi installs.
+@pytest.mark.parametrize("field", ["site_url", "download_url"])
+def test_a_plain_http_url_is_refused_without_the_local_test_flag(tmp_path, field):
+    with pytest.raises(repo.RepoError, match="--allow-http"):
+        _build_repository(tmp_path / "site", **{field: "http://example.invalid/"})
+    assert not (tmp_path / "site").exists()
+
+
+def test_the_release_gate_fails_a_repository_zip_built_for_a_local_test(tmp_path):
+    name = _build_repository(
+        tmp_path, site_url="http://example.invalid/", download_url="http://example.invalid/dl/", allow_http=True
+    )
+    problems = gate.check_zip(str(tmp_path / name), [])
+    assert len(problems) == 1, problems
+    assert "plain-HTTP URL(s)" in problems[0] and "http://example.invalid/" in problems[0]
+
+
+def test_the_command_line_refuses_http_unless_told(tmp_path, capsys):
+    site = tmp_path / "site"
+    argv = ["build_kodi_repo.py", "repository", "--site", str(site), "--time", "1791348050"]
+    argv += ["--site-url", "http://example.invalid/"]
+    assert repo.main(argv) == 1
+    assert "--allow-http" in capsys.readouterr().err
+    assert repo.main(argv + ["--allow-http"]) == 0
 
 
 # The real repository addon.xml.in against the Kodi versions it has to tell apart.
