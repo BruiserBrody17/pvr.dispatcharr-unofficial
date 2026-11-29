@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`ff01800`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`b960f80`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -305,6 +305,8 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `ea2b540` | `c7539db` (by hand, the same entries applied with `Omega`'s own counts; all eleven apply, the code they cite being the same on both branches) | The 2026-11-28 security audit sweep filed |
 | `384a588` | `50f1b5d` (`git cherry-pick -x`, conflicts resolved by hand; the `Piers`-only parts left out or reworded: the Kodi 22 warm-up note, the `Piers` CoreELEC/Android build blocks, `padding_ctor`'s eighth mode and the `held_writes` paragraph, the `StreamWarmUp`/`RecordedStreamRegistry` index entries) | The 2026-11-29 documentation sweep's fixes |
 | `ff01800` | `e94a198` (by hand, the same entry with `Omega`'s own counts) | The Unicode table generator's argument hazard filed |
+| `6852983` | `c1e253e` (`git cherry-pick -x`; by hand: the `src/` comment hunks applied one by one, the `Piers`-only names left out (the recorded-stream registry, `GetRecordedStreamTimes()`, the `Impl` renames, the shared in-progress snapshot), and the Kodi 22 notes in `TIMESHIFT.md` reworded) | The documentation sweep's second-pass fixes |
+| `b960f80` | `eaaa5bc` (by hand, the same entry with `Omega`'s own counts, worded for the branch it was seen on) | The Streamer-role account reported as connected filed |
 
 ## Dependencies that differ by Kodi release
 
