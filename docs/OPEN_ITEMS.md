@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**32 open, 488 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**33 open, 488 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -34,6 +34,8 @@ confirmed. The open ones came from:
   hazard a reviewer ran into (`gen_unicode_tables.py` rewriting on any argument) was fixed on 2026-11-29.
 - One from the 2026-11-29 live check of a Streamer-role account: the addon reports it connected and shows nothing.
 - One from the 2026-11-29 review of the `recording_edl` scrub's descriptor walk: a bind mount of the recordings root.
+- One from the `0.14.6-Piers` tag's CI run on 2026-11-29: a fixed wall-clock bound in two series-rule tests that a
+  sanitizer build on a busy runner can miss.
 
 Nothing is left from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s
 code (its entries all fixed and ported here by 2026-11-26, and its one lead, the file server's HTTP/1.0, closed without
@@ -59,7 +61,7 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Open: Fix known, not yet done | 5 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 1 |
-| Open: Release, CI and manual testing | 2 |
+| Open: Release, CI and manual testing | 3 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 7 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
@@ -255,6 +257,20 @@ Actions honours a workflow `permissions:` block depends on its version; if it do
 gets as `CI_TOKEN` is write-capable for runs of this repository's own branches. The exposure is small (that step runs
 only standard-library Python and git, and every checkout sets `persist-credentials: false`), but worth one look at the
 token's real scope, for example by having a throwaway branch's run try a harmless write with it.
+
+#### Two series-rule speed tests use a fixed 2-second wall-clock bound that a sanitizer build on a busy runner can miss
+
+**Opened 2026-11-29, from the `0.14.6-Piers` tag's CI run; a test-only change.** "MatchSeriesText searches for a
+repeated term once" (`tests/test_series_rule_text_match.cpp`) failed `unit-tests-sanitized` once on that run: 2.86 s
+against its `std::chrono::seconds(2)` bound, under ASan/UBSan, while both branch pushes and the other tag's run shared
+the runner. The same commit passed the job on its branch run, the job's re-run passed, and every other job on both tags
+was green, so nothing in the code is slow; the bound is just tight for an instrumented build under load, and a release
+is the moment several runs overlap. The near-bound `AND` chain test in the same file has the same 2-second check. Both
+guard against a complexity regression (the repeated term took 5.7 s at `-O2` for 1 MB before its fix), so a much wider
+bound under a sanitizer still catches it. Fix: scale the bound when the build is instrumented (`__SANITIZE_ADDRESS__`,
+or `__has_feature(address_sanitizer)` on Clang), or count the matcher's work instead of timing it, which removes the
+wall clock altogether. `tests/test_socket_wait.cpp`'s 1-second check is a hang guard on a call that should return at
+once, not a speed bound, and is not affected.
 
 ### Upstream (Dispatcharr) or documentation accuracy
 
