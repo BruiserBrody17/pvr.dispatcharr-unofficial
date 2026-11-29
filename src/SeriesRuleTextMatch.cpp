@@ -176,6 +176,11 @@ public:
     return m_overBudget;
   }
 
+  std::size_t Work() const
+  {
+    return m_work;
+  }
+
   Condition ParseExpression(const std::string& rawExpression)
   {
     const std::string expression = StripUnicodeWhitespace(rawExpression);
@@ -421,6 +426,14 @@ SeriesTextMatch MatchSeriesText(SeriesTextMode mode, const std::string& query, c
 
 SeriesTextMatch MatchFoldedSeriesText(SeriesTextMode mode, const std::string& query, const std::string& foldedText)
 {
+  std::size_t work = 0;
+  return MatchFoldedSeriesText(mode, query, foldedText, work);
+}
+
+SeriesTextMatch MatchFoldedSeriesText(SeriesTextMode mode, const std::string& query, const std::string& foldedText,
+                                      std::size_t& work)
+{
+  work = 0;
   const std::string stripped = StripUnicodeWhitespace(query);
   if (stripped.empty())
     return SeriesTextMatch::kMatches;
@@ -457,6 +470,7 @@ SeriesTextMatch MatchFoldedSeriesText(SeriesTextMode mode, const std::string& qu
     return SeriesTextMatch::kUnsupported;
   TextQuery textQuery(phrases, foldedText, mode == SeriesTextMode::kSearch);
   const Condition condition = textQuery.ParseExpression(processed);
+  work = textQuery.Work();
   if (textQuery.OverBudget())
     return SeriesTextMatch::kUnsupported;
   // An expression that is empty all the way down filters nothing.
