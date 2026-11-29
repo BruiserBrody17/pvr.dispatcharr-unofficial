@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**46 open, 472 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**47 open, 472 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -24,8 +24,9 @@ confirmed. The open ones came from:
   only, and the HEAD change is filed here as the missing 0.34 notes).
 - Eleven from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
   0.34.1's source, every finding checked against the code before it was filed, all LOW).
-- One from the 2026-11-29 documentation sweep: a tooling hazard a reviewer ran into, not a documentation finding (its
-  documentation findings were all fixed the same day).
+- Two from the 2026-11-29 documentation sweep, neither a documentation finding (those were all fixed the same day): a
+  tooling hazard a reviewer ran into, and a lock in `timeshift_buffer` that its follow-up on Dispatcharr 0.34's workers
+  found held across file reads.
 - One from the 2026-11-29 live check of a Streamer-role account: the addon reports it connected and shows nothing.
 
 Nothing is left from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s
@@ -44,7 +45,7 @@ source and checked against `Omega`'s code (all fourteen findings held here, all 
 findings, the three `timeshift_buffer` findings, the EDL fetch's timeout, the series-rule parser and the glue fake on
 2026-11-23, the two DVR padding findings on 2026-11-24). The CI speed sweeps of 2026-11-27 and 2026-11-28 left nothing open
 either, nor did the 2026-11-29 documentation sweep, made on `Piers` and checked against `Omega`'s docs (six read-only reviews by
-area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the tooling item it filed.
+area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two non-documentation items it filed.
 
 | Section | Entries |
 |---|---|
@@ -56,7 +57,7 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the toolin
 | Open: Upstream (Dispatcharr) or documentation accuracy | 7 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 4 |
-| Open: Refactoring and optimization | 13 |
+| Open: Refactoring and optimization | 14 |
 | Closed (in CLOSED_ITEMS.md): Fixed | 416 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
@@ -756,6 +757,25 @@ About 25 lines; no speed change.
 one poll behind `PTSEnd`, and a stream closing between the calls gives a real anchor with zero begin and end and
 `NO_ERROR`. One `GetLiveTimeshiftStreamTimes` call that polls once and fills all three under one lock, like
 `Piers`' recorded-stream times lookup. No symptom found; needs a Server-side seek-bar live check.
+
+#### `timeshift_buffer` reads the playlist and stats segments while holding the one manifest lock
+
+**Opened 2026-11-29, from the 2026-11-29 documentation sweep's follow-up on Dispatcharr 0.34's workers; optimization,
+not measured on 0.34; unit-testable.** `_get_live_manifest()` holds the process-wide `_manifest_cache_lock` for its
+whole cache check and, on a miss, for the rebuild: it reads `live.m3u8` (`_listed_segments()`) and `stat()`s every
+listed segment it has no size for yet, which on a cold rebuild is every one, up to `_MAX_VISIBLE_SEGMENTS` (7,200).
+The lock is one per process and shared by every channel, so a cold rebuild for one channel holds up every other
+manifest request in that process: the file server's manifest route (`_serve_manifest()`) on its own threads and the
+`get_live_manifest` action, both through `_answer_live_manifest_poll()`. Moving the sweep out of the lock would not
+have helped on Dispatcharr 0.33 and earlier, where a gevent greenlet's `stat()` held the whole worker anyway (the
+comment above `_MAX_VISIBLE_SEGMENTS`). On 0.34 a plugin action runs in a Celery prefork process with no gevent patching (confirmed live
+2026-11-29 with a throwaway probe plugin on 0.34.1), so the file server's threads are real OS threads and only the lock
+makes them wait. Measured before the cap on 0.33: a worker's first manifest of 43,200 segments took 3.2 s on local disk
+(0.6 s cached); 7,200 cached took 0.2 s. The cap keeps it short, so this matters only with several channels buffering
+at once on slow storage. Fix: take the cached entry under the lock, do the playlist read and the `stat()`s outside it,
+and store the result under the lock again only if the cache entry has not moved on in between (compare the playlist
+`mtime`/size and `instance_token` once more); or a lock per channel. A pytest can pin it by making `Path.stat` block on
+an event for one channel and checking that a second channel's manifest still answers.
 
 #### Small leftovers to fold into a later change, not worth a change alone
 
