@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`a7f9516`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`228424b`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -315,6 +315,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `27b1eec`, `4618d5d` | not ported: `Piers` release line | `0.14.6` and its CoreELEC checksum; `Omega` has its own `0.13.6` (`6eb95e8`, `8674641`). |
 | `11b4b7a` | `11d8e9d` (`git cherry-pick -x`; `OPEN_ITEMS.md` by hand with `Omega`'s own counts) | The series-rule speed tests' tight wall-clock bound filed as an open item |
 | `a7f9516` | `ae8646c` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md` by hand with `Omega`'s own counts; fast-forwarded) | The series-rule repeated-term test pinned by the matcher's work instead of a time bound |
+| `228424b` | not ported: `Piers` only | The settings re-delivery write skipped once the instance is being destroyed; `Omega`'s re-delivery task makes no request between its wait and its write, so a destroy cannot land there. |
 
 ## Dependencies that differ by Kodi release
 
