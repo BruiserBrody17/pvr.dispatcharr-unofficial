@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`11b4b7a`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`4618d5d`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -312,7 +312,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `0591759` | `ab42796` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md` by hand with `Omega`'s own counts; the plugins are the same files on both) | The six plugin findings of the 2026-11-28 sweeps fixed (`timeshift_buffer`, `recording_edl`), the bind-mount scrub case filed |
 | `66daa43` | `2220f14` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md` by hand with `Omega`'s own counts) | The four untested helper behaviours pinned, and the glue driver's first-available-offset read locked |
 | `364613c` | `e7a4ad9` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md` by hand with `Omega`'s own counts, the CHANGELOG's Kodi 22 crash line left out) | Guide icons kept only as `http(s)` addresses, and the API key setting masked |
-| `27b1eec` | not ported: `Piers` release line | `0.14.6`; `Omega` has its own `0.13.6` (`6eb95e8`). |
+| `27b1eec`, `4618d5d` | not ported: `Piers` release line | `0.14.6` and its CoreELEC checksum; `Omega` has its own `0.13.6` (`6eb95e8`, `8674641`). |
 | `11b4b7a` | `11d8e9d` (`git cherry-pick -x`; `OPEN_ITEMS.md` by hand with `Omega`'s own counts) | The series-rule speed tests' tight wall-clock bound filed as an open item |
 
 ## Dependencies that differ by Kodi release
