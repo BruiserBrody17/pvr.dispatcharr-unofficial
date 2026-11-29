@@ -147,12 +147,14 @@ std::string GenerateViewerId()
   return std::string(buf);
 }
 
-// Backs DispatcharrClient::m_curlShareState. A CURLSH connection/DNS/
-// TLS-session cache shared across every easy handle this client creates,
-// so short-lived per-call handles (Request(), the recording-stream probe)
-// still get keep-alive/connection reuse -- unlike ReadRecordingStream's
-// single reused CURL*, a lone shared easy handle isn't safe here since
-// Kodi's PVR API can call into this client from multiple threads at once.
+// Backs DispatcharrClient::m_curlShareState and m_probeCurlShareState. A
+// CURLSH DNS and TLS-session cache shared across every easy handle this
+// client creates, so short-lived per-call handles (Request(), the
+// recording-stream probe) skip repeat lookups and TLS handshakes; the
+// connection cache is not shared (see the constructor), so each such call
+// still opens its own connection. Unlike ReadRecordingStream's single reused
+// CURL*, a lone shared easy handle isn't safe here since Kodi's PVR API can
+// call into this client from multiple threads at once.
 // libcurl doesn't lock a share object internally; these mutexes back the
 // lock/unlock callbacks below, which is the standard, documented pattern
 // for using one across threads (CURLSHOPT_LOCKFUNC/UNLOCKFUNC).
@@ -610,8 +612,9 @@ void DispatcharrClient::StoreTokens(std::string accessToken, const std::string* 
   m_accessToken = std::move(accessToken);
   if (refreshToken)
     m_refreshToken = *refreshToken;
-  // SimpleJWT's default access-token lifetime is short (often 5 minutes);
-  // we don't decode the JWT to read its real `exp`, we just re-authenticate
+  // Dispatcharr 0.34.1 sets ACCESS_TOKEN_LIFETIME to 30 minutes (SimpleJWT's
+  // own default is 5), so the 4-minute hint below is deliberately
+  // conservative; we don't decode the JWT to read its real `exp`, we just re-authenticate
   // reactively on the next 401 (see Request()). This timestamp is kept only
   // as an optimisation hint, not a hard guarantee.
   m_accessTokenExpiry = std::chrono::steady_clock::now() + std::chrono::minutes(4);
@@ -736,8 +739,8 @@ bool DispatcharrClient::EnsureAuthenticated(std::string& error, long timeoutMsOv
   // Login() (fixed 2026-09-27, a 47th-pass audit, fixing a real,
   // confirmed gap the 46th-pass fix above itself left open, found via a
   // project-wide review, not itself independently reproduced): a refresh
-  // token, once obtained, is never cleared on a failed refresh (see
-  // RefreshAccessToken()'s own comment below), so once this addon has
+  // token, once obtained, was then never cleared on a failed refresh (a
+  // rejected one is cleared now, see kRejected below), so once this addon had
   // logged in successfully even once, every later EnsureAuthenticated()
   // call tried RefreshAccessToken() -- which held the same auth mutex
   // for its own full blocking HTTP call -- completely bypassing both
@@ -1198,10 +1201,10 @@ bool DispatcharrClient::CallTimeshiftPluginAction(const std::string& action, con
   // token_urlsafe()'s output (Python's secrets module) is already
   // URL-safe base64 ([A-Za-z0-9_-], no padding), so it's safe to append
   // to a query string directly with no escaping needed. Stored on
-  // m_liveTimeshiftStream so ReadLiveTimeshiftStream()'s later segment
-  // fetches (against segmentBaseUrl, built separately by
-  // RefreshLiveManifest() from a different action's response) can reuse
-  // it without needing every action's response to carry it.
+  // m_liveTimeshiftStream so the read path's later segment fetches
+  // (against segmentBaseUrl, set just below from this answer on
+  // timeshift_buffer 0.8.19 and later, otherwise by RefreshLiveManifest())
+  // can reuse it without needing every action's response to carry it.
   std::string accessToken = FieldOr<std::string>(result, "access_token", "");
   // timeshift_buffer 0.8.19 and later name the manifest route in this answer too, so the cold start's polls ("not
   // ready" until the first segment closes) go to the file server instead of through Dispatcharr's task queue, where
@@ -1267,8 +1270,9 @@ bool DispatcharrClient::StartTimeshiftBuffer(const std::string& channelUuid, std
 
 long DispatcharrClient::ShortRequestTimeoutMs() const
 {
-  // The bound for Stop, the live-edge and in-progress steady-state refreshes and the startup version check, and the
-  // authentication in front of them: see RequestTimeout.h for why these are short, and what they follow.
+  // The bound for Stop, the live-edge and in-progress steady-state refreshes, the startup version check and the
+  // authentication in front of them, among others (RequestTimeout.h has the full list, why these are short, and what
+  // they follow).
   return dispatcharr::ShortRequestTimeoutMs(m_config.timeoutSeconds);
 }
 
@@ -1860,8 +1864,8 @@ bool DispatcharrClient::CreateSeriesRule(int channelId, const std::string& tvgId
   // list inside that exact same dvr_settings value (`CoreSettings.
   // get_dvr_series_rules()`/`set_dvr_series_rules()`), but reaches it
   // through a genuinely different write path than this addon's own
-  // padding PATCH -- `SeriesRulesAPIView`'s own POST/DELETE calls
-  // `CoreSettings._update_group()` directly (a server-side
+  // padding PATCH -- `SeriesRulesAPIView`'s own POST/DELETE go through
+  // `CoreSettings.set_dvr_series_rules()` to `_update_group()` (a server-side
   // read-merge-save of just the `series_rules` key, confirmed against
   // its own source), never going through the generic CoreSettings PATCH
   // endpoint `SetDvrOffsetMinutes()` itself uses. If this addon's own
@@ -2554,9 +2558,9 @@ int64_t DispatcharrClient::ProbeSegmentByteSize(const std::string& segmentUrl, l
   curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, ContentLengthHeaderCallback);
   curl_easy_setopt(curl, CURLOPT_HEADERDATA, &totalLength);
   // GetProbeCurlShare(), not GetCurlShare() -- this is the one call site
-  // invoked concurrently in a tight same-host burst (see
-  // m_probeCurlShareState's own comment for why that specifically needs a
-  // connection-cache-free share).
+  // invoked concurrently in a tight same-host burst. Both shares are now
+  // connection-cache-free (see the constructor); the separate one is kept
+  // as it was when only this burst needed that.
   ApplyStandardCurlOptions(curl, GetProbeCurlShare());
   if (timeoutMsOverride > 0)
     curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, timeoutMsOverride);
@@ -2569,7 +2573,7 @@ int64_t DispatcharrClient::ProbeSegmentByteSize(const std::string& segmentUrl, l
 
   if (res != CURLE_OK || httpCode != 200)
     return -1;
-  // Clamped, not just left to the caller's own `segSize <= 0` failed-probe
+  // Clamped, not just left to the caller's own `probedSizes[k] <= 0` failed-probe
   // check -- that check only screens out a non-positive value, and a
   // genuinely huge-but-positive one is exactly what kMaxProbedSegmentByteSize's
   // own comment above documents the real risk of. Never touches the -1
@@ -2718,10 +2722,10 @@ bool DispatcharrClient::RefreshInProgressRecordingManifest(bool force, std::stri
   m_inProgressRecordingStream.lastManifestFetch = now;
 
   // Timing breakdown for diagnosing "seek to live took ~10s"-type reports:
-  // this one call does up to three separate HTTP round trips (playlist
-  // fetch, one ranged-GET probe per newly-discovered segment, and an
-  // unconditional GetRecordingById() call below just to re-check this
-  // one recording's isInProgress flag), any of which could plausibly
+  // this one call does up to three separate HTTP round trips (a
+  // GetRecordingById() lookup, first, to re-check this one recording's
+  // isInProgress flag, the playlist fetch, and one HEAD probe per
+  // newly-discovered segment), any of which could plausibly
   // dominate depending on network conditions -- log each piece rather
   // than guessing which one matters.
   auto refreshStart = std::chrono::steady_clock::now();
@@ -2873,8 +2877,8 @@ bool DispatcharrClient::RefreshInProgressRecordingManifest(bool force, std::stri
   // skipped (no rolling-window eviction for a recording -- see
   // InProgressRecordingStreamState's own comment), everything past it is
   // new. #EXTINF: precedes each segment URI line with its duration; HLS
-  // never carries byte size, so each newly-discovered segment needs a tiny
-  // ranged-GET probe for that -- done in a separate pass below (parse
+  // never carries byte size, so each newly-discovered segment needs a
+  // HEAD probe for that -- done in a separate pass below (parse
   // first, probe second) so the probes, which don't depend on each other,
   // can run concurrently instead of one at a time: a cold open of a
   // recording that's been running a while has thousands of already-elapsed
@@ -2965,7 +2969,8 @@ bool DispatcharrClient::RefreshInProgressRecordingManifest(bool force, std::stri
   // chunk of MPEG-TS spliced into the stream) while the segment that
   // failed to probe was never retried and stayed a permanent gap. The
   // fix itself lives in dispatcharr::CountLeadingProbedSegments()
-  // (M3u8SegmentParser.{h,cpp}) so it's unit-testable standalone -- see
+  // (M3u8SegmentParser.{h,cpp}, called here through CountMergeableSegments(),
+  // UnprobeableSegment.h) so it's unit-testable standalone -- see
   // that function's own comment: only entries up to (not including) the
   // first failed probe are merged this round, so a failed probe (and
   // anything sequentially after it) is retried next time instead of
@@ -3295,7 +3300,7 @@ int DispatcharrClient::ReadInProgressRecordingStream(uint8_t* buffer, unsigned i
       return 0; // genuine EOF -- the recording is done and we're at its true end
 
     // Same seek-probe-vs-genuine-catch-up distinction as
-    // ReadLiveTimeshiftStream() -- see its own comment for the full
+    // ReadLiveTimeshiftStreamOnce() -- see its own comment for the full
     // reasoning (confirmed live there; the same generic Kodi/ffmpeg
     // seek-probing behaviour applies here, since this uses the same
     // native-demuxer mechanism).
@@ -3369,7 +3374,7 @@ int DispatcharrClient::ReadInProgressRecordingStream(uint8_t* buffer, unsigned i
 
   // Copied out of `seg` immediately rather than kept as a live pointer
   // across the blocking curl_easy_perform() call(s) below -- same
-  // reasoning as ReadLiveTimeshiftStream()'s own identical copy:
+  // reasoning as ReadLiveTimeshiftStreamOnce()'s own identical copy:
   // GetStreamTimes() may run on a different Kodi thread than this one and
   // call RefreshInProgressRecordingManifest(), which push_backs onto this
   // same segments vector. The state lock is released across the network
@@ -3846,7 +3851,7 @@ bool DispatcharrClient::OpenRecordingStream(int recordingId, std::string& error,
     // A ranged GET of one byte answers with a Content-Length of 1, and a redirect or
     // an in-progress recording's playlist with a few KB, so a response that DECLARES
     // more than this is a server or proxy that dropped the Range header and is about
-    // to send the whole recording. FixedBufferWriteCallback never aborts, so without
+    // to send the whole recording. This probe's sink does not set abortWhenFull, so without
     // this the open waited for all of it until the 30 s timeout and then failed with
     // "Timeout was reached" for a large recording (found by the 2026-10-04
     // hardening sweep). libcurl checks the limit once the headers are in, so the
@@ -4256,11 +4261,11 @@ bool DispatcharrClient::RefreshLiveManifest(bool force, std::string& error, bool
     m_liveTimeshiftStream.segments.push_back(std::move(info));
   }
 
-  // What the plugin's rolling buffer has let go of by now -- see dispatcharr::FirstAvailableLiveSegmentIndex().
-  // Only ever moves forward.
   if (FieldOr(result, "ended", false))
     m_liveTimeshiftStream.ended = true;
 
+  // What the plugin's rolling buffer has let go of by now -- see dispatcharr::FirstAvailableLiveSegmentIndex().
+  // Only ever moves forward.
   const int64_t oldestSequence = OldestLiveManifestSequence(result["segments"]);
   if (oldestSequence > m_liveTimeshiftStream.oldestAvailableSequence)
     m_liveTimeshiftStream.oldestAvailableSequence = oldestSequence;
@@ -4279,11 +4284,13 @@ bool DispatcharrClient::RequestLiveManifestAction(const std::string& channelUuid
   if (!EnsureAuthenticated(error, requestTimeoutMs, httpStatusOut))
     return false;
 
-  // viewer_id: this call is the *only* thing a paused client still sends -- SendTimeshiftHeartbeat() only ever
-  // fires from ReadLiveTimeshiftStream(), which a pause stops calling entirely, but GetStreamTimes() keeps
-  // polling GetLiveTimeshiftStreamLength() (and so this function) throughout. Without it a paused viewer's own
-  // per-viewer heartbeat went stale and got pruned by the plugin's reaper (confirmed live, docs/OPEN_ITEMS.md).
-  // The manifest route carries the same two values in its query.
+  // viewer_id: of the plugin's actions, this is the only one a paused client still sends -- SendTimeshiftHeartbeat()
+  // only ever fires from the read path, which a pause stops calling entirely, but PollLiveManifest() keeps running
+  // from LengthLiveStream() and GetStreamTimes() (via GetLiveTimeshiftStreamLength()/DurationMs()) throughout.
+  // From plugin 0.8.19 that poll normally goes to the file server's manifest route instead, with this action as the
+  // fallback, and the HEAD keep-alive reaches the file server too (MaybeSendLiveTimeshiftKeepAlive()). Without the
+  // viewer_id a paused viewer's own per-viewer heartbeat went stale and got pruned by the plugin's reaper (confirmed
+  // live, docs/OPEN_ITEMS.md). The manifest route carries the same two values in its query.
   json params = {{"channel_uuid", channelUuid}, {"viewer_id", viewerId}};
   // Sent so the plugin can positively detect that this buffer was replaced by a different viewer's start_buffer
   // after this one's own ffmpeg died (docs/OPEN_ITEMS.md): it answers fatal: true on a mismatch instead of
@@ -4425,8 +4432,8 @@ bool DispatcharrClient::OpenLiveTimeshiftStream(const std::string& channelUuid, 
     m_liveTimeshiftStream.viewerId = viewerId;
   }
 
-  // Retries briefly on the plugin's own "retryable" signal (currently
-  // just its buffer being mid-teardown, see StartTimeshiftBuffer()'s own
+  // Retries briefly on the plugin's own "retryable" signal (a buffer
+  // mid-teardown or a racing start/attach, see StartTimeshiftBuffer()'s own
   // comment) instead of failing outright on the first attempt -- a real
   // gap found via a project-wide review: this window is normally brief
   // (bounded by the plugin's own _stop_ffmpeg()'s ~2s SIGTERM deadline
@@ -4962,7 +4969,7 @@ int DispatcharrClient::ReadLiveTimeshiftStreamOnce(uint8_t* buffer, unsigned int
     // Segment-duration estimate (averaged + floored) and the resulting
     // attempt budget (3x margin) are shared with
     // ReadInProgressRecordingStream() -- see EstimateSegmentDurationMs()'s
-    // and ComputeCatchUpAttempts()'s own comments (just above that function)
+    // and ComputeCatchUpAttempts()'s own comments (CatchUpUtil.h)
     // for the full history of why each constant is what it is, including a
     // real crash this fixed. A separate server-side bug (see the
     // timeshift_buffer plugin's own history) was the dominant cause of the
@@ -5235,7 +5242,7 @@ int DispatcharrClient::ReadLiveTimeshiftStreamOnce(uint8_t* buffer, unsigned int
   if (outcome == LiveSegmentOutcome::kSegmentGone)
   {
     // The rolling buffer let go of this segment after the manifest this read went by -- an expected race (the same
-    // one plugin.py's own do_GET/_create_snapshot tolerate). It used to answer 0, which sets Kodi's end of file while
+    // one plugin.py's own do_GET tolerates). It used to answer 0, which sets Kodi's end of file while
     // the buffer is alive, so playback went on and then ended, with no notice, at the next stall instead of waiting
     // it out (docs/CLOSED_ITEMS.md, "A recycled live segment answered 0, so playback ended at the next stall"). The
     // bounded retry handler moves on instead: its forced refresh moves the oldest segment past this one, and the
@@ -5288,8 +5295,9 @@ int DispatcharrClient::ReadLiveTimeshiftStreamOnce(uint8_t* buffer, unsigned int
   // always agree (get_live_manifest's own byte_size comes from the exact
   // same stat() this plugin instance would report here) -- but this
   // addon's own cumulative address space treats a segment's byteSize as
-  // permanently fixed once merged (RefreshLiveManifest()'s own comment:
-  // "an already-known segment's size can't legitimately change"), so if
+  // permanently fixed once merged (ParseNewLiveManifestSegments()'s own
+  // comment, LiveManifestParser.h: a known segment's size can't
+  // legitimately change), so if
   // that assumption is ever actually wrong for any reason, every later
   // segment's computed byteOffset silently drifts out of alignment with
   // its real file for the rest of this session -- reads would keep
@@ -5400,7 +5408,7 @@ int64_t DispatcharrClient::SeekLiveTimeshiftStream(int64_t position, int whence)
                                                  kLiveEdgeSeekBackoffSegments);
   // Never behind the reader's own position on a forward seek
   // (dispatcharr::ClampSeekToTail()), nor behind what the rolling buffer has
-  // already dropped (see ReadLiveTimeshiftStream()'s own clamp for why) -- the
+  // already dropped (see ReadLiveTimeshiftStreamOnce()'s own clamp for why) -- the
   // two together, in that order, are dispatcharr::ResolveLiveSeekTarget()
   // (LiveEdgeMargin.h, tested).
   const LiveSeekResolution resolved =
@@ -5446,8 +5454,9 @@ int64_t DispatcharrClient::GetLiveTimeshiftStreamDurationMs()
       return 0;
     // See LiveTimeshiftStreamState::fatal's own comment, and
     // GetLiveTimeshiftStreamLength()'s identical short-circuit just above --
-    // GetStreamTimes() calls both back-to-back, so without this a
-    // confirmed-dead buffer still paid for a second doomed throttled network
+    // both poll (LengthLiveStream() reaches Length, GetStreamTimes() reaches
+    // this one, possibly on different Kodi threads), so without this a
+    // confirmed-dead buffer still paid for a doomed throttled network
     // round trip on every single call.
     if (m_liveTimeshiftStream.fatal)
       return m_liveTimeshiftStream.totalDurationMs;
@@ -5514,8 +5523,9 @@ bool DispatcharrClient::SendLiveTimeshiftKeepAlive(bool forTailWait)
     }
     else if (!ShouldSendTimeshiftKeepAlive(m_liveTimeshiftStream.fatal, m_liveTimeshiftStream.nextKeepAliveAt, now))
       return false;
-    // Claimed before the request goes out: GetStreamTimes() reaches here through two calls in a row, and the read
-    // thread through its own, so a second caller in the meantime must find nothing due.
+    // Claimed before the request goes out: PollLiveManifest() reaches here from both LengthLiveStream() and
+    // GetStreamTimes() (possibly on different Kodi threads), and the read thread through its own, so a second caller
+    // in the meantime must find nothing due.
     m_liveTimeshiftStream.nextKeepAliveAt = NextTimeshiftKeepAliveDueAt(now, /*answered=*/false);
     m_liveTimeshiftStream.lastKeepAliveAttemptAt = now;
     session = m_liveSession;
@@ -5593,7 +5603,7 @@ void DispatcharrClient::CloseLiveTimeshiftStream()
   //    second viewer's playback that had only just started.
   // 2. Not stopping anything at all here, relying purely on the plugin's
   //    own heartbeat-driven idle-timeout reaper to eventually notice no
-  //    one's fetching anymore (2 minutes by default): safe with multiple
+  //    one's fetching anymore (2 minutes by default then, 30 s now): safe with multiple
   //    viewers, but left a since-abandoned buffer occupying one of a
   //    provider's own concurrent-stream slots for up to that timeout --
   //    confirmed live as a real problem, not just a slow cleanup: with a

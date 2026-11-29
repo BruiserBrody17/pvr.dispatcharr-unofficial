@@ -98,7 +98,7 @@ gap; the fork commit is meant to give this addon the same format choice that app
 Kodi log or say whether Server-side mode was tried.
 
 **What that means here.** HLS helps only if each gap is shorter than Dispatcharr's HLS ghost timeout (about 12 s,
-above). Server-side mode already reads the way the reporter describes: every read is its own request to the plugin's
+below). Server-side mode already reads the way the reporter describes: every read is its own request to the plugin's
 file server, a failed fetch is retried until four have failed and 30 s have passed (`ReadLiveTimeshiftStream()`,
 `docs/TIMESHIFT.md`), and meanwhile the buffer's ffmpeg keeps taking the channel from Dispatcharr on the server, so
 nothing is lost. Server outages of 8 s and 20 s were measured to resume there (a Wi-Fi gap on the client was not
@@ -143,8 +143,8 @@ optimization").
 needs a glue scenario.** Since 0.33.0 Dispatcharr counts each refused `X-API-Key` against the client IP
 (`apps/accounts/authentication.py` and `throttling.py`, `api_key_auth` at 10/minute, read in the 0.34.1 source). Once
 ten are on record within a minute, every request from that IP that carries an `X-API-Key` answers 429 until the window
-clears, a valid key included, since the limit is checked before the key is looked up; each failure also writes a
-`login_failed` system event. The addon does not know about it. (a) `IsTransientReadFailure()` does not count 429, and
+clears, a valid key included, since the limit is checked before the key is looked up; the failure that trips the limit
+writes one `login_failed` system event and an admin notice. The addon does not know about it. (a) `IsTransientReadFailure()` does not count 429, and
 `ClassifyRecordingReadResponse()`/`ClassifyInProgressSegmentResponse()` class it as permanent, so a recording or
 in-progress read from an affected IP ends with "This recording can't be read from Dispatcharr any more" after about 3 s,
 though the limit lifts within a minute. (b) When the stored key is refused and `ObtainApiKey()` cannot recover it
@@ -237,7 +237,7 @@ objection to a cap), since the DVR settings PATCH still copies and dumps a row's
 
 #### A guide programme's icon reaches Kodi with any scheme
 
-**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable (`tests/test_xml_tv_parser.cpp`).** `XmlTvParser::Parse()` copies a
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable (`tests/test_xmltv_parser.cpp`).** `XmlTvParser::Parse()` copies a
 programme's `<icon src>` unchanged into `iconPath`, which `GetEPGForChannel()` hands to Kodi as the guide entry's
 artwork, while a recording's `poster_url` is kept only when it is an `http(s)` address (the closed entry on the
 recording artwork fields). Dispatcharr 0.34.1 stores the XMLTV provider's value verbatim (`apps/epg/tasks.py`) and
@@ -444,17 +444,19 @@ does with it
 was not run (it is months away). Not this addon's bug, and only a rule whose start falls in the skipped hour on a
 change day. Worth reporting to Dispatcharr: compare in UTC, or normalise the start out of the gap first.
 
-#### Dispatcharr's own DVR, HDHR and M3U output follow a non-MPEG-TS Default Output Format
+#### Dispatcharr's own DVR and M3U output follow a non-MPEG-TS Default Output Format
 
 **Opened 2026-10-25, from the review of Dispatcharr 0.33.0; read in the `v0.33.0` source, not run.** For a request that
 names no `output_format` and has no per-user override, `_resolve_output_format()` (`apps/proxy/live_proxy/views.py`)
 falls back to Settings → Stream Settings → Default Output Format. Dispatcharr's own DVR builds its capture URL without
-one (`_dvr_capture_url()`, `apps/channels/tasks.py`: `/proxy/ts/stream/<uuid>`, plus `?output_profile=` when set), the
-HDHR lineup does the same (`apps/hdhr/api_views.py`), and the M3U output adds `output_format` to its stream URLs only
+one (`_dvr_capture_url()`, `apps/channels/tasks.py`: `/proxy/ts/stream/<uuid>`, plus `?output_profile=` when set), and
+the M3U output adds `output_format` to its stream URLs only
 when the playlist request itself carried one (`apps/output/views.py`). So a server set to HLS hands its own recorder a
-redirect to an HLS playlist and set to fMP4 hands it MP4 fragments; what ffmpeg then records, and what an HDHR client
-makes of either, was not checked. Not this addon's bug: the addon and `timeshift_buffer` ask for `mpegts` since
-`CLOSED_ITEMS.md`'s "Pin the live proxy's output format to MPEG-TS". Worth reporting to Dispatcharr once seen: on a
+redirect to an HLS playlist and set to fMP4 hands it MP4 fragments; what ffmpeg then records was not checked. (The HDHR lineup did the
+same in 0.33.0; 0.34.0 gave it its own HDHR Default Output Format, MPEG-TS unless set to System Default,
+`apps/hdhr/api_views.py` and `CoreSettings.get_hdhr_output_format()`. The DVR and M3U halves were re-read in the
+0.34.1 source on 2026-11-29 and still hold.) Not this addon's bug: the addon and `timeshift_buffer` ask for `mpegts` since
+`CLOSED_ITEMS.md`'s "Pin the live proxy's output format to MPEG-TS". Worth reporting to Dispatcharr (the DVR half) once seen: on a
 server nobody else uses (the setting is server-wide), set Default Output Format to HLS, record a
 short programme, and check the file.
 
@@ -505,8 +507,8 @@ request, and a note in the README.
 **Opened 2026-10-10, from the pvr.hts comparison; deferred.** Kodi 20 and later let one PVR addon run several backend
 instances (`instance-settings.xml` next to `settings.xml`); pvr.hts added it in 20.4.0 with a one-time migration of the
 pre-instance settings in its `addon.cpp`. This addon is one instance, and `docs/API_NOTES.md`'s "Single-instance
-assumption: partially hardened, not fully" section lists what else assumes that (the API-key persistence, the recurring
-rule tag). Worth doing only if someone runs two Dispatcharr servers, or wants two accounts (admin for the companion
+assumption: partially hardened, not fully" section covers the instance tracking and the recorded-stream slot; the API-key
+persistence settings and the recurring rule tag assume one instance too. Worth doing only if someone runs two Dispatcharr servers, or wants two accounts (admin for the companion
 plugins, non-admin otherwise) against one server from one Kodi; the migration step and the per-instance settings
 handling in `OnAddonSettingChanged()` are the work. Not started.
 
@@ -609,7 +611,7 @@ addon reads only `sequence`, `filename`, `byte_size` and `duration_ms` plus the 
 `separators=(",", ":")`: 259 KiB to 151 KiB at 1,800 segments, 1,042 to 605 KiB at 7,200 (compact alone is 8%). The
 plugin's `json.dumps` per playlist change goes from 1.97 to 1.17 ms, and the addon parses about 42% less per poll. A
 wire change, of two undocumented fields; it could ride in the unreleased 0.8.20. Work: five test sites assert the
-offsets, `TEST_COVERAGE.md` cites `_manifest_offsets` twice, the `_get_live_manifest` docstring's byte-addressable
+offsets, `TEST_COVERAGE.md` cites `_manifest_offsets` once, the `_get_live_manifest` docstring's byte-addressable
 paragraphs, the manifest cache's size comment (re-measure) and `CHANGELOG.md`.
 
 #### The plugin re-encodes the whole manifest body on every poll

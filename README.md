@@ -139,10 +139,9 @@ padding settings are greyed out).
 This addon only speaks Dispatcharr's native REST API, not its Xtream
 Codes compatibility layer -- there's no separate "XC" username/password
 to enter anywhere. A Dispatcharr account with the restricted "Streamer"
-role can't log in through this addon at all (Dispatcharr itself rejects
-that role's login attempt with "No active account found," regardless of
-whether the username/password are correct); use a regular or admin
-account instead. Repeated login attempts against wrong or
+role can't be used: it can log in, but Dispatcharr refuses it the channel
+list, channel groups, settings and recordings the addon needs, so Kodi
+shows no channels. Use a regular or admin account instead. Repeated login attempts against wrong or
 incompatible credentials can also trigger Dispatcharr's own request
 rate-limiting -- if you see "too many requests," wait a few minutes
 before retrying with corrected credentials.
