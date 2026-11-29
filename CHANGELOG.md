@@ -10,6 +10,14 @@ Versions before `0.2.0` aren't itemized here -- that was this project's
 initial scaffold and buildout, before it had any tagged releases to
 compare against.
 
+## [Unreleased] -- addon
+
+### Fixed
+
+- Kodi 22: a settings save made while the addon was starting up could make the addon change a setting while Kodi was
+  shutting it down (Kodi exiting, or the addon being disabled or updated). That is the same kind of write that crashed
+  Kodi 22 on a change of server address. The addon now leaves it alone once it is being shut down.
+
 ## [0.14.6] - 2026-11-29
 
 For Kodi 22 only, and still built against Kodi 22.0 RC1, so it is a pre-release like `0.14.5`; it also runs on Kodi

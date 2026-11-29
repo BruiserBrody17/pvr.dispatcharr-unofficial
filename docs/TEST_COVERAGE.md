@@ -1894,7 +1894,10 @@ scenario covers it: no write within 2.5 s while the addon's own background chann
 `GetChannelGroups()`, `GetChannels()`, `GetTimers()` and `GetRecordings()` calls, then the write within about a second of
 the first `GetChannelsAmount()`; and a second instance destroyed while its re-delivery waits goes in milliseconds and
 writes nothing. With the wait removed it fails twice; with the flag set in `GetChannels()` (the first version) it fails
-the load check. `addon.cpp` is not built by the glue harness, so `CreateInstance()`/`SetSetting()` and Kodi's
+the load check. `redelivery_destroy` (2026-11-29, the 2026-11-28 bug sweep's "A background thread can write
+`settings_redelivery` while the PVR instance is being destroyed", `CLOSED_ITEMS.md`) destroys an instance while its
+released re-delivery is inside `RunSettingsSyncs()`'s zone request: nothing may be written during the destroy, which
+fails on the code before the fix. `addon.cpp` is not built by the glue harness, so `CreateInstance()`/`SetSetting()` and Kodi's
 re-delivery, restart dialog and restart are live-checked.
 
 ### `SocketWait`

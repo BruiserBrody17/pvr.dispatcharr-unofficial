@@ -340,6 +340,10 @@ def pvr_route(h, method, p, q, body):
     if p == "/api/core/timezones/":
         return h.J(200, {"timezones": ["UTC", "Europe/London", "Asia/Tokyo"]})
     if p == "/api/core/settings/":
+        # settings_status: the list refused (503 ...), so no answer is kept for reuse and the next read is a real
+        # request; 0 answers again.
+        if ctl_int("settings_status"):
+            return h.J(ctl_int("settings_status"), {"detail": "settings failed"})
         with DBL:
             return h.J(200, list(DB["settings"].values()))
     if p.startswith("/api/core/settings/") and method == "PATCH":

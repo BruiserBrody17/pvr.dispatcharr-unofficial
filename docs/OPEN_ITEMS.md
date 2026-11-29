@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**33 open, 499 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**32 open, 500 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -20,10 +20,10 @@ confirmed. The open ones came from:
 - Twelve from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
   addon or plugins), all proposals; its two missing drift guards were added, and the glue harness driver's unlocked
   read closed, on 2026-11-29.
-- Three from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
+- Two from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
   every finding checked against the code before it was filed, all LOW); its three tooling findings (the glue CI
   script's verdict, the release gate's Kodi and resources check, the CI skip's pull-request check), its four plugin
-  findings and its four untested helper behaviours were fixed on 2026-11-29.
+  findings, its four untested helper behaviours and its settings write during a destroy were fixed on 2026-11-29.
 - Six from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
   0.34.1's source, every finding checked against the code before it was filed, all LOW); its plain-HTTP repository
   URLs were refused, and its two `recording_edl` findings, the guide icon's scheme and the clear-text API key fixed, on
@@ -53,7 +53,7 @@ two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding'
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 2 |
-| Open: Fix known, not yet done | 6 |
+| Open: Fix known, not yet done | 5 |
 | Open: Architectural / concurrency | 0 |
 | Open: Design decision needed | 1 |
 | Open: Release, CI and manual testing | 3 |
@@ -61,7 +61,7 @@ two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding'
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 13 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 442 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 443 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 47 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -140,23 +140,6 @@ recordings list and retrieve need `IsDVRViewer` and are scoped to the channels t
 throttle, and plugin actions running as Celery tasks with a 500 for a plugin's own error.
 
 ### Fix known, not yet done
-
-#### A background thread can write `settings_redelivery` while the PVR instance is being destroyed
-
-**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; untested side, reproduced in the glue harness.**
-The task `RequestSettingsRedelivery()` starts checks `m_shuttingDown` only inside its wait loop. Once Kodi has asked for
-the backend properties it runs `RunSettingsSyncs()` (network requests, when a sync is still owed) and then writes
-`settings_redelivery`, checking only `m_restartRequested`. A destroy that starts in that window (Kodi exiting, the addon
-disabled or updated, the PVR manager stopping the client) aborts the requests, so `RunSettingsSyncs()` returns at once
-and the write lands on a thread the destructor is joining. That breaks `PVRDispatcharr.h`'s promise that no setting is
-written once the instance is being replaced or shut down, and it is the same kind of write as the one behind the closed
-entry "Kodi 22 crashes when the addon restarts after a change of server address" (`CLOSED_ITEMS.md`): Kodi's
-`set_setting_string()` checks the active settings dialog first. It needs a save missed during construction, and the
-window is as long as the syncs take: milliseconds against a fast server, up to the request timeouts against a slow one.
-Reproduced with a scratch glue scenario under TSan (instance created with its writes held, re-delivery requested, the
-fake slowed so the zone sync makes a real request, the instance deleted 1.6 s later): the setting was written during the
-destroy. `Omega`'s task writes straight after its wait loop with no request in between, so this is `Piers` only. Fix:
-check `m_shuttingDown` immediately before the write, and add the scenario to `tests/glue`.
 
 #### A 429 from Dispatcharr's failed-API-key limit ends a recording read, and a refused key can trip the limit
 

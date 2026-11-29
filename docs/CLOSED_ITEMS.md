@@ -6,6 +6,44 @@
 
 ### Fixed
 
+#### A background thread can write `settings_redelivery` while the PVR instance is being destroyed
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; untested side, reproduced in the glue harness.**
+The task `RequestSettingsRedelivery()` starts checks `m_shuttingDown` only inside its wait loop. Once Kodi has asked for
+the backend properties it runs `RunSettingsSyncs()` (network requests, when a sync is still owed) and then writes
+`settings_redelivery`, checking only `m_restartRequested`. A destroy that starts in that window (Kodi exiting, the addon
+disabled or updated, the PVR manager stopping the client) aborts the requests, so `RunSettingsSyncs()` returns at once
+and the write lands on a thread the destructor is joining. That breaks `PVRDispatcharr.h`'s promise that no setting is
+written once the instance is being replaced or shut down, and it is the same kind of write as the one behind the closed
+entry "Kodi 22 crashes when the addon restarts after a change of server address" (`CLOSED_ITEMS.md`): Kodi's
+`set_setting_string()` checks the active settings dialog first. It needs a save missed during construction, and the
+window is as long as the syncs take: milliseconds against a fast server, up to the request timeouts against a slow one.
+Reproduced with a scratch glue scenario under TSan (instance created with its writes held, re-delivery requested, the
+fake slowed so the zone sync makes a real request, the instance deleted 1.6 s later): the setting was written during the
+destroy. `Omega`'s task writes straight after its wait loop with no request in between, so this is `Piers` only. Fix:
+check `m_shuttingDown` immediately before the write, and add the scenario to `tests/glue`.
+
+**Fixed 2026-11-29, as proposed.** The re-delivery task checks `m_shuttingDown` beside `m_restartRequested` right
+before its write. The new glue scenario `redelivery_destroy` (in CI) creates the instance with its writes held while
+the fake refuses `/api/core/settings/` (a new fake knob), so the zone sync is still owed and no answer is kept
+for reuse. It releases the re-delivery with `GetChannelsAmount()` while the fake holds each request for 3 s, and
+destroys the instance once the zone request is in flight. On the old code `settings_redelivery` was written during the
+destroy. With the fix nothing is written, in three runs under ASan/UBSan and one under TSan, and the other 120 glue
+scenarios pass. The remaining window is from the check to Kodi's `set_setting_string()`, with no request between them,
+the same window every other guarded write has (`WriteSettingChecked()`).
+
+Live on Kodi 22 RC2 (Linux), 2026-11-29, the released `0.14.6` against the branch's CI build in the same setup: a proxy
+in front of Dispatcharr slowed every request by 2 s and refused the settings list while the instance was created, a
+throwaway script addon saved a setting the addon applies live, mid-construction, and once Kodi logged "PVR Manager:
+Started" the proxy held the next settings read (the addon's request timeout raised to 180 s so the request outlasted
+Kodi's exit) while Kodi was asked to quit. `0.14.6`: right after "Destroying PVR client" the re-delivery thread logged
+its "asking Kodi to deliver the settings again" line and `settings_redelivery` was written to the stored settings (Kodi
+still exited normally). The branch: the destroy aborted that thread's zone request ("could not read Dispatcharr's system
+timezone: ... aborted"), nothing was logged or written after it, and Kodi exited cleanly. The normal path on the branch,
+the same save with no exit: the re-delivery was logged about 5 s after the PVR manager started and Kodi delivered the
+settings again (`TransferSettings`). A save of a connection setting, which answers with Kodi's restart prompt, was not
+repeated: that path is unchanged by the fix and was checked live on 2026-11-16 (the re-delivery's own entry).
+
 #### Two series-rule speed tests use a fixed 2-second wall-clock bound that a sanitizer build on a busy runner can miss
 
 **Opened 2026-11-29, from the `0.14.6-Piers` tag's CI run; a test-only change.** "MatchSeriesText searches for a

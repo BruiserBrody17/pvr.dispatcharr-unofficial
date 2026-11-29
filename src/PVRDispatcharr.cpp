@@ -1398,8 +1398,11 @@ void PVRDispatcharr::RequestSettingsRedelivery()
         if (m_settingsWritesHeld.exchange(false))
           RunSettingsSyncs();
         // Not m_restartPending, which OnRegistered() also sets when it only expects the restart: the save that changed
-        // a connection setting is delivered by this write.
-        if (m_restartRequested)
+        // a connection setting is delivered by this write. m_shuttingDown is checked here and not only in the wait
+        // above: a destroy that starts during RunSettingsSyncs() aborts its requests, so it returns at once, and the
+        // write would then run on a thread the destructor is joining, the kind of write that crashed Kodi 22 on a
+        // change of server address (docs/CLOSED_ITEMS.md; glue scenario redelivery_destroy).
+        if (m_restartRequested || m_shuttingDown)
           return;
         kodi::Log(ADDON_LOG_INFO,
                   "pvr.dispatcharr-unofficial: a settings save arrived while the PVR instance was being "

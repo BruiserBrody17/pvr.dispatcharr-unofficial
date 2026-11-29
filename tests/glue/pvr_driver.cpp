@@ -72,6 +72,16 @@ static int ServerPre(int port = 0)
         return row["value"].value("pre_offset_minutes", -1);
   return -1;
 }
+// How many requests the fake has counted under `key` ("GET /api/core/settings/"), counted on arrival.
+static int StatCount(const std::string& key)
+{
+  const std::string stats = http("/__stats");
+  const std::string needle = "\"" + key + "\": ";
+  const size_t at = stats.find(needle);
+  return at == std::string::npos ? 0 : atoi(stats.c_str() + at + needle.size());
+}
+// redelivery_destroy: g_setLog's size when the destroy starts.
+static std::size_t g_setLogAtDestroy = std::string::npos;
 static int PaddingPatches(int port = 0)
 {
   const std::string stats = http("/__stats", port);
@@ -476,6 +486,10 @@ int main(int argc, char** argv)
   // held_writes: Kodi creates the instance (addon.cpp's CreateInstance(), holdSettingsWrites) with every setting the
   // constructor syncs out of date: no API key or owner stamps yet, the admin flag, the padding (the server holds 1) and
   // the zone. On Kodi 22 a write from the thread creating the instance can abort Kodi (m_settingsWritesHeld).
+  // redelivery_destroy: the same instance, its zone sync still owed when its re-delivery is released (the server's
+  // settings list refused during construction, so no answer is kept for reuse).
+  if (what == "redelivery_destroy")
+    ctl("settings_status=503");
   if (what == "held_writes")
   {
     set("dispatcharr_is_admin", "false");
@@ -522,7 +536,8 @@ int main(int argc, char** argv)
   }
   {
     kodi::addon::IInstanceInfo info(inst);
-    pvr = new PVRDispatcharr(info, what == "held_writes" || (what == "padding_ctor" && paddingMode == "moved_held"));
+    pvr = new PVRDispatcharr(info, what == "held_writes" || what == "redelivery_destroy" ||
+                                       (what == "padding_ctor" && paddingMode == "moved_held"));
   }
   INFO("constructed in %ld ms; api_key now '%s'", ms() - c0, g_settings["api_key"].c_str());
   std::thread faultT;
@@ -2399,6 +2414,33 @@ int main(int argc, char** argv)
       FAIL("the server the addon left was changed (pre %d, %d PATCH(es))", ServerPre(), PaddingPatches());
     StopSecondFake(fake);
   }
+  else if (what == "redelivery_destroy")
+  {
+    // Kodi destroys the instance (exits, or disables or updates the addon) while the re-delivery task is in
+    // RunSettingsSyncs()'s zone request, released by Kodi's first amount call. The destroy aborts the request, so the
+    // task carries on at once, on a thread the destructor is joining: it must not write settings_redelivery then, the
+    // same kind of write as the one behind the Kodi 22 crash on a change of server address (docs/CLOSED_ITEMS.md).
+    pvr->OnRegistered(true);
+    pvr->RequestSettingsRedelivery();
+    sleep_ms(1500); // the background thread's first cycle, which writes nothing while the writes are held
+    ctl("settings_status=0&api_delay_ms=3000");
+    const int settingsBefore = StatCount("GET /api/core/settings/");
+    int n = 0;
+    A()->GetChannelsAmount(I(), &n);
+    long w0 = ms();
+    while (StatCount("GET /api/core/settings/") == settingsBefore && ms() - w0 < 5000)
+      sleep_ms(20);
+    // Without the request in flight the old code writes before the destroy, outside the window checked, and passes.
+    if (StatCount("GET /api/core/settings/") == settingsBefore)
+      FAIL("the zone sync made no request after the release, so the destroy would not land inside it");
+    else
+    {
+      sleep_ms(500); // the zone request is now in flight, held 3 s by the fake
+      std::lock_guard<std::mutex> g(g_setMu);
+      g_setLogAtDestroy = g_setLog.size();
+    }
+    INFO("destroying the instance %ld ms after the first amount call", ms() - w0);
+  }
   else if (what == "held_writes")
   {
     // held_writes 0 [missed|typed]; see the setup above. Plain: the held writes are released at registration, and
@@ -2595,6 +2637,16 @@ int main(int argc, char** argv)
   if (what == "dtor_late_report" && g_logGateHit && g_logWatchCount < 1)
     FAIL("the connection report scheduled during the destroy was not refused (no 'not started' line), so the late "
          "schedule did not happen inside the shutdown");
+  if (what == "redelivery_destroy")
+  {
+    std::lock_guard<std::mutex> g(g_setMu);
+    for (std::size_t i = g_setLogAtDestroy; i < g_setLog.size(); ++i)
+    {
+      INFO("written during the destroy: %s", g_setLog[i].first.c_str());
+      if (g_setLog[i].first == "settings_redelivery")
+        FAIL("settings_redelivery was written while the instance was being destroyed");
+    }
+  }
   if (what == "warm_up")
   {
     int open = -1;
