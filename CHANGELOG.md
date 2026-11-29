@@ -10,7 +10,11 @@ Versions before `0.2.0` aren't itemized here -- that was this project's
 initial scaffold and buildout, before it had any tagged releases to
 compare against.
 
-## [Unreleased] -- addon
+## [0.13.6] - 2026-11-29
+
+For Kodi 21; Kodi 22 users want `0.14.6` (tag `0.14.6-Piers`), which has the same changes and one Kodi 22 crash fix.
+It bundles `timeshift_buffer` `0.8.20` and `recording_edl` `0.2.4` (below), which both need redeploying to Dispatcharr.
+It carries the same eight downloads as `0.13.5`.
 
 ### Changed
 
@@ -51,7 +55,7 @@ compare against.
 - The README says correctly why a Dispatcharr account with the Streamer role cannot be used: on Dispatcharr 0.34 it
   logs in, but the server refuses it the channel list, so Kodi shows no channels.
 
-## `timeshift_buffer` [0.8.20] - Unreleased
+## `timeshift_buffer` [0.8.20] - 2026-11-29
 
 Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
 
@@ -84,7 +88,7 @@ Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
   Before, it could keep running unseen, holding its connection to the channel, for up to five minutes.
 - A stream switch during Server-side playback no longer leaves an idle database connection open each time.
 
-## `recording_edl` [0.2.4] - Unreleased
+## `recording_edl` [0.2.4] - 2026-11-29
 
 Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
 

@@ -457,7 +457,7 @@ addon reads only `sequence`, `filename`, `byte_size` and `duration_ms` plus the 
 `TIMESHIFT.md` documents them. Dropping them (keeping `total_bytes`/`total_duration_ms`) and serializing with
 `separators=(",", ":")`: 259 KiB to 151 KiB at 1,800 segments, 1,042 to 605 KiB at 7,200 (compact alone is 8%). The
 plugin's `json.dumps` per playlist change goes from 1.97 to 1.17 ms, and the addon parses about 42% less per poll. A
-wire change, of two undocumented fields; it could ride in the unreleased 0.8.20. Work: five test sites assert the
+wire change, of two undocumented fields; it would ride in the next plugin release. Work: five test sites assert the
 offsets, `TEST_COVERAGE.md` cites `_manifest_offsets` once, the `_get_live_manifest` docstring's byte-addressable
 paragraphs, the manifest cache's size comment (re-measure) and `CHANGELOG.md`.
 
