@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**30 open, 494 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**29 open, 495 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -33,8 +33,6 @@ confirmed. The open ones came from:
   in `timeshift_buffer` that its follow-up on Dispatcharr 0.34's workers found held across file reads. The tooling
   hazard a reviewer ran into (`gen_unicode_tables.py` rewriting on any argument) was fixed on 2026-11-29.
 - One from the 2026-11-29 review of the `recording_edl` scrub's descriptor walk: a bind mount of the recordings root.
-- One from the 2026-11-30 live check of the failed-API-key limit fix (on `Piers`): a deleted account's token refresh
-  answered with 500, which keeps a recreated account from logging in.
 - One from the 2026-11-29 review and live check of `Piers`'s settings re-delivery destroy fix: the half second a
   destroy waits before its abort reaches a request in flight.
 
@@ -59,7 +57,7 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 2 |
-| Open: Fix known, not yet done | 2 |
+| Open: Fix known, not yet done | 1 |
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 1 |
 | Open: Release, CI and manual testing | 2 |
@@ -67,7 +65,7 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 13 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 438 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 439 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -148,22 +146,6 @@ top-level folders there. Dot directories are still skipped at descent, so Dispat
 `.timeshift` stay safe. It needs an admin's own template to point there (a bind mount cannot be made by someone who
 only writes to the library). Fix: compare `(st_dev, st_ino)` of the opened root and of each of its ancestors with
 `/data/recordings`'s, and refuse a match.
-
-#### A token refresh answered with 500 for a deleted account is retried as an outage, so a recreated account is never logged in again
-
-**Opened 2026-11-30, from the live check of the failed-API-key limit fix (`CLOSED_ITEMS.md`, "A 429 from Dispatcharr's
-failed-API-key limit ends a recording read, and a refused key can trip the limit"); LOW; pre-existing; the
-classification is unit-testable, the rest is glue.** Confirmed against a real Dispatcharr 0.34.1 with a throwaway
-account: once the account is deleted, its access token answers 401 on the API, but `POST /api/accounts/token/refresh/`
-with its refresh token answers an HTML 500, not the 401 a dead refresh token gets. The addon's 401 handling refreshes
-first, and `ClassifyRefreshTokenFailure()` (`AuthBackoff.h`) counts a 5xx as an outage (`kTransient`): the short
-cooldown, then the next refresh, never a full login. So an account deleted and recreated with the same name and
-password (an admin cleaning up users, or a server restored from an older backup) never gets logged in again: live, the
-addon kept refreshing every few seconds with the old token, and every lookup of the account's key failed, until the
-refresh token's lifetime (a day by default) or a Kodi restart. The released code behaves the same. Fix: when the
-refresh that answered 5xx was made because the same server had just answered a 401 (it is reachable, so this is not an
-outage), fall back to one full login, and keep `kTransient` for a refresh that is the first sign of trouble; and worth
-reporting to Dispatcharr (`TokenRefreshView` should answer 401 when the token's user is gone).
 
 ### Architectural / concurrency
 

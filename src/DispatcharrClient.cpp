@@ -788,6 +788,16 @@ bool DispatcharrClient::EnsureAuthenticated(std::string& error, long timeoutMsOv
   }
 
   const bool haveRefreshToken = !m_refreshToken.empty();
+  // A short-bounded caller's budget covers the refresh, the probe after a 5xx and the login together, not each of them.
+  const auto attemptStart = std::chrono::steady_clock::now();
+  auto budgetLeftMs = [&]() -> long
+  {
+    if (!callerHasShortBound)
+      return attemptTimeoutMs;
+    const long spent = static_cast<long>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - attemptStart).count());
+    return RemainingAuthBudgetMs(attemptTimeoutMs, spent);
+  };
   // Released across the network calls below (m_authFlowMutex alone keeps other authenticators out) and taken
   // again for each write to the shared state.
   stateLock.unlock();
@@ -818,16 +828,44 @@ bool DispatcharrClient::EnsureAuthenticated(std::string& error, long timeoutMsOv
       m_consecutiveLoginFailures = 0;
       return true;
     }
+    // A 5xx refresh: ask the server once more with the access token held, since a deleted user's refresh answers 500
+    // while the server is up (ClassifyRefreshTokenFailure()). Not when a short-bounded caller has nothing left.
+    long probeHttpStatus = 0;
+    const long probeTimeoutMs = budgetLeftMs(); // once: a second read could tick to 0, which means no bound at all
+    if (ShouldProbeAccessTokenAfterRefreshFailure(refreshHttpStatus) && (!callerHasShortBound || probeTimeoutMs > 0))
+    {
+      stateLock.unlock();
+      json probeResponse;
+      std::string probeError;
+      Request("GET", kCurrentUserPath, json(), probeResponse, probeError, /*withAuth=*/true, /*retryOnAuthFailure=*/0,
+              &probeHttpStatus, probeTimeoutMs);
+      stateLock.lock();
+    }
     // The three outcomes and why each is handled this way are documented at
     // dispatcharr::ClassifyRefreshTokenFailure() (AuthBackoff.h), where the
     // mapping is unit-tested.
-    switch (ClassifyRefreshTokenFailure(refreshHttpStatus))
+    RefreshTokenFailure failure = ClassifyRefreshTokenFailure(refreshHttpStatus, probeHttpStatus);
+    if (failure == RefreshTokenFailure::kHeldTokenRefused &&
+        !ShouldLoginAfterHeldTokenRefused(m_lastHeldTokenLoginAt, std::chrono::steady_clock::now()))
+      failure = RefreshTokenFailure::kTransient;
+    switch (failure)
     {
     case RefreshTokenFailure::kRejected:
       // Clear the dead refresh token so it isn't retried forever; Login()
       // below gets this addon a fresh pair of tokens instead.
       m_refreshToken.clear();
       break;
+    case RefreshTokenFailure::kHeldTokenRefused:
+      // The refresh token is kept: if the login fails too, the next cycle refreshes and probes again rather than
+      // logging in again (ShouldLoginAfterHeldTokenRefused()).
+      m_lastHeldTokenLoginAt = std::chrono::steady_clock::now();
+      break;
+    case RefreshTokenFailure::kHeldTokenWorks:
+      // The server took the held token a moment ago: go ahead with it rather than fail the call over the refresh.
+      m_accessTokenExpiry = std::chrono::steady_clock::now() + kHeldTokenWorksHint;
+      NotifyConnection(ConnectionReport::kConnected);
+      m_transientLoginFailedStatus = -1;
+      return true;
     case RefreshTokenFailure::kTransient:
       NotifyConnection(ReportForAuthFailure(refreshHttpStatus, callerHasShortBound));
       m_lastLoginError = error;
@@ -843,8 +881,18 @@ bool DispatcharrClient::EnsureAuthenticated(std::string& error, long timeoutMsOv
     stateLock.unlock();
   }
 
+  // What is left of a short-bounded caller's budget after a refresh (and its probe), not the whole of it again.
+  const long loginTimeoutMs = budgetLeftMs();
+  if (callerHasShortBound && loginTimeoutMs == 0)
+  {
+    stateLock.lock();
+    if (httpStatusOut)
+      *httpStatusOut = -1;
+    error = "No time left to sign in to Dispatcharr within this call's bound";
+    return false;
+  }
   long httpStatus = 0;
-  const bool loggedIn = Login(error, &httpStatus, attemptTimeoutMs);
+  const bool loggedIn = Login(error, &httpStatus, loginTimeoutMs);
   stateLock.lock();
   if (loggedIn)
   {

@@ -2,6 +2,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
+
 using namespace dispatcharr;
 
 TEST_CASE("ComputeLoginBackoffSeconds is zero with no failure yet", "[AuthBackoff]")
@@ -126,6 +128,46 @@ TEST_CASE("ClassifyRefreshTokenFailure treats no response or a 5xx as transient 
   CHECK(ClassifyRefreshTokenFailure(500) == RefreshTokenFailure::kTransient);
   CHECK(ClassifyRefreshTokenFailure(502) == RefreshTokenFailure::kTransient);
   CHECK(ClassifyRefreshTokenFailure(599) == RefreshTokenFailure::kTransient);
+}
+
+// Dispatcharr 0.34.1 answers the refresh of a deleted user's token with a 500. When the server answers a probe with the
+// held access token 401, it is up and refuses the token: not an outage, and a recreated account never logged in again
+// (docs/CLOSED_ITEMS.md).
+TEST_CASE("ClassifyRefreshTokenFailure reads a 5xx refresh by what a probe with the held token got", "[AuthBackoff]")
+{
+  CHECK(ShouldProbeAccessTokenAfterRefreshFailure(500));
+  CHECK(ShouldProbeAccessTokenAfterRefreshFailure(503));
+  CHECK(ShouldProbeAccessTokenAfterRefreshFailure(599));
+  for (long status : {0L, 200L, 400L, 401L, 403L, 429L, 600L})
+    CHECK_FALSE(ShouldProbeAccessTokenAfterRefreshFailure(status));
+  CHECK(ClassifyRefreshTokenFailure(500, 401) == RefreshTokenFailure::kHeldTokenRefused);
+  CHECK(ClassifyRefreshTokenFailure(503, 401) == RefreshTokenFailure::kHeldTokenRefused);
+  // The server took the held token: go ahead with it (the review of the probe).
+  CHECK(ClassifyRefreshTokenFailure(500, 200) == RefreshTokenFailure::kHeldTokenWorks);
+  CHECK(ClassifyRefreshTokenFailure(502, 204) == RefreshTokenFailure::kHeldTokenWorks);
+  // The probe failed too, or was not made: still an outage.
+  for (long probe : {0L, -1L, 403L, 500L, 502L})
+    CHECK(ClassifyRefreshTokenFailure(500, probe) == RefreshTokenFailure::kTransient);
+  // No response to the refresh is never probed, whatever a probe would have said.
+  CHECK(ClassifyRefreshTokenFailure(0, 401) == RefreshTokenFailure::kTransient);
+  CHECK(ClassifyRefreshTokenFailure(0, 200) == RefreshTokenFailure::kTransient);
+  // The rest is unchanged by it.
+  CHECK(ClassifyRefreshTokenFailure(401, 0) == RefreshTokenFailure::kRejected);
+  CHECK(ClassifyRefreshTokenFailure(429, 401) == RefreshTokenFailure::kOther);
+}
+
+// An expired held token is refused too, with the database down behind an answering web app: a login on every cycle
+// would spend the server's login throttle for the whole outage (the review of the probe).
+TEST_CASE("ShouldLoginAfterHeldTokenRefused allows one such login per interval", "[AuthBackoff]")
+{
+  using Clock = std::chrono::steady_clock;
+  const Clock::time_point t0 = Clock::time_point(std::chrono::hours(1));
+  CHECK(ShouldLoginAfterHeldTokenRefused(Clock::time_point{}, t0)); // never before
+  CHECK_FALSE(ShouldLoginAfterHeldTokenRefused(t0, t0 + std::chrono::seconds(31)));
+  CHECK_FALSE(ShouldLoginAfterHeldTokenRefused(t0, t0 + kHeldTokenRefusedLoginInterval - std::chrono::seconds(1)));
+  CHECK(ShouldLoginAfterHeldTokenRefused(t0, t0 + kHeldTokenRefusedLoginInterval));
+  CHECK(ShouldLoginAfterHeldTokenRefused(t0, t0 - std::chrono::seconds(1))); // a clock that went back
+  CHECK(kHeldTokenRefusedLoginInterval == std::chrono::minutes(5));
 }
 
 TEST_CASE("ClassifyRefreshTokenFailure falls through to a login for anything else", "[AuthBackoff]")

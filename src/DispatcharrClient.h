@@ -1196,6 +1196,9 @@ private:
   // The HTTP status of the failure that armed that cooldown (0 for no response), which EnsureAuthenticated() reports
   // for a call the cooldown turns away.
   long m_transientLoginFailedStatus = -1;
+  // When a login last followed a 5xx refresh whose probe with the held token got 401 (kHeldTokenRefused,
+  // ShouldLoginAfterHeldTokenRefused()); zero is never. Under m_authStateMutex.
+  std::chrono::steady_clock::time_point m_lastHeldTokenLoginAt{};
   // Matches ComputeLoginBackoffSeconds()'s own kInitialSeconds (AuthBackoff.cpp)
   // -- a transient failure gets the same first-failure wait a genuine
   // credential rejection does, it just never escalates beyond it.
