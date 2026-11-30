@@ -1992,6 +1992,25 @@ retrofitted-token-on-reattach paths need the updated plugin deployed to
 a live Dispatcharr instance to exercise end-to-end -- not yet done as of
 this writing.
 
+**What the token does not cover (2026-11-30, from the 2026-11-28 security
+audit sweep).** The addon's leg to the file server is always plain HTTP:
+`PluginUrlUtil.cpp` builds the URL with `http://` whatever the addon's
+HTTPS option says, so the token rides in clear in every request's query
+string, where a reverse proxy's access log in front of the port or a MITM
+on the LAN can see it. That gives read-only access to one channel's
+segments for the life of that buffer; there is no path escape, and one
+buffer's token does not open another's. Whether to move it to a request
+header is an open design question (`OPEN_ITEMS.md`, "The file server's
+access token travels in the query string"); the plugin's README now says
+to keep the port off the internet. Separately, the plugin's *saved values*
+are not admin-only: on Dispatcharr 0.34.1 any Standard (non-admin) account
+can read every plugin's saved values through `GET /api/plugins/plugins/`
+(the plugin views' read permission in `apps/plugins/api_views.py`), while
+running, configuring and importing a plugin stay admin-only. Nothing
+secret is stored there today (storage path, port, internal base URL, test
+channel), so a credential must never be put in one, the Internal base URL
+included; the README says so.
+
 ### `get_live_manifest` rebuilt its whole response from scratch on every call
 
 Found via the same comparative architecture review, not a live incident

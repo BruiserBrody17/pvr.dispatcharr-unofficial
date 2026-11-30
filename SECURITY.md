@@ -33,13 +33,23 @@ if you'd like that; just say so in the report.
   data is in scope. The Dispatcharr server itself, and your own
   credentials/network setup, are not.
 - **The two `dispatcharr-plugin/` Python plugins run server-side on
-  Dispatcharr**, exposed over Dispatcharr's own plugin `run/` HTTP API.
-  This is real attack surface -- anything a caller with API access could
-  do that the plugin didn't intend (path traversal, injection, hitting
-  something outside the plugin's own intended scope) is in scope. Real
-  vulnerabilities of exactly this shape have already been found and
-  fixed here via review; see `CHANGELOG.md` and `docs/TIMESHIFT.md` for
-  the write-ups.
+  Dispatcharr.** Their actions are called through Dispatcharr's own plugin
+  `run/` HTTP API (admin accounts only), but that is not all they expose:
+  - `timeshift_buffer` runs its own file server on its Buffer server port
+    (`9192` by default), which anyone who can reach that port can talk to
+    without a Dispatcharr account. Each buffer's files need that buffer's
+    access token, which travels in the URL over plain HTTP.
+  - `recording_edl` reads, and on request removes, files in the
+    recordings library, which other machines or containers sharing that
+    folder may be able to write to.
+
+  This is real attack surface -- anything a caller of either plugin, a
+  client of the file server or someone writing to the library could do
+  that the plugin didn't intend (path traversal, injection, reading or
+  removing something outside the plugin's own intended scope) is in scope.
+  Real vulnerabilities of exactly this shape have already been found and
+  fixed here via review; see `CHANGELOG.md`, `docs/TIMESHIFT.md` and
+  `docs/RECORDING_EDL.md` for the write-ups.
 - **Out of scope:** vulnerabilities in Dispatcharr itself (report to
   [that project](https://github.com/Dispatcharr/Dispatcharr) instead),
   Kodi-core, or ffmpeg -- and anything that requires an attacker to

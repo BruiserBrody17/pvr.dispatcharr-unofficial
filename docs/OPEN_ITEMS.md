@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**30 open, 495 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**29 open, 496 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -26,10 +26,11 @@ confirmed. The open ones came from:
   only, and the HEAD change is filed here as the missing 0.34 notes); its three tooling findings (the glue CI script's
   verdict, the release gate's Kodi and resources check, the CI skip's pull-request check), its four plugin findings,
   its four untested helper behaviours and its failed-API-key limit finding were fixed on 2026-11-29 and 2026-11-30.
-- Four from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
+- Three from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
   0.34.1's source, every finding checked against the code before it was filed, all LOW); its plain-HTTP repository
   URLs were refused, and its two `recording_edl` findings, the guide icon's scheme, the clear-text API key, the stack
-  overflow on a deeply nested answer and the parse memory the size caps did not bound fixed, on 2026-11-30.
+  overflow on a deeply nested answer and the parse memory the size caps did not bound fixed, on 2026-11-30;
+  its documentation finding (`SECURITY.md` and the plugin docs) on 2026-11-30.
 - One from the 2026-11-29 documentation sweep, not a documentation finding (those were all fixed the same day): a lock
   in `timeshift_buffer` that its follow-up on Dispatcharr 0.34's workers found held across file reads. The tooling
   hazard a reviewer ran into (`gen_unicode_tables.py` rewriting on any argument) was fixed on 2026-11-29.
@@ -62,11 +63,11 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 1 |
 | Open: Release, CI and manual testing | 2 |
-| Open: Upstream (Dispatcharr) or documentation accuracy | 7 |
+| Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 13 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 439 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 440 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -322,20 +323,6 @@ the recording or refresh events the addon follows; recordings list and retrieve 
 the channels the user may reach (`recordings_queryset_for_user()`, `apps/channels/dvr_access.py`); `/swagger/` is a
 permanent redirect to `/api/swagger/`; and plugin actions run as Celery tasks, with a 500 for a plugin's own error.
 Fix: add the rest to the section.
-
-#### `SECURITY.md` and the plugin docs understate what the plugins expose
-
-**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; documentation only.** `SECURITY.md`'s scope says the two plugins are "exposed over
-Dispatcharr's own plugin `run/` HTTP API" and frames the attacker as a caller with API access. `timeshift_buffer` also
-listens on its own published port (9192 by default), reachable with no Dispatcharr account, and `recording_edl`'s real
-exposure is the recordings library it walks (see the scrub entry under "Fix known"). Also, on 0.34.1 any Standard
-(non-admin) user can read both plugins' saved settings through `GET /api/plugins/plugins/` (the plugin views' read
-permission, `apps/plugins/api_views.py`); nothing secret is stored there today (storage path, port, internal URL, test
-channel and recording), while running, configuring and importing a plugin are admin-only, as the READMEs say. And the
-`timeshift_buffer` README does not say that the addon's leg to the file server stays plain HTTP when the addon's HTTPS
-setting is on. Confirmed from the Dispatcharr 0.34.1 source and the docs. Fix: name the file server port and the
-filesystem in `SECURITY.md`'s scope, note in `docs/TIMESHIFT.md` that plugin settings are readable by Standard users
-(so a credential must never go in one, such as in `internal_base_url`), and add the plain-HTTP note to the README.
 
 ### Known gaps, deliberately deferred
 
