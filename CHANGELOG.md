@@ -30,6 +30,8 @@ compare against.
   instead of showing a generic error.
 - A Dispatcharr account with the Streamer role, which can't read the channel list, now shows as "access denied" in Kodi
   with a notification saying so, instead of looking connected with no channels.
+- An account deleted on the server and created again under the same name now logs back in. Before, the addon kept
+  retrying its old session until Kodi was restarted.
 
 ## [0.14.6] - 2026-11-29
 

@@ -957,7 +957,9 @@ static void auth_reauth_failed(DispatcharrClient& cl)
   if (err.find("parse") != std::string::npos)
     FAIL("the groups error carries a JSON parse failure: %s", err.c_str());
 
-  ctl("bearer_401=/api/channels/recordings/5/");
+  // The token refused everywhere, as a revocation is (refuse_token): bearer_401 refuses it on one path only, so the
+  // probe a 5xx refresh now makes (ClassifyRefreshTokenFailure()) would find it accepted elsewhere.
+  ctl("refuse_token=A");
   ctl("refresh_status=503");
   ctl("login_status=503");
   Recording rec;
@@ -972,6 +974,89 @@ static void auth_reauth_failed(DispatcharrClient& cl)
     FAIL("expected exactly one 401 on the lookup, saw %ld", fake_stat("401 GET /api/channels/recordings/5/"));
   if (status != -1)
     FAIL("the lookup reported HTTP %ld, expected -1 (never retried)", status);
+}
+
+// Dispatcharr 0.34.1 refuses a deleted user's access token with 401 and answers its refresh with an HTML 500. The addon
+// took the 500 for an outage and kept refreshing the dead token, so an account deleted and recreated under the same
+// name never logged in again (docs/CLOSED_ITEMS.md, "A token refresh answered with 500 for a deleted account is retried
+// as an outage, so a recreated account is never logged in again"). Right after a refused token, a 500 refresh now falls
+// back to one login, whose new token the retried request carries.
+static void auth_refresh_500(DispatcharrClient& cl, const char* mode)
+{
+  // mode: none, the token refused on the request itself (a 401, then the refresh); "lapsed", the token's expiry hint
+  // gone before the request (Kodi idle a few minutes, or a wake: InvalidateAccessToken()), so the pre-flight check
+  // refreshes first and no 401 is ever seen; "outage", the refresh 500 and a probe that gets 503 too, a server that
+  // really fails; "works", the refresh 500 while the held token is still taken; "expired", the token refused and the
+  // login 500 too (a database down behind an answering web app, the held token only expired): at most one login.
+  const std::string m = mode ? mode : "";
+  std::string err;
+  if (!cl.EnsureAuthenticated(err))
+  {
+    FAIL("first authentication: %s", err.c_str());
+    return;
+  }
+  const long logins = fake_stat("POST /api/accounts/token/");
+  if (m == "outage")
+    ctl("refresh_status=500&me_status=503&login_access=A2");
+  else if (m == "works")
+    ctl("refresh_status=500&login_access=A2");
+  else if (m == "expired")
+    ctl("refuse_token=A&refresh_status=500&login_status=500");
+  else
+    ctl("refuse_token=A&refresh_status=500&login_access=A2");
+  if (m == "lapsed" || m == "outage" || m == "works" || m == "expired")
+    cl.InvalidateAccessToken();
+  Recording rec;
+  long status = 0;
+  const bool ok = cl.GetRecordingById(5, rec, err, &status);
+  INFO("%s: ok=%d status %ld, %ld more login(s), %ld refresh(es), %ld probe(s) of users/me",
+       m.empty() ? "refused" : m.c_str(), ok, status, fake_stat("POST /api/accounts/token/") - logins,
+       fake_stat("POST /api/accounts/token/refresh/"), fake_stat("GET /api/accounts/users/me/"));
+  if (m == "works")
+  {
+    if (!ok)
+      FAIL("the request failed although the server still takes the held token: %s", err.c_str());
+    if (fake_stat("POST /api/accounts/token/") != logins)
+      FAIL("logged in although the held token works");
+    return;
+  }
+  if (m == "expired")
+  {
+    // Two more cycles, each past the 30 s transient cooldown.
+    for (int k = 0; k < 2; ++k)
+    {
+      sleep_ms(31000);
+      cl.GetRecordingById(5, rec, err, &status);
+    }
+    const long more = fake_stat("POST /api/accounts/token/") - logins;
+    INFO("expired, three cycles: %ld login(s), %ld refresh(es), %ld probe(s)", more,
+         fake_stat("POST /api/accounts/token/refresh/"), fake_stat("GET /api/accounts/users/me/"));
+    if (more != 1)
+      FAIL("%ld logins in three cycles of a refused, expired token with logins failing: at most one per interval",
+           more);
+    return;
+  }
+  if (m == "outage")
+  {
+    if (ok)
+      FAIL("the request succeeded through a failing server");
+    if (fake_stat("POST /api/accounts/token/") != logins)
+      FAIL("a refresh 500 with the server failing the probe too logged in (%ld logins)",
+           fake_stat("POST /api/accounts/token/") - logins);
+    return;
+  }
+  if (!ok)
+    FAIL("the request failed after the refresh's 500 (%s): it should have logged in again", err.c_str());
+  if (fake_stat("POST /api/accounts/token/") - logins != 1)
+    FAIL("expected exactly one login after the refused token, saw %ld",
+         fake_stat("POST /api/accounts/token/") - logins);
+  // The next request carries the new token: no further refusal, refresh or login.
+  const long refusals = fake_stat("401 GET /api/channels/recordings/5/");
+  if (!cl.GetRecordingById(5, rec, err, &status))
+    FAIL("the next request failed: %s", err.c_str());
+  if (fake_stat("401 GET /api/channels/recordings/5/") != refusals ||
+      fake_stat("POST /api/accounts/token/") - logins != 1)
+    FAIL("the next request was refused again or logged in again");
 }
 
 // A segment the rolling buffer let go of after the manifest the read went by answers 404. That read used to answer 0,
@@ -3189,6 +3274,8 @@ int main(int argc, char** argv)
       live_lost_notice(*cl);
     else if (what == "auth_refresh_rotated")
       auth_refresh_rotated(*cl);
+    else if (what == "auth_refresh_500")
+      auth_refresh_500(*cl, arg);
     else if (what == "auth_reauth_failed")
       auth_reauth_failed(*cl);
     else if (what == "live_blackhole_close")

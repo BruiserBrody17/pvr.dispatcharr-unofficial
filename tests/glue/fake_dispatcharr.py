@@ -942,7 +942,8 @@ class H(BaseHTTPRequestHandler):
                 with lock:
                     REFRESH["n"] += 1
                     return self.J(200, {"access": "A", "refresh": "R%d" % REFRESH["n"]})
-            return self.J(200, {"access": "A", "refresh": "R"})
+            # login_access=T: the access token a login issues (A by default), so a scenario can tell a fresh login's.
+            return self.J(200, {"access": CTL["login_access"] or "A", "refresh": "R"})
         if p == "/api/accounts/token/refresh/":
             if CTL["refresh_status"]:  # a refresh that fails transiently (503) or is rejected (401)
                 return self.J(ctl_int("refresh_status"), {"detail": "refresh failed"})
@@ -955,6 +956,12 @@ class H(BaseHTTPRequestHandler):
                     REFRESH["n"] += 1
                     return self.J(200, {"access": "AR", "refresh": "R%d" % REFRESH["n"]})
             return self.J(200, {"access": "AR"})
+        # refuse_token=T: every API path rejects the access token T alone, as Dispatcharr does once the token's user is
+        # deleted; a token from a later login (login_access) is taken.
+        if CTL["refuse_token"] and self.headers.get("Authorization") == "Bearer " + CTL["refuse_token"]:
+            with lock:
+                counts["401 " + key] += 1
+            return self.J(401, {"detail": "Given token not valid for any token type", "code": "token_not_valid"})
         # bearer_401=<path>: that one API path rejects every access token, as after a revocation server-side.
         if CTL["bearer_401"] and p == CTL["bearer_401"] and self.headers.get("Authorization"):
             with lock:

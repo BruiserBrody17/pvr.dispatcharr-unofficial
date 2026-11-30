@@ -281,6 +281,15 @@ branch's independent review, fails on the branch's first version: its give-up re
 had the live give-up blame the file server's port. `status_fresh`, from the branch's live check, fails on the second
 version, which reported the last attempt's status: -1 again when the hung refresh is the first since a login).
 
+2026-11-30: after a 5xx refresh `EnsureAuthenticated()` probes the server with the access token it holds, and
+`ClassifyRefreshTokenFailure()` counts a 401 to that probe as a dead refresh token (`CLOSED_ITEMS.md`, "A token refresh
+answered with 500 for a deleted account is retried as an outage, so a recreated account is never logged in again"). One
+case pins it (`ShouldProbeAccessTokenAfterRefreshFailure()` only for a 5xx; a 401 probe making the failure a dead token;
+a 2xx probe letting the call go ahead with the held token; every other probe answer, and no response to the refresh,
+still transient), and another `ShouldLoginAfterHeldTokenRefused()` (at most one such login per 5 minutes); the wiring is
+the glue scenario `auth_refresh_500` in five modes (refused, `lapsed`, `outage`, `works`, `expired`; in CI), the first
+two failing on the old code and the last two on the branch's first probe version.
+
 ### `CatchupSessionCache`
 
 `CatchupSessionCache` is `ShouldReuseCachedCatchupSession()` (added

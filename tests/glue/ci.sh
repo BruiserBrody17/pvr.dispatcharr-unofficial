@@ -94,6 +94,11 @@ run "live (failed fetches handed back)" TMO=30 T=120 -- live_outage_handback
 run_long "live (which notice ends a lost stream)" TMO=30 T=180 -- live_lost_notice
 run "rotated refresh tokens"     TMO=30 T=60 -- auth_refresh_rotated
 run "failed re-authentication, failed groups" TMO=30 T=60 -- auth_reauth_failed
+run "refused token, refresh answers 500"  TMO=30 T=60 -- auth_refresh_500
+run "lapsed token, refresh answers 500"  TMO=30 T=60 -- auth_refresh_500 lapsed
+run "refresh and probe both failing"      TMO=30 T=60 -- auth_refresh_500 outage
+run "refresh 500, held token still taken" TMO=30 T=60 -- auth_refresh_500 works
+run_long "held token refused, logins failing" TMO=30 T=120 -- auth_refresh_500 expired
 run "short-bounded stop behind a hung login" TMO=30 T=90 -- auth_flow_wait close
 run "short-bounded catch-up behind a hung login" TMO=30 T=90 -- auth_flow_wait catchup
 run "short-bounded stop after a slow refresh" TMO=30 T=60 -- auth_flow_wait handoff

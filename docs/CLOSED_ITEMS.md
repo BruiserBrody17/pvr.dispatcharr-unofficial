@@ -6,6 +6,63 @@
 
 ### Fixed
 
+#### A token refresh answered with 500 for a deleted account is retried as an outage, so a recreated account is never logged in again
+
+**Opened 2026-11-30, from the live check of the failed-API-key limit fix (`CLOSED_ITEMS.md`, "A 429 from Dispatcharr's
+failed-API-key limit ends a recording read, and a refused key can trip the limit"); LOW; pre-existing; the
+classification is unit-testable, the rest is glue.** Confirmed against a real Dispatcharr 0.34.1 with a throwaway
+account: once the account is deleted, its access token answers 401 on the API, but `POST /api/accounts/token/refresh/`
+with its refresh token answers an HTML 500, not the 401 a dead refresh token gets. The addon's 401 handling refreshes
+first, and `ClassifyRefreshTokenFailure()` (`AuthBackoff.h`) counts a 5xx as an outage (`kTransient`): the short
+cooldown, then the next refresh, never a full login. So an account deleted and recreated with the same name and
+password (an admin cleaning up users, or a server restored from an older backup) never gets logged in again: live, the
+addon kept refreshing every few seconds with the old token, and every lookup of the account's key failed, until the
+refresh token's lifetime (a day by default) or a Kodi restart. The released code behaves the same. Fix: when the
+refresh that answered 5xx was made because the same server had just answered a 401 (it is reachable, so this is not an
+outage), fall back to one full login, and keep `kTransient` for a refresh that is the first sign of trouble; and worth
+reporting to Dispatcharr (`TokenRefreshView` should answer 401 when the token's user is gone).
+
+**Fixed 2026-11-30, by asking the server, not as first proposed.** After a refresh that answers 5xx,
+`EnsureAuthenticated()` makes one request with the access token it holds (`GET /api/accounts/users/me/`, no 401 retry of
+its own, within what is left of a short-bounded caller's budget). A 401 to it means the server is up and refuses the
+token, so `ClassifyRefreshTokenFailure()` counts the refresh failure as a dead refresh token (`kRejected`): it is
+cleared and one full login follows, under `Login()`'s own backoff. Any other answer to the probe, or none, and no
+response to the refresh at all, stay an outage. The first version of the branch passed a flag from `Request()`'s 401
+handling instead; its review showed that path is rarely the one taken: once the token's expiry hint has lapsed (Kodi idle
+a few minutes, or a wake, which invalidates it), the pre-flight check of every API call refreshes before any request can
+see a 401, so the old behaviour came back unchanged, and a thread that got the 401 could also lose the auth lock to one
+that did not. A short-bounded caller's login now gets what is left of its budget after the refresh and the probe, not the
+whole bound again. Tests: a Catch2 case (the probe only after a 5xx, a 401 to it making the failure a dead token, every
+other probe answer and no response to the refresh staying transient); the glue scenario `auth_refresh_500` in three
+modes, all in CI (the fake refuses one access token on every path, `refuse_token`, and issues a new one on login,
+`login_access`): the token refused on the request itself, and with the hint lapsed first (`lapsed`), each one refresh,
+one probe, one login and both requests answered 200, where `Piers` failed both with no login and the flag version
+failed `lapsed`; and a failing server (`outage`, the probe answered 503), no login.
+
+Three follow-ups from the second review, the same day. A 401 to the probe can also be an access token that has merely
+expired (30 minutes; SimpleJWT checks expiry before touching the database), so a Dispatcharr whose web app is up while
+its database is down made the probe-driven login every 30 s for the whole outage, spending the server's login throttle
+(3 a minute per address). Such a login now happens at most once every 5 minutes (`ShouldLoginAfterHeldTokenRefused()`,
+`kHeldTokenRefusedLoginInterval`), and the refresh token is kept, so later cycles refresh and probe again rather than
+logging in; a deleted and recreated account is then logged in again within those 5 minutes. A probe the server answers
+2xx means the held token still works, so the call goes ahead with it for a minute (`kHeldTokenWorks`,
+`kHeldTokenWorksHint`) instead of failing over the refresh and reporting an outage. And the probe's budget is read once,
+so it cannot tick to 0 between the check and the use, which `Request()` reads as no bound. The glue scenario gained
+`works` (the call goes ahead, no login) and `expired` (the token refused and the login 500 too, three cycles 31 s apart:
+one login, three refreshes and probes); on the previous version `works` failed the call and `expired` logged in on all
+three cycles. The existing `auth_reauth_failed` now refuses the token on every path (`refuse_token`) rather than on one
+(`bearer_401`), as a real revocation does, since the probe would otherwise find the token accepted elsewhere. The upstream half (`TokenRefreshView`
+answering 500 instead of 401 for a deleted user) is not reported, as with the other upstream notes. Checked live, below.
+
+Live on Kodi 22 RC2 (Linux, the branch's CI build of `788b344`) against a real Dispatcharr 0.34.1, 2026-11-30, with a
+throwaway admin-level account and a logging proxy in front of the server (created for the check and removed after).
+With Kodi idle, the account was deleted and at once recreated under the same name and password, twice. The first time
+the addon's next request came while the token's hint still held: the recordings list answered 401, the refresh 500, the
+probe of `users/me` 401, the login 200, and the retried list and the requests after it 200, within a second. The second
+time the swap was timed just after the hint lapsed, the path the branch's first version missed: with no 401 seen first,
+the pre-flight refresh answered 500, the probe 401, the login 200, and the requests after it 200. No Kodi restart either
+time. The database-down case (finding 1 of the second review) was not run: there is no shell on the server.
+
 #### `live_tail_bound`'s 1,800 ms per-read bound missed by 22 ms on a busy CI runner
 
 **Opened 2026-11-30, from the `Omega` port's CI run of the failed-key limit fix; a test-only change.** The glue scenario

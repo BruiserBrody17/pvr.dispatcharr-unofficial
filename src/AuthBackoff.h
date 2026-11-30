@@ -124,23 +124,65 @@ inline bool ShouldCountTowardLoginBackoff(long httpCode)
 //                 answer the first one.
 //   kOther     -- anything else (a malformed body, an unexpected 4xx): fall
 //                 through to Login() as always, keeping the refresh token.
-// Pulled out of EnsureAuthenticated() so the mapping is pinned by a test
-// instead of resting on three inline conditions staying in agreement.
+// One exception to kTransient (added 2026-11-30): Dispatcharr 0.34.1 answers the refresh of a deleted user's token with
+// a 500, so treating every 5xx as an outage retried the dead refresh token for good and an account deleted and
+// recreated never logged in again (docs/CLOSED_ITEMS.md, "A token refresh answered with 500 for a deleted account is
+// retried as an outage, so a recreated account is never logged in again"). So after a 5xx refresh EnsureAuthenticated()
+// asks the server once more, with the access token it holds (ShouldProbeAccessTokenAfterRefreshFailure()): a 401 to
+// that probe
+// (`accessTokenProbeStatus`) means the server is up and refuses the token, which makes the refresh failure kRejected
+// and costs one login under Login()'s own backoff; any other answer, or none, leaves it an outage. The server is asked
+// rather than trusting whoever called: a caller that just got a 401 is not the only way here, since the pre-flight
+// check of every API call refreshes once the token's expiry hint has lapsed (Kodi idle a few minutes, or a wake),
+// before any 401 can be seen. No response at all to the refresh is never probed. Pulled out of EnsureAuthenticated() so
+// the mapping is pinned by a test instead of resting on three inline conditions staying in agreement.
 enum class RefreshTokenFailure
 {
   kRejected,
   kTransient,
   kOther,
+  // After a 5xx refresh, the probe with the held access token: refused (401), or answered (2xx). See below.
+  kHeldTokenRefused,
+  kHeldTokenWorks,
 };
 
-inline RefreshTokenFailure ClassifyRefreshTokenFailure(long httpCode)
+inline bool ShouldProbeAccessTokenAfterRefreshFailure(long httpCode)
+{
+  return httpCode >= 500 && httpCode < 600;
+}
+
+inline RefreshTokenFailure ClassifyRefreshTokenFailure(long httpCode, long accessTokenProbeStatus = 0)
 {
   if (httpCode == 401 || httpCode == 403)
     return RefreshTokenFailure::kRejected;
+  if (ShouldProbeAccessTokenAfterRefreshFailure(httpCode) && accessTokenProbeStatus == 401)
+    return RefreshTokenFailure::kHeldTokenRefused;
+  if (ShouldProbeAccessTokenAfterRefreshFailure(httpCode) && accessTokenProbeStatus >= 200 &&
+      accessTokenProbeStatus < 300)
+    return RefreshTokenFailure::kHeldTokenWorks;
   if (httpCode == 0 || (httpCode >= 500 && httpCode < 600))
     return RefreshTokenFailure::kTransient;
   return RefreshTokenFailure::kOther;
 }
+
+// kHeldTokenRefused leads to a login, but not on every cycle: the held token may only have expired (30 minutes in
+// 0.34.1, and SimpleJWT checks expiry before touching the database), so a Dispatcharr whose web app is up while its
+// database is down answers the probe 401 and the refresh and the login 500, and a login every 30 s would spend the
+// server's login throttle (3 a minute per address) for the whole outage. So at most one such login per interval, and
+// the refresh token is kept, so later cycles refresh and probe again rather than going straight to a login. A deleted
+// and recreated account is then logged in again within the interval. A time point of zero is "never".
+constexpr std::chrono::minutes kHeldTokenRefusedLoginInterval{5};
+
+template <typename TimePoint> bool ShouldLoginAfterHeldTokenRefused(TimePoint lastLoginAt, TimePoint now)
+{
+  if (lastLoginAt == TimePoint{} || now < lastLoginAt)
+    return true;
+  return now - lastLoginAt >= kHeldTokenRefusedLoginInterval;
+}
+
+// kHeldTokenWorks: the refresh failed but the held token was just accepted, so the call goes ahead with it, trusted for
+// this long before the next refresh is tried (its real expiry is unknown here).
+constexpr std::chrono::seconds kHeldTokenWorksHint{60};
 
 // Whether the short transient-failure cooldown turns an authentication attempt away. A cooldown armed by a call
 // that only waited the short bound (ShortRequestTimeoutMs()) proves little about a server that is merely slow: a
