@@ -92,6 +92,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 | `b85e7ba`, `5d04746` | not ported: `Omega` release line | `0.13.3` and its CoreELEC checksum; `Piers` has its own `0.14.3` (`07eaf96`, `fb36f8b`). |
 | `c9d712e` | not ported: Kodi 21 only | Files the delay seen on Kodi 21 between a realtime event and the timers it announced; Kodi 22 showed them within 15 s. The `Omega` commits between `5d04746` and it are ports from `Piers`, each logged under "Ported to Omega". |
 | `05eff79` | `16e6caf` (`git cherry-pick -x`, applied cleanly) | The live check of the Kodi-version hold with the `Omega` build of the port, docs only |
+| `c0a5047` | `5e5f73b` (`git cherry-pick -x`, `OPEN_ITEMS.md`'s counts fixed by hand) | 32-bit CoreELEC on Kodi 21 can't install from the repository (GitHub issue #3): documented, the index test's platform table corrected and the deferred fix filed. Made on `Omega` first because only Kodi 21 is affected; the site and its docs serve both lines. |
 
 ### Ported to Omega
 
