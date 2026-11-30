@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**23 open, 514 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**21 open, 516 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -18,10 +18,11 @@ confirmed. The open ones came from:
 - One user report from 2026-11-24 (GitHub issue #3): the repository offering nothing to 32-bit CoreELEC on Kodi 21.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Eight from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
+- Six from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
   addon or plugins), all proposals; its two missing drift guards were added, and the glue harness driver's unlocked
   read closed, on 2026-11-29; its dead code was removed, the manifest's two unread fields and per-poll encoding
-  fixed, and the guide's spare vector capacity given back, on 2026-11-30.
+  fixed, the guide's spare vector capacity given back, an unchanged live manifest left unparsed and the live open's
+  file-server probe skipped after the manifest route answered, on 2026-11-30.
 - One from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
   every finding checked against the code before it was filed, all LOW); its three tooling findings (the glue CI
   script's verdict, the release gate's Kodi and resources check, the CI skip's pull-request check), its four plugin
@@ -64,8 +65,8 @@ folder) was fixed the same day.
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 8 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 457 |
+| Open: Refactoring and optimization | 6 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 459 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 47 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -381,25 +382,6 @@ against the code before it was filed. None is a bug. Measurements are from out-o
 one x86 Linux machine (g++ -O2, Python 3.12); nothing was measured on an ARM box. "Untested side" means the code is
 outside the unit-tested boundary (`CLAUDE.md`), so the change needs the reviewer, a live check and a go-ahead.
 
-#### The addon re-parses an unchanged live manifest on every poll
-
-**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; optimization, measured; untested side.**
-In Server-side mode `RefreshLiveManifest()` downloads the route's whole manifest, parses it into a JSON DOM, scans every
-entry twice under `m_liveStateMutex` (`ParseNewLiveManifestSegments()`, `OldestLiveManifestSequence()`) and frees it,
-two to three times a second, paused included. The plugin answers byte-identically until its playlist changes (the
-segment JSON is cached per `_SegmentList`; the rest is the sequence, totals and `ended`), so with 2 s segments about
-five polls in six apply nothing new. Parse, scans and free per poll: 0.13 ms at 60 segments, 3.6 ms at 1,800 (the
-defaults' full buffer, 253 KiB), 16.4 ms at 7,200 (the cap, 1 MiB); about 11 ms of CPU a second at the defaults. A
-compare of two equal 253 KiB bodies is about 32 us. Proposal: keep the last successfully applied route body in
-`LiveTimeshiftStreamState` (cleared with it), and when a fetched body equals it, do the keep-alive stamps as now and
-return without parsing; store it only after a successful apply, so an error answer is always parsed; split
-`FetchLiveManifestRoute()` into the transfer and the wrap. It rests on a re-apply of the same manifest being a no-op
-(same base URL, port and route; only higher sequences appended; `ended` and the oldest sequence only move one way;
-`PruneRolledOffLiveSegments()` idempotent), which the review should try to break. The plugin can still send a new body
-with no playlist change, when its re-stat of the newest segment finds a new size; a byte compare stays correct then.
-Tests: a Catch2 case for the extracted "same body as last applied" decision, and a glue scenario (unchanged manifest for
-several polls, then a new segment, the read carries on).
-
 #### An unchanged live manifest is still sent in full
 
 **Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; design decision, computed (not
@@ -411,7 +393,8 @@ no body after the same side effects (heartbeat, stream-switch follow), which nee
 peer ignores the header; or a `since=<sequence>` query answered with only newer entries plus an explicit oldest
 sequence (the client must then read that field, not compute it from a filtered list, or it prunes the whole buffer).
 Harmless on a wired LAN; it matters for a client on Wi-Fi or a WAN with a long buffer. Both sides and both branches
-change, with live checks; the parse skip above takes most of the addon's CPU share first.
+change, with live checks; the addon's parse skip (`CLOSED_ITEMS.md`, "The addon re-parses an unchanged live manifest
+on every poll", fixed 2026-11-30) already took most of its CPU share.
 
 #### `EpgEntry` is 352 bytes, most of it inline strings few programmes use
 
@@ -425,21 +408,12 @@ credits, so a guide with credits on most would gain little. Touches the parser, 
 `PVRDispatcharr.cpp` (untested side) and about 50 test references; worth it only for large guides on memory-constrained
 devices.
 
-#### The live open probes the file server it has just heard from
-
-**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; one round trip; untested side.**
-`OpenLiveTimeshiftStream()` sends a HEAD (`ProbeTimeshiftFileServer()`) after the first manifest to check the file
-server's port is reachable, but with plugin 0.8.19 or later that manifest normally came from the file server's own
-route, so the port has just answered. The comment above the probe still says the manifest "came back through
-Dispatcharr's own port". Skip the probe when the route answered during this open, keep it on the action fallback, and
-correct the comment. One HEAD and one connection fewer per Server-side channel open.
-
 #### DispatcharrClient: finish the curl RAII conversion and narrow its public surface
 
 **Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; structural; untested side.**
-- `CurlEasyHandle` and `CurlHeaderList` are used only by `Head()` and `SendTimeshiftHeartbeat()`. Seven one-shot sites
-  still pair init and cleanup by hand (`Request()`, `GetXmlTvGuide()`, `RunWarmHold()`, `FetchRawInProgressPlaylist()`,
-  `ProbeSegmentByteSize()`, `OpenRecordingStream()`, `FetchLiveManifestRoute()`), and the in-progress read frees its
+- `CurlEasyHandle` and `CurlHeaderList` are used only by `Head()`, `SendTimeshiftHeartbeat()` and (since 2026-11-30)
+  `FetchLiveManifestRoute()`. Six one-shot sites still pair init and cleanup by hand (`Request()`, `GetXmlTvGuide()`,
+  `RunWarmHold()`, `FetchRawInProgressPlaylist()`, `ProbeSegmentByteSize()`, `OpenRecordingStream()`), and the in-progress read frees its
   header list on two separate paths. Use the holders there and `CurlHeaderList` at the three persistent-handle reads.
 - The bounded-fetch failure text ("ran out of memory" / "exceeded the N MiB limit" / curl's error) is written out three
   times: a pure `DescribeBoundedFetchFailure` function beside `BoundedStringSink`, with a Catch2 case. The messages must

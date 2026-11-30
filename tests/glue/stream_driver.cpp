@@ -1943,13 +1943,17 @@ static void live_refresh_throttle(DispatcharrClient& cl)
 // manifest names the route (manifest_route=1), the polls must go there and not to the action, name the viewer, and a
 // paused viewer polled that way needs no keep-alive HEAD, nor a playing one the heartbeat action. While the route fails
 // (route_status=503) the action answers, the route is tried again only after kManifestRouteRetryDelay, and reads go on;
-// once it answers again the polls go back to it.
+// once it answers again the polls go back to it. The open does not probe the file server the route has just answered
+// from (ShouldProbeTimeshiftFileServerOnOpen()), and a buffer that stops growing for a while, so that the route answers
+// the same bytes poll after poll (which are not parsed again, IsUnchangedManifestRouteAnswer()), then grows again,
+// plays on.
 static void live_manifest_route(DispatcharrClient& cl)
 {
   ctl("manifest_route=1");
   ctl("window=400");
   std::string err;
   const long openActions = live_manifest_requests();
+  const long openProbes = stat_count("HEAD /tsbuf/seg");
   if (!cl.OpenLiveTimeshiftStream("uuid", err))
   {
     FAIL("open: %s", err.c_str());
@@ -1959,6 +1963,9 @@ static void live_manifest_route(DispatcharrClient& cl)
   if (live_manifest_requests() != openActions)
     FAIL("the open polled the action %ld time(s) although start_buffer named the route",
          live_manifest_requests() - openActions);
+  if (stat_count("HEAD /tsbuf/seg") != openProbes)
+    FAIL("the open probed the file server %ld time(s) although its manifest route had just answered",
+         stat_count("HEAD /tsbuf/seg") - openProbes);
   std::vector<uint8_t> buf(1 << 16);
   auto play = [&](long forMs)
   {
@@ -2042,6 +2049,28 @@ static void live_manifest_route(DispatcharrClient& cl)
   if (dRoutes < 3 || dActions != 0)
     FAIL("once the route answered again it was polled %ld time(s) and the action %ld time(s) in 3 s", dRoutes,
          dActions);
+
+  ctl("live_freeze=1");
+  routes = stat_count("GET /tsbuf/manifest");
+  const uint64_t skippedBefore = cl.UnchangedLiveManifestPolls();
+  play(4000);
+  dRoutes = stat_count("GET /tsbuf/manifest") - routes;
+  const uint64_t dSkipped = cl.UnchangedLiveManifestPolls() - skippedBefore;
+  const int64_t frozenLength = cl.GetLiveTimeshiftStreamLength();
+  ctl("live_freeze=0");
+  bytes = play(4000);
+  const int64_t grownLength = cl.GetLiveTimeshiftStreamLength();
+  INFO("route, buffer stalled 4 s: %ld route poll(s), %llu left unparsed; then %ld bytes read, length %lld -> %lld",
+       dRoutes, (unsigned long long)dSkipped, bytes, (long long)frozenLength, (long long)grownLength);
+  if (dRoutes < 4)
+    FAIL("a stalled buffer's route was polled only %ld time(s) in 4 s", dRoutes);
+  // Every poll while frozen answers the bytes of the one before it; the first may still carry the last growth.
+  if ((long)dSkipped < dRoutes - 1)
+    FAIL("only %llu of a stalled buffer's %ld unchanged route answers were left unparsed", (unsigned long long)dSkipped,
+         dRoutes);
+  if (bytes == 0 || grownLength <= frozenLength)
+    FAIL("after the buffer grew again, %ld bytes were read and the length went from %lld to %lld", bytes,
+         (long long)frozenLength, (long long)grownLength);
   cl.CloseLiveTimeshiftStream();
 }
 

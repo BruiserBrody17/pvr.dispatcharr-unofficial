@@ -87,6 +87,9 @@ run "live (paused through a busy task pool, manifest route)" TMO=30 T=120 CTL="m
 run "live (first segment after 6 s, manifest route)" TMO=30 T=120 -- live_route_cold_start
 run "live (first segment after 25 s, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_late_start
 run "live (file server unreachable, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_fileserver_unreachable
+# 2 s segments, as by default: most polls bring the same manifest back, which is not parsed again.
+run "live (manifest route, 2 s segments)" TMO=30 T=120 CTL="manifest_route=1&seg_ms=2000" -- live
+run "live (chaos seeker, manifest route, 2 s segments)" TMO=30 T=120 CTL="manifest_route=1&seg_ms=2000" -- live_chaos
 run "live (6 s API latency)"     TMO=30 T=300 -- live_slow_open
 run "live (recycled segment, then 404s)" TMO=30 T=120 -- live_segment_recycled
 run "live (a read in a gap)"     TMO=30 T=60 -- live_read_gap

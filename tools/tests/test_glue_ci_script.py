@@ -68,9 +68,9 @@ def test_every_scenario_passing_passes(tmp_path):
 
 
 def test_a_failed_scenario_fails_and_is_named(tmp_path):
-    rc, out = _run(tmp_path, fail=["live_chaos"])
+    rc, out = _run(tmp_path, fail=["live_tail_close"])
     assert rc == 1, out
-    assert "FAIL  live (chaos seeker)" in out
+    assert "FAIL  live (close at the tail)" in out
     assert f"1 of {_scenario_count()} glue scenario(s) failed" in out
 
 

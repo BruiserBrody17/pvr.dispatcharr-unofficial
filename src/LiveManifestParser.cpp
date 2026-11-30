@@ -124,4 +124,9 @@ bool WrapManifestRouteAnswer(bool transferOk, long httpStatus, const std::string
   return true;
 }
 
+bool IsUnchangedManifestRouteAnswer(const std::string& body, const std::string& lastAppliedBody)
+{
+  return !lastAppliedBody.empty() && body == lastAppliedBody;
+}
+
 } // namespace dispatcharr
