@@ -112,6 +112,11 @@ Kodi checks the repository for new releases on its own schedule. After an upgrad
 replaces the Kodi 21 build with the Kodi 22 one by itself. On Linux, the ARM build
 offered is the CoreELEC one; it has only been tested on CoreELEC.
 
+**32-bit CoreELEC on Kodi 21** (its `arm` images, such as Amlogic-ng): the repository can't offer the addon there, and
+it shows only the repository itself. Install the `-coreelec-armv7.zip` from the newest `-Omega`
+[release](https://github.com/BruiserBrody17/pvr.dispatcharr-unofficial/releases) with **Install from zip file**
+instead (below), and repeat that for each new release.
+
 ### From a zip
 
 1. Download the zip for your platform from the
