@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**31 open, 503 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**32 open, 503 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -36,6 +36,7 @@ confirmed. The open ones came from:
 - One from the 2026-11-29 review of the `recording_edl` scrub's descriptor walk: a bind mount of the recordings root.
 - One from the 2026-11-30 live check of the failed-API-key limit fix: a deleted account's token refresh answered with
   500, which keeps a recreated account from logging in.
+- One from the `Omega` port's CI run on 2026-11-30: a glue scenario's per-read bound missed by 22 ms on a busy runner.
 - One from the 2026-11-29 review and live check of the settings re-delivery's destroy fix: the half second a destroy
   waits before its abort reaches a request in flight.
 
@@ -61,7 +62,7 @@ two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding'
 | Open: Fix known, not yet done | 3 |
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 1 |
-| Open: Release, CI and manual testing | 3 |
+| Open: Release, CI and manual testing | 4 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
@@ -268,6 +269,17 @@ Actions honours a workflow `permissions:` block depends on its version; if it do
 gets as `CI_TOKEN` is write-capable for runs of this repository's own branches. The exposure is small (that step runs
 only standard-library Python and git, and every checkout sets `persist-credentials: false`), but worth one look at the
 token's real scope, for example by having a throwaway branch's run try a harmless write with it.
+
+#### `live_tail_bound`'s 1,800 ms per-read bound missed by 22 ms on a busy CI runner
+
+**Opened 2026-11-30, from the `Omega` port's CI run of the failed-key limit fix; a test-only change.** The glue scenario
+`live_tail_bound` ("live (tail wait in slices)" in `ci.sh`) failed `glue-harness` once: one read at the live tail took
+1,822 ms against its 1,800 ms bound, under ASan with sixteen scenarios sharing the runner. The change under test does not
+touch the live path, the scenario passed 3 of 3 locally and on the job's rerun, and every other job was green. The bound
+is there to catch a read that waits out the whole tail budget again instead of handing it back in one-second slices
+(`kLiveTailWaitSliceMs`), which took several seconds before the slicing, so a wider bound still catches that. Fix: raise
+it with a comment saying why (2,500 ms, say), or measure the read's own wait rather than its wall time, as the
+series-rule speed test now counts work.
 
 ### Upstream (Dispatcharr) or documentation accuracy
 
