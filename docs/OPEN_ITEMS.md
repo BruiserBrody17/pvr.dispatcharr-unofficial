@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**29 open, 506 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**30 open, 506 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -15,6 +15,7 @@ confirmed. The open ones came from:
 - One upstream note on Kodi from the 2026-11-16 live check of the settings re-delivery: a GUI deadlock after a PVR
   client restart.
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
+- One user report from 2026-11-24 (GitHub issue #3): the repository offering nothing to 32-bit CoreELEC on Kodi 21.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
 - Twelve from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
@@ -60,7 +61,7 @@ two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding'
 | Open: Design decision needed | 1 |
 | Open: Release, CI and manual testing | 3 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
-| Open: Known gaps, deliberately deferred | 2 |
+| Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 13 |
 | Closed (in CLOSED_ITEMS.md): Fixed | 449 |
@@ -365,6 +366,19 @@ assumption: partially hardened, not fully" section covers the instance tracking 
 persistence settings and the recurring rule tag assume one instance too. Worth doing only if someone runs two Dispatcharr servers, or wants two accounts (admin for the companion
 plugins, non-admin otherwise) against one server from one Kodi; the migration step and the per-instance settings
 handling in `OnAddonSettingChanged()` are the work. Not started.
+
+#### 32-bit CoreELEC on Kodi 21 can't install from the repository
+
+**Opened 2026-11-30, from GitHub issue #3 (reported 2026-11-24); cause read from Kodi's and CoreELEC's source, not yet
+seen live here; documented, fix deferred.** On CoreELEC 21's 32-bit `arm` images (Amlogic-ng), the repository shows
+only itself: that Kodi build does not accept the CoreELEC entry's `linux-armv7`, and every tag it does accept (`all`,
+`linux`) every other Linux Kodi 21 accepts too (`BUILDING.md`, "Distribution: the Kodi repository", the **Platform**
+bullet). The reporter found `linux` but no `linux-armv7` in their `kodi.bin`, which agrees. README.md and
+TROUBLESHOOTING.md send those users to Install from zip, so they get no automatic updates. The fix, if they ask for
+updates: a second repository addon with its own id, version and Kodi 21 index, in which the CoreELEC entry is tagged
+`linux`, installed only on those boxes. The cost is a fifth versioned piece through `tools/build_kodi_repo.py`, the
+release gate and the Pages site, and the risk that a copy installed on a Linux PC offers it the ARM build. `Omega`
+only: `Piers`'s CoreELEC build is `aarch64`. `tools/tests/test_build_kodi_repo.py` pins what that Kodi is offered.
 
 ### Tooling (tools/)
 

@@ -32,11 +32,14 @@ gate = _load("check_release_zip")
 TAG = "0.14.0-Piers"
 TAG_21 = "0.13.0-Omega"
 
-# The platform names each Kodi build accepts, from PlatformSupportsAddon's #if blocks.
+# The platform names each Kodi build accepts, from PlatformSupportsAddon's #if blocks. CoreELEC 21's 32-bit `arm`
+# images compile Kodi with -march=armv8-a, so __ARM_ARCH_7A__ is not defined and Kodi 21 adds no architecture name at
+# all (GitHub issue #3; Kodi 22 adds `linux-armv8`).
 KODI_PLATFORMS = {
     "linux x86_64": {"all", "linux", "linux-x86_64"},
     "linux aarch64 (CoreELEC)": {"all", "linux", "linux-aarch64"},
-    "linux armv7 (CoreELEC)": {"all", "linux", "linux-armv7"},
+    "linux armv7": {"all", "linux", "linux-armv7"},
+    "linux 32-bit armv8 (CoreELEC 21)": {"all", "linux"},
     "android aarch64": {"all", "android", "android-aarch64"},
     "android armv7": {"all", "android", "android-armv7"},
     "windows x86_64": {"all", "windx", "windows", "windows-x86_64"},
@@ -200,6 +203,27 @@ def test_kodi_21_line_takes_an_omega_tag_api_8_and_the_armv7_coreelec_build(tmp_
     paths = {_meta(e).findtext("path") for e in _entries(tmp_path / "site" / "kodi21")}
     assert TAG_21 + "/addon-pvr.dispatcharr-unofficial-0.13.0-linux.zip" in paths
     assert TAG_21 + "/addon-pvr.dispatcharr-unofficial-0.13.0-coreelec-armv7.zip" in paths
+
+
+def test_kodi_21_offers_each_platform_its_own_build_and_32_bit_coreelec_nothing(tmp_path):
+    # The CoreELEC 21 gap is documented, not fixed (OPEN_ITEMS.md): no tag reaches it without reaching every Linux Kodi
+    # 21, where its `.1` version would outrank the x86_64 build. This pins both halves.
+    repo.build_index(tmp_path / "site", "21", TAG_21, _release_21(tmp_path / "zips"))
+    entries = _entries(tmp_path / "site" / "kodi21")
+    expected = {
+        "linux x86_64": "linux",
+        "linux armv7": "coreelec-armv7",
+        "android aarch64": "android-aarch64",
+        "android armv7": "android-armv7",
+        "windows x86_64": "windows-x86_64",
+        "macOS arm64": "osx-arm64",
+    }
+    for kodi, accepted in KODI_PLATFORMS.items():
+        offered = [_meta(e).findtext("path") for e in _offered(entries, accepted)]
+        if kodi in expected:
+            assert offered == ["%s/addon-pvr.dispatcharr-unofficial-0.13.0-%s.zip" % (TAG_21, expected[kodi])], kodi
+        else:
+            assert offered == [], kodi
 
 
 def test_a_build_for_the_other_kodi_is_refused(tmp_path):

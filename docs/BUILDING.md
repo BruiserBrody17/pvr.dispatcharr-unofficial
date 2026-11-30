@@ -1110,6 +1110,16 @@ real GitHub releases):
   section above), so the index sets them from the asset name: `linux-x86_64` for the Linux build, `linux-aarch64` /
   `linux-armv7` for CoreELEC, the zip's own tag otherwise. Live, the Linux Kodi kept exactly the `linux-x86_64` entry.
   An ARM Linux that is not CoreELEC is offered the CoreELEC build (README.md says so).
+  **Kodi 21's 32-bit CoreELEC is offered nothing** (GitHub issue #3, reported 2026-11-24; read from source on
+  2026-11-30, not yet seen live here). Kodi adds `linux-armv7` to its list only when compiled with `__ARM_ARCH_7A__`,
+  and CoreELEC 21's `arm` images (Amlogic-ng: `TARGET_CPU=cortex-a53`) compile with `-march=armv8-a+crc`
+  (`config/arch.arm`), for which the CoreELEC toolchain defines `__ARM_ARCH_8A__` instead; CoreELEC's own Kodi fork at
+  the commit `coreelec-21` builds has the same list. That Kodi accepts only `all` and `linux`. Tagging the entry
+  `linux` would not do: every Linux Kodi 21 accepts it, and Kodi keeps the highest version of an addon across a
+  repository's entries (`CAddonRepos::AddAddonIfLatest`), so the CoreELEC build's `<version>.1` would beat the x86_64
+  build's `<version>` on a Linux PC and replace an installed copy. README.md and TROUBLESHOOTING.md send those users
+  to the zip; `OPEN_ITEMS.md`'s "32-bit CoreELEC on Kodi 21 can't install from the repository" has the deferred fix.
+  Kodi 22 adds `linux-armv8` for `__ARM_ARCH_8A__`, and `Piers`'s CoreELEC build is `aarch64` (`linux-aarch64`).
 - **Kodi version.** A repository `<dir>` is used only when Kodi's `xbmc.addon` version (`ADDON_API` in Kodi's
   `version.txt`: 21.3.0 for Kodi 21.3, 21.90.901 for 22.0 RC1) lies within its `minversion`..`maxversion`
   (`CRepository::CRepository`). Live, Kodi 21.3 fetched only `kodi21/` and `repo/`, Kodi 22 only `kodi22/` and

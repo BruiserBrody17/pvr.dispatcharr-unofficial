@@ -4163,6 +4163,14 @@ there fails and goes to `docs/` instead (CLAUDE.md, "Keep this file short").
 `api_key`, a token or a secret) has a masked (`<hidden>true</hidden>`) edit control; it fails on the `settings.xml` that
 showed the API key in clear text.
 
+2026-11-30: `test_build_kodi_repo.py`'s platform table had CoreELEC 21's 32-bit images accepting `linux-armv7`, but they
+compile Kodi for ARMv8-A (`__ARM_ARCH_8A__`, not `__ARM_ARCH_7A__`), so Kodi 21 accepts only `all` and `linux` there
+(GitHub issue #3; `docs/BUILDING.md`'s **Platform** bullet, read from Kodi's and CoreELEC's source). The table now
+lists a real ARMv7-A Linux and that CoreELEC build separately, and
+`test_kodi_21_offers_each_platform_its_own_build_and_32_bit_coreelec_nothing` builds a Kodi 21 index and checks what
+each platform is offered. The CoreELEC gap is documented, not fixed (`OPEN_ITEMS.md`); the test fails if the CoreELEC
+entry is retagged `linux`, which would give an x86_64 Linux Kodi 21 two entries, the ARM one with the higher version.
+
 ### `kodi_smoke_test.py`
 
 `tools/kodi_smoke_test.py` (added 2026-09-29, fixing several real,

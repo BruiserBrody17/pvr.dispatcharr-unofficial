@@ -21,6 +21,7 @@ what was tried) are in [TROUBLESHOOTING_DETAIL.md](TROUBLESHOOTING_DETAIL.md).
 | No Record button or Timers window, or "You do not have permission" when recording | [Permissions](#recording-is-refused-or-record-and-delete-are-missing) |
 | Deleting a series timer fails with a notice that it was left in place | [Series timers](#kodi-wont-delete-a-series-timer) |
 | Nothing works after install or reboot, every PVR call fails | [Kodi startup](#kodi-does-not-start-the-addon) |
+| The project's repository lists only itself, with no PVR clients (32-bit CoreELEC) | [Repository on 32-bit CoreELEC](#the-repository-lists-only-itself-on-32-bit-coreelec-kodi-21) |
 | Something odd in Kodi's own screens (guide grid, timers list, a recording's length) | [Kodi quirks](#known-kodi-core-quirks-confirmed-not-this-addons-bug) |
 
 ## A channel fails to start, then plays when you try again
@@ -156,6 +157,21 @@ These are not bugs; they come from running several separate Kodi installs agains
   addon logs nothing. Disable the old addon; the new one starts within seconds.
 - **After a cold Kodi reboot, nothing works and the addon logs nothing.** Seen on CoreELEC hardware. In Kodi, disable the
   addon and enable it again a few seconds later; a plain restart doesn't reliably help.
+
+## The repository lists only itself on 32-bit CoreELEC (Kodi 21)
+
+On CoreELEC 21's 32-bit `arm` images, such as Amlogic-ng, opening **Dispatcharr PVR Client (Unofficial) Repository**
+under **Install from repository** shows only the repository addon, with no **PVR clients** category. Kodi refreshes the
+repository without an error, and its log shows it reading the addon's entry.
+
+- **Why.** Kodi 21 lists a repository's addon only for the platforms its own build accepts. These images run 64-bit
+  ARM processors in 32-bit mode, which Kodi 21 has no platform name for, so it accepts only entries meant for every
+  Linux. The repository can't publish the CoreELEC build that way: Kodi installs the highest version it is offered, so
+  every Linux PC on Kodi 21 would be given the CoreELEC build too. CoreELEC's 64-bit (`aarch64`) images, which the Kodi
+  22 builds are for, aren't affected.
+- **What to do.** Download `addon-pvr.dispatcharr-unofficial-<version>-coreelec-armv7.zip` from the newest `-Omega`
+  release and install it with **Add-ons -> Install from zip file**. Kodi doesn't update an addon installed from a zip, so
+  install each new release the same way.
 
 ## Recording is refused, or Record and Delete are missing
 
