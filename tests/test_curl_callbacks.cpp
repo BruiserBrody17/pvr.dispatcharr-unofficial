@@ -8,24 +8,6 @@
 using namespace dispatcharr;
 
 // ---------------------------------------------------------------------
-// WriteCallback
-// ---------------------------------------------------------------------
-
-TEST_CASE("WriteCallback appends to the target string", "[CurlCallbacks]")
-{
-  std::string out;
-  const char* chunk1 = "hello ";
-  const char* chunk2 = "world";
-
-  size_t r1 = WriteCallback(const_cast<char*>(chunk1), 1, std::strlen(chunk1), &out);
-  size_t r2 = WriteCallback(const_cast<char*>(chunk2), 1, std::strlen(chunk2), &out);
-
-  CHECK(r1 == std::strlen(chunk1));
-  CHECK(r2 == std::strlen(chunk2));
-  CHECK(out == "hello world");
-}
-
-// ---------------------------------------------------------------------
 // FixedBufferWriteCallback / FixedBufferSink
 // ---------------------------------------------------------------------
 
@@ -240,7 +222,7 @@ TEST_CASE("ContentLengthHeaderCallback leaves the total untouched on a non-numer
 // BoundedWriteCallback
 // ---------------------------------------------------------------------
 
-TEST_CASE("BoundedWriteCallback appends like WriteCallback while under the limit", "[CurlCallbacks]")
+TEST_CASE("BoundedWriteCallback appends to the target string while under the limit", "[CurlCallbacks]")
 {
   std::string out;
   BoundedStringSink sink{&out, 100};
@@ -335,14 +317,6 @@ TEST_CASE("BoundedWriteCallback fails the transfer instead of throwing when the 
   CHECK(BoundedWriteCallback(&byte, 1, tooBig, &sink) == 0);
   CHECK(sink.exceeded);
   CHECK(sink.allocationFailed);
-  CHECK(out == "kept");
-}
-
-TEST_CASE("WriteCallback returns 0 instead of throwing when the buffer cannot grow", "[CurlCallbacks]")
-{
-  std::string out = "kept";
-  char byte = 'x';
-  CHECK(WriteCallback(&byte, 1, out.max_size() + 1, &out) == 0);
   CHECK(out == "kept");
 }
 

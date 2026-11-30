@@ -65,7 +65,6 @@ std::string FormatChannelGuideKey(bool hasChannelNumber, double value, int chann
 
 // Convenience accessors over SplitChannelNumber() for call sites that
 // only need one part.
-std::string FormatChannelNumberKey(double value);
 int WholeChannelNumber(double value);
 int SubChannelNumber(double value);
 

@@ -446,8 +446,9 @@ already caused one real regression, 2026-09-09).
 
 ### `ChannelNumber`
 
-`ChannelNumber` is `SplitChannelNumber()` and its three accessors
-(added 2026-09-30, fixing a real, live-confirmed bug -- see
+`ChannelNumber` is `SplitChannelNumber()` and its accessors (three; the
+tests-only key accessor was removed on 2026-11-30, its tests moved to
+`FormatChannelGuideKey()` and `SplitChannelNumber()`'s own key) (added 2026-09-30, fixing a real, live-confirmed bug -- see
 `docs/OPEN_ITEMS.md`'s entry on fractional channel numbers and
 `docs/EPG.md`'s "Fractional channel numbers" section): Dispatcharr's
 `channel_number` is a float server-side, so a subchannel like 5.1 is
@@ -2597,9 +2598,9 @@ known key. The same file also holds the decode counterpart used by
 FIN/opcode/MASK-bit/7-bit-length-field bit-twiddling from a frame's
 first 2 header bytes), `DecodeExtendedPayloadLength16()`/
 `DecodeExtendedPayloadLength64()` (the big-endian 126/127 extended-length
-sentinels), and `UnmaskPayload()` (the same XOR-cycling `BuildMaskedControlFrame()`
-applies when masking, exposed separately since the receive path unmasks
-an already-received payload rather than building one). Also holds
+sentinels), and until 2026-11-30 an unmask helper for the receive path,
+removed with that path's masked-frame branch once `IsValidServerFrame()`
+refused every masked frame before it (its three tests went with it). Also holds
 `DecideWebSocketDataFrameAction()` (added 2026-09-26, fixing a real bug
 found via a project-wide review, not reproduced live): the
 accumulate/drop/complete decision for a just-received data frame,
@@ -2880,8 +2881,9 @@ A hardening sweep on 2026-10-04 (an Opus read-only pass; the fixes and tests are
 tests. `PaddingPush.h` numbers every padding edit (`BeginPaddingEdit()`,
 `PaddingEdit`) so a late result can tell an older edit from a newer one, where
 comparing values let a parked older value overwrite a newer successful push.
-`CurlCallbacks` catches an allocation failure in `BoundedWriteCallback()`/
-`WriteCallback()` (`BoundedStringSink::allocationFailed`) and has lower response
+`CurlCallbacks` catches an allocation failure in `BoundedWriteCallback()`
+(`BoundedStringSink::allocationFailed`; the unbounded sink beside it, which no caller
+used, and its two tests were removed on 2026-11-30) and has lower response
 ceilings on a 32-bit build. `ComputeGuidePrevDays()` reads a catch-up depth of 0 as
 the 7-day default. `Recording::programTvgId` (from `custom_properties.program.tvg_id`)
 lets `MatchRecordingsToSeriesRules()` link a channel-less series rule's recordings,
@@ -2923,7 +2925,7 @@ line to 120 s; the Python CI job installs ffmpeg and sets `REQUIRE_FFMPEG` so th
 continuity-counter test cannot silently skip.
 
 A third sweep the same day (the ten "third hardening sweep" entries in
-`docs/OPEN_ITEMS.md`) added `SaturatingTimeGm()`/`PortableTimeGmSaturating()`
+`docs/OPEN_ITEMS.md`) added `SaturatingTimeGm()` and a one-line alias of it, removed 2026-11-30
 (`TimeUtil.h`: on a 32-bit `time_t`, a date from 2038 on saturates instead of reading as
 -1, which made a rule ending in 2099 look open-ended), made a 401 a retry-later adoption
 failure, re-parks the newer padding value when two direct pushes finish out of order,

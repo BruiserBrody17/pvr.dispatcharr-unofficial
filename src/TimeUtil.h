@@ -93,7 +93,7 @@ inline long long UtcCivilSeconds(const struct tm& tmVal)
   return days * 86400 + tmVal.tm_hour * 3600LL + tmVal.tm_min * 60LL + tmVal.tm_sec;
 }
 
-// The bounds PortableTimeGmSaturating() clamps to. With a 64-bit time_t they are a quarter of its range (about 73
+// The bounds SaturatingTimeGm() clamps to. With a 64-bit time_t they are a quarter of its range (about 73
 // billion years either side), so the difference of any two clamped values, and a day or an offset added to or taken
 // from one, fits: the earlier floor, the smallest time_t plus a year, overflowed `now - t` and `end - start` in the
 // 64-bit arithmetic of ClampedDurationSeconds(), IsWithinCatchupWindow() and CatchupSessionDurationMinutes(). A 32-bit
@@ -123,11 +123,6 @@ inline time_t SaturatingTimeGm(const struct tm* tmVal, time_t latest = kLatestRe
   return static_cast<time_t>(seconds);
 }
 
-inline time_t PortableTimeGmSaturating(const struct tm* tmVal)
-{
-  return SaturatingTimeGm(tmVal);
-}
-
 // The UTC time of a server timestamp's calendar fields, saturated. False, leaving `utc` alone, when a field is outside
 // its real range: SaturatingTimeGm() would carry it over the way timegm() does ("2026-13-45T25:61:61Z" came back as a
 // time about a year later, found by the 2026-10-04 second hardening sweep), and that wrong-but-plausible value would
@@ -138,7 +133,7 @@ inline bool ValidatedUtcFromCivilFields(const struct tm& fields, time_t& utc)
   if (fields.tm_hour < 0 || fields.tm_hour > 23 || fields.tm_min < 0 || fields.tm_min > 59 || fields.tm_sec < 0 ||
       fields.tm_sec > 60 || !IsValidCivilDate(fields.tm_year + 1900, fields.tm_mon + 1, fields.tm_mday))
     return false;
-  utc = PortableTimeGmSaturating(&fields);
+  utc = SaturatingTimeGm(&fields);
   return true;
 }
 

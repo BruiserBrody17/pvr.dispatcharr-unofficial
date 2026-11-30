@@ -252,16 +252,14 @@ TEST_CASE("FindAmbiguousChannelNumbers treats 5 and a whole-valued 5.0 as the sa
   CHECK(FindAmbiguousChannelNumbers(channels).count("5") == 1);
 }
 
-TEST_CASE("FindAmbiguousChannelNumbers keys match FormatChannelNumberKey() so the guide lookup agrees",
-          "[ChannelRenumbering]")
+TEST_CASE("FindAmbiguousChannelNumbers keys match ChannelGuideKey() so the guide lookup agrees", "[ChannelRenumbering]")
 {
-  // GetEPGForChannel() checks membership using FormatChannelNumberKey() of
-  // the channel's own number; an ambiguous set built any other way would
-  // silently never match.
+  // GetEPGForChannel() checks membership using ChannelGuideKey() of the
+  // channel; an ambiguous set built any other way would silently never match.
   std::vector<Channel> channels = {MakeChannel(1, 88882.5), MakeChannel(2, 88882.5)};
   auto ambiguous = FindAmbiguousChannelNumbers(channels);
   REQUIRE(ambiguous.size() == 1);
-  CHECK(*ambiguous.begin() == FormatChannelNumberKey(88882.5));
+  CHECK(*ambiguous.begin() == ChannelGuideKey(channels[0]));
 }
 
 TEST_CASE("FindAmbiguousChannelNumbers flags numbers below 1 that several channels share", "[ChannelRenumbering]")

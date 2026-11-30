@@ -6,6 +6,35 @@
 
 ### Fixed
 
+#### Dead and duplicated code left after earlier changes
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; dead code, each checked with a grep of
+`src/`, `tests/glue/` and `tools/`; tested side.**
+- `ReceiveTextMessage()`'s masked-frame branch (reading the mask key, `UnmaskPayload()`) cannot run:
+  `IsValidServerFrame()` refuses every masked frame first. Delete the branch and the `maskKey` local; `UnmaskPayload()`
+  is then used only by its own three tests (delete it or keep it; `CLOSED_ITEMS.md` cites it).
+- `WriteCallback()` (`CurlCallbacks`), the unbounded sink: every caller moved to `BoundedWriteCallback()`, only two test
+  cases use it, and removing it removes the one way back to an unbounded body. Comments and docs that cite it need
+  rewording (`check_doc_refs.py` lists them).
+- `FormatChannelNumberKey()` (`ChannelNumber`): tests only; a comment in `test_channel_renumbering.cpp` still says
+  `GetEPGForChannel()` uses it.
+- `PortableTimeGmSaturating()` (`TimeUtil.h`), a one-line alias of `SaturatingTimeGm()`; `LowerAscii()`
+  (`SeriesRuleTextMatch.cpp`), a private copy of `StringUtil`'s `ToLower()`.
+- `tools/build_kodi_repo.py`'s `asset_platform`: no caller anywhere.
+
+About 60 lines of source and 25 of tests.
+
+**Fixed 2026-11-30, all five as proposed.** The masked-frame branch and its `maskKey` local are gone from
+`ReceiveTextMessage()`, and the unmask helper with them (its three tests too: nothing else would call it); the
+unbounded `WriteCallback` and its two tests are gone, and the three `DispatcharrClient.cpp` comments that named it as
+the sink they replaced now say "an unbounded sink"; the tests-only key accessor is gone, its parser tests read
+`SplitChannelNumber()`'s own key, and the renumbering and locale tests now compare with `ChannelGuideKey()` and
+`FormatChannelGuideKey()`, the functions the guide lookup really calls; the saturating alias is gone (callers and
+`tools/tests/test_time_conversion_guard.py` name `SaturatingTimeGm()`), `ParseSeriesTextMode()` uses `StringUtil`'s
+`ToLower()` (the same ASCII-only lowering); and `asset_platform` is gone. No behaviour changes: the C++ suite, the glue
+harness and the Python suites pass, and the removed code was unreachable or called only from tests.
+
+
 #### `SECURITY.md` and the plugin docs understate what the plugins expose
 
 **Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; documentation only.** `SECURITY.md`'s scope says the two plugins are "exposed over

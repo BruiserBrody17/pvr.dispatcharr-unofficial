@@ -272,7 +272,7 @@ TEST_CASE("A pre-1970 date parses to its real time on every platform, not to the
 {
   // Windows' _mkgmtime() answered -1 here, which saturated to the floor.
   tm sixties = Utc(1960, 1, 1);
-  CHECK(PortableTimeGmSaturating(&sixties) == static_cast<time_t>(-315619200LL));
+  CHECK(SaturatingTimeGm(&sixties) == static_cast<time_t>(-315619200LL));
 }
 
 TEST_CASE("SaturatingTimeGm saturates a date a 32-bit time_t cannot represent", "[TimeUtil]")
@@ -315,11 +315,11 @@ TEST_CASE("SaturatingTimeGm also clamps a representable date beyond either bound
   CHECK(SaturatingTimeGm(&nearFloor, kLatest32, kEarliest32) == kEarliest32);
 }
 
-TEST_CASE("PortableTimeGmSaturating agrees with PortableTimeGm for an ordinary date", "[TimeUtil]")
+TEST_CASE("SaturatingTimeGm agrees with PortableTimeGm for an ordinary date", "[TimeUtil]")
 {
   tm a = Utc(2026, 10, 4);
   tm b = a;
-  CHECK(PortableTimeGmSaturating(&a) == PortableTimeGm(&b));
+  CHECK(SaturatingTimeGm(&a) == PortableTimeGm(&b));
 }
 
 TEST_CASE("The bounds leave room for the day and offset arithmetic callers do", "[TimeUtil]")

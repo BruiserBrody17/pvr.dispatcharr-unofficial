@@ -75,22 +75,6 @@ size_t ContentLengthHeaderCallback(char* buffer, size_t size, size_t nitems, voi
   return len;
 }
 
-size_t WriteCallback(char* ptr, size_t size, size_t nmemb, void* userdata)
-{
-  auto* out = static_cast<std::string*>(userdata);
-  // An exception must never leave a callback libcurl calls through C: returning
-  // fewer bytes than were offered makes the transfer fail with CURLE_WRITE_ERROR.
-  try
-  {
-    out->append(ptr, size * nmemb);
-  }
-  catch (const std::exception&)
-  {
-    return 0;
-  }
-  return size * nmemb;
-}
-
 size_t BoundedWriteCallback(char* ptr, size_t size, size_t nmemb, void* userdata)
 {
   auto* sink = static_cast<BoundedStringSink*>(userdata);

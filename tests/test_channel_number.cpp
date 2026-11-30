@@ -172,13 +172,10 @@ TEST_CASE("SplitChannelNumber accepts the exact boundaries of the usable range",
 
 TEST_CASE("the ChannelNumber accessors agree with SplitChannelNumber", "[ChannelNumber]")
 {
-  CHECK(FormatChannelNumberKey(5.1) == "5.1");
   CHECK(WholeChannelNumber(5.1) == 5);
   CHECK(SubChannelNumber(5.1) == 1);
-  CHECK(FormatChannelNumberKey(7.0) == "7");
   CHECK(WholeChannelNumber(7.0) == 7);
   CHECK(SubChannelNumber(7.0) == 0);
-  CHECK(FormatChannelNumberKey(0.0) == "0");
 }
 
 namespace
@@ -202,7 +199,7 @@ struct CommaDecimal : std::numpunct<char>
 };
 } // namespace
 
-TEST_CASE("FormatChannelNumberKey is locale-independent: a comma-decimal global locale cannot turn 5.1 into 5,1",
+TEST_CASE("The guide key is locale-independent: a comma-decimal global locale cannot turn 5.1 into 5,1",
           "[ChannelNumber]")
 {
   // The guide key must be exactly what Dispatcharr writes ("5.1"); a stream that honours the process locale
@@ -214,9 +211,9 @@ TEST_CASE("FormatChannelNumberKey is locale-independent: a comma-decimal global 
     plain << 5.1;
     REQUIRE(plain.str() == "5,1");
   }
-  const std::string key = FormatChannelNumberKey(5.1);
-  const std::string whole = FormatChannelNumberKey(12.0);
-  const std::string trailing = FormatChannelNumberKey(1234.5);
+  const std::string key = FormatChannelGuideKey(true, 5.1, 1);
+  const std::string whole = FormatChannelGuideKey(true, 12.0, 1);
+  const std::string trailing = FormatChannelGuideKey(true, 1234.5, 1);
   std::locale::global(previous);
   CHECK(key == "5.1");
   CHECK(whole == "12");

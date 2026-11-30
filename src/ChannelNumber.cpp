@@ -106,11 +106,6 @@ std::string FormatChannelGuideKey(bool hasChannelNumber, double value, int chann
   return GuideKeyText(value);
 }
 
-std::string FormatChannelNumberKey(double value)
-{
-  return SplitChannelNumber(value).key;
-}
-
 int WholeChannelNumber(double value)
 {
   return SplitChannelNumber(value).whole;

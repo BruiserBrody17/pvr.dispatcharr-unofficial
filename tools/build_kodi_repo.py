@@ -121,12 +121,6 @@ def asset_suffix(name, version):
     return suffix
 
 
-def asset_platform(name, version):
-    """The index <platform> for a release asset name, or None for a plugin zip."""
-    suffix = asset_suffix(name, version)
-    return PLATFORMS[suffix] if suffix else None
-
-
 def read_addon_xml(zip_path, addon_id):
     with zipfile.ZipFile(zip_path) as z:
         try:
