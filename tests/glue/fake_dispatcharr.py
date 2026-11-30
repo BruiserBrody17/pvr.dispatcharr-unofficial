@@ -323,6 +323,19 @@ threading.Thread(target=_ftp_trap, daemon=True).start()
 def pvr_route(h, method, p, q, body):
     if CTL["pvr_api_500"] == "1":
         return h.J(500, {"detail": "boom"})
+    # streamer=1 (with user_level=0): what 0.34.1 refuses a Streamer account whatever credential it sends -- the channel
+    # and group lists and core settings (IsStandardUser) and the DVR lists (no DVR access below user_level 1).
+    # streamer_settings=1 lets core settings answer all the same: an authenticated 200 while the channel list is still
+    # refused, which must not turn "access denied" back into "connected".
+    if CTL["streamer"] == "1" and p in (
+        "/api/channels/channels/",
+        "/api/channels/groups/",
+        *(() if CTL["streamer_settings"] == "1" else ("/api/core/settings/",)),
+        "/api/channels/recordings/",
+        "/api/channels/recurring-rules/",
+        "/api/channels/series-rules/",
+    ):
+        return h.J(403, {"detail": "You do not have permission to perform this action."})
     if p == "/api/core/version/":
         return h.J(200, {"version": "0.31.0"})
     if p == "/api/accounts/users/me/":

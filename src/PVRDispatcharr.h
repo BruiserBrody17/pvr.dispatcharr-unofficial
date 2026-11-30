@@ -639,6 +639,13 @@ private:
   // Set by Kodi's first call of an *Amount() method, which only its PVR GUI info thread makes, and only once the PVR
   // manager has finished loading this client (RequestSettingsRedelivery()).
   std::atomic<bool> m_kodiAskedForBackendProperties{false};
+  // The channel list answered 403 to the logged-in account (ChannelAccess.h): Kodi is told "access denied", and keeps
+  // being told so over any later proof that the login works, until a channel list loads. The notification that says
+  // why goes out once per instance.
+  std::atomic<bool> m_channelListRefused{false};
+  std::atomic<bool> m_channelListRefusalNotified{false};
+  void NoteChannelListRefused();
+  void NoteChannelListReadable();
   // Waits up to `duration`; returns false when the instance began shutting down first.
   bool SleepUnlessShuttingDown(std::chrono::seconds duration);
   std::mutex m_detachedThreadsMutex;

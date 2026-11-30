@@ -101,7 +101,9 @@ public:
   // that a token another thread has already replaced isn't invalidated again.
   void InvalidateAccessTokenIfCurrent(const std::string& rejectedToken);
 
-  bool GetChannels(std::vector<Channel>& out, std::string& error);
+  // `httpStatusOut`, if non-null, receives the list request's status (0 when no request was made): a 403 is an
+  // account that may not read channels (ChannelAccess.h).
+  bool GetChannels(std::vector<Channel>& out, std::string& error, long* httpStatusOut = nullptr);
   bool GetChannelGroups(std::vector<ChannelGroup>& out, std::string& error);
 
   // Receives what each login or token refresh proved about the link to Dispatcharr, and what the run of recent
@@ -686,6 +688,9 @@ public:
   // account configured for Server-side timeshift; not itself a permission gate
   // this addon enforces -- Dispatcharr's own server-side check is still
   // what actually matters.
+  // Whether the logged-in account has Dispatcharr's Streamer role (ChannelAccess.h, IsStreamerAccount()), from the same
+  // reused `users/me` answer as the admin check.
+  bool IsCurrentUserStreamer(bool& streamerOut, std::string& error);
   bool IsCurrentUserAdmin(bool& isAdminOut, std::string& error);
 
   // CoreSettings key "system_settings", field "catchup_enabled" -- the
@@ -1106,7 +1111,8 @@ private:
   // with `what` naming the endpoint in its errors. Returns the list, a pointer into `responseOut` (which must outlive
   // it), or nullptr with `error` set.
   const nlohmann::json* FetchList(const char* path, const std::string& what, nlohmann::json& responseOut,
-                                  std::string& error, std::initializer_list<const char*> keys = {"results"});
+                                  std::string& error, std::initializer_list<const char*> keys = {"results"},
+                                  long* httpStatusOut = nullptr);
 
   // POST to a plugin's run/ endpoint through Request(), which also accepts Dispatcharr 0.34's HTTP 500 that carries
   // the plugin's own error result (dispatcharr::IsPluginRunErrorEnvelope(), PluginRunResult.h): that body becomes

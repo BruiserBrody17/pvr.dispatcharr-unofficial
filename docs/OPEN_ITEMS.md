@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**32 open, 503 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**31 open, 504 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -32,7 +32,6 @@ confirmed. The open ones came from:
 - One from the 2026-11-29 documentation sweep, not a documentation finding (those were all fixed the same day): a lock
   in `timeshift_buffer` that its follow-up on Dispatcharr 0.34's workers found held across file reads. The tooling
   hazard a reviewer ran into (`gen_unicode_tables.py` rewriting on any argument) was fixed on 2026-11-29.
-- One from the 2026-11-29 live check of a Streamer-role account: the addon reports it connected and shows nothing.
 - One from the 2026-11-29 review of the `recording_edl` scrub's descriptor walk: a bind mount of the recordings root.
 - One from the 2026-11-30 live check of the failed-API-key limit fix: a deleted account's token refresh answered with
   500, which keeps a recreated account from logging in.
@@ -59,7 +58,7 @@ two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding'
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 2 |
-| Open: Fix known, not yet done | 3 |
+| Open: Fix known, not yet done | 2 |
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 1 |
 | Open: Release, CI and manual testing | 4 |
@@ -67,7 +66,7 @@ two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding'
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 13 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 446 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 447 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 47 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -156,24 +155,6 @@ top-level folders there. Dot directories are still skipped at descent, so Dispat
 `.timeshift` stay safe. It needs an admin's own template to point there (a bind mount cannot be made by someone who
 only writes to the library). Fix: compare `(st_dev, st_ino)` of the opened root and of each of its ancestors with
 `/data/recordings`'s, and refuse a match.
-
-#### A Streamer-role account is reported as connected and shows an empty channel list with no explanation
-
-**Opened 2026-11-29, from a live check of a disposable Streamer-role account against Dispatcharr 0.34.1; LOW; the
-classification is unit-testable, the user-facing result needs a live check.** On 0.34.1 a Streamer (`user_level` 0)
-logs in normally (`/api/accounts/token/` answers 200 with tokens), but every list the addon needs is refused: channels,
-channel groups and core settings need `IsStandardUser` (`apps/accounts/permissions.py`, `permission_classes_by_action`,
-level 1 or above) whichever credential is sent, and the recordings list answers 403 too; only `users/me`, `api-keys` and
-`version` answer. The addon reads the login as success, generates an API key for the account (it has none, and the
-Streamer may create one), tells Kodi the connection is connected, and logs `failed to load channels: Dispatcharr returned
-HTTP 403` (plus 403s for recordings, DVR padding, the system time zone and the catch-up switch) on every one-minute
-retry. Kodi shows no channels, no recordings and no notice, so the user cannot tell an unusable account from an empty
-server. Seen on the Kodi 21 build (0.13.5); `Piers` has the same path: `PVR_CONNECTION_STATE_ACCESS_DENIED` is reported
-only for a refused login or token refresh (`ReportForAuthFailure()`, `src/ConnectionReport.cpp`), never for a 403 on a
-data endpoint after a good login. Fix: treat a 403 on the channel list after a successful login (or `users/me`'s
-`user_level` 0, read at startup already for the admin check) as access denied, report `ACCESS_DENIED` to Kodi, queue
-one notification saying the account's role cannot read channels and to use a regular or admin account, and skip the API
-key generation for such an account. README's account paragraph says the same in user terms since this check.
 
 #### A token refresh answered with 500 for a deleted account is retried as an outage, so a recreated account is never logged in again
 

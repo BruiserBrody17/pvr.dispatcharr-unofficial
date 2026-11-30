@@ -99,6 +99,7 @@ add_executable(pvr_dispatcharr_tests
   test_series_rule_text_match.cpp
   test_unicode_text.cpp
   test_recurring_rule_weekdays.cpp
+  test_channel_access.cpp
   test_channel_group_filter.cpp
   test_edl_decision.cpp
   test_web_socket_handshake.cpp
@@ -169,6 +170,7 @@ add_executable(pvr_dispatcharr_tests
   ${DISPATCHARR_SRC_DIR}/SeriesRuleTextMatch.cpp
   ${DISPATCHARR_SRC_DIR}/UnicodeText.cpp
   ${DISPATCHARR_SRC_DIR}/AuthBackoff.cpp
+  ${DISPATCHARR_SRC_DIR}/ChannelAccess.cpp
   ${DISPATCHARR_SRC_DIR}/ConnectionReport.cpp
   ${DISPATCHARR_SRC_DIR}/StreamSeek.cpp
   ${DISPATCHARR_SRC_DIR}/RecordingVisibility.cpp

@@ -28,6 +28,8 @@ compare against.
 - A recording no longer stops playing when Dispatcharr's failed-key limit is briefly in effect. The read waits for the
   limit to lift, as it does for a short server outage. Opening a recording while the limit is in effect now says so,
   instead of showing a generic error.
+- A Dispatcharr account with the Streamer role, which can't read the channel list, now shows as "access denied" in Kodi
+  with a notification saying so, instead of looking connected with no channels.
 
 ## [0.14.6] - 2026-11-29
 

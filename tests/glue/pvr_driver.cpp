@@ -2422,6 +2422,80 @@ int main(int argc, char** argv)
       FAIL("the server the addon left was changed (pre %d, %d PATCH(es))", ServerPre(), PaddingPatches());
     StopSecondFake(fake);
   }
+  else if (what == "streamer_account")
+  {
+    // A Streamer account (run with CTL="user_level=0&streamer=1"): it logs in, and 0.34.1 refuses it the channel list
+    // and everything else the addon shows. Kodi was told "connected" and showed nothing, with no word why, and the
+    // addon looked up (or generated) an API key for the account (docs/CLOSED_ITEMS.md, "A Streamer-role account is
+    // reported as connected and shows an empty channel list with no explanation").
+    long w0 = ms();
+    auto last = []
+    {
+      const auto s = ConnSnapshot();
+      return s.empty() ? std::string() : s.back();
+    };
+    while (last() != "denied" && ms() - w0 < 10000)
+      sleep_ms(100);
+    auto streamerNotices = []
+    {
+      std::lock_guard<std::mutex> lock(g_notifyMu);
+      int n = 0;
+      for (const auto& m : g_notifyMessages)
+        n += m.find("Streamer") != std::string::npos;
+      return n;
+    };
+    INFO("after the first channel load: reports %s, %d Streamer notice(s), %d key lookup(s)",
+         Joined(ConnSnapshot()).c_str(), streamerNotices(), StatCount("GET /api/accounts/api-keys/"));
+    if (last() != "denied")
+      FAIL("Kodi was not told access is denied (reports %s)", Joined(ConnSnapshot()).c_str());
+    if (streamerNotices() != 1)
+      FAIL("%d notification(s) naming the Streamer role, not one", streamerNotices());
+    if (StatCount("GET /api/accounts/api-keys/") != 0)
+      FAIL("the Streamer account's API key was looked up at startup");
+    // While the list is still refused, the account gets an authenticated 200 elsewhere (core settings, which the
+    // background thread's next cycle reads for the zone it could not sync): that proves the login works and must not
+    // turn "denied" back into "connected". The same cycle, a minute on, loads the channels again and is refused again:
+    // still one notice.
+    ctl("streamer_settings=1");
+    const size_t reportsBefore = ConnSnapshot().size();
+    const int channelLoads = StatCount("GET /api/channels/channels/");
+    const int settingsReads = StatCount("GET /api/core/settings/");
+    w0 = ms();
+    while ((StatCount("GET /api/channels/channels/") == channelLoads ||
+            StatCount("GET /api/core/settings/") == settingsReads) &&
+           ms() - w0 < 80000)
+      sleep_ms(250);
+    sleep_ms(2000);
+    INFO("one cycle later (%ld ms): reports %s, %d more channel load(s), %d more settings read(s), %d notice(s)",
+         ms() - w0, Joined(ConnSnapshot()).c_str(), StatCount("GET /api/channels/channels/") - channelLoads,
+         StatCount("GET /api/core/settings/") - settingsReads, streamerNotices());
+    if (StatCount("GET /api/channels/channels/") == channelLoads ||
+        StatCount("GET /api/core/settings/") == settingsReads)
+      FAIL("the background cycle did not reload the channels and read the settings within 80 s");
+    // Not just the last report: a "connected" that a later refusal in the same cycle covers again was still delivered.
+    const auto reports = ConnSnapshot();
+    bool connectedWhileRefused = false;
+    for (size_t k = reportsBefore; k < reports.size(); ++k)
+      connectedWhileRefused = connectedWhileRefused || reports[k] == "connected";
+    if (last() != "denied" || connectedWhileRefused)
+      FAIL("an authenticated answer while the list was refused reported connected (%s)", Joined(reports).c_str());
+    if (streamerNotices() != 1)
+      FAIL("%d notification(s) after a second refusal, not one", streamerNotices());
+    // The account is given a role that reads channels: the next channel load (the failure retry, a minute on) must
+    // bring the channels and tell Kodi it is connected again.
+    ctl("streamer=0&user_level=10");
+    w0 = ms();
+    while (last() != "connected" && ms() - w0 < 80000)
+      sleep_ms(250);
+    Collected after;
+    A()->GetChannels(I(), (PVR_HANDLE)&after, false);
+    INFO("after the role change: reports %s in %ld ms, %zu channel(s)", Joined(ConnSnapshot()).c_str(), ms() - w0,
+         after.channels.size());
+    if (last() != "connected")
+      FAIL("Kodi was not told connected once the channel list loaded");
+    if (after.channels.empty())
+      FAIL("no channels after the role change");
+  }
   else if (what == "deep_answers")
   {
     // The reusable answer copied the whole parsed document in and out, and nlohmann's copy recurses once per level:
