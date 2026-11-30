@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <string>
 
 namespace dispatcharr
 {
@@ -116,6 +117,16 @@ inline bool ShouldTryManifestRoute(bool routeKnown, std::chrono::steady_clock::t
                                    std::chrono::steady_clock::time_point now)
 {
   return routeKnown && now >= retryAt;
+}
+
+// Whether OpenLiveTimeshiftStream() probes the file server before playing: there is a segment base URL to probe, and
+// the manifest route has not already answered at that same address during this open. A route answer is a 200 with the
+// plugin's manifest from the file server itself, which the probe (any HTTP answer at the bare base URL) would only ask
+// again. An address that changed after the route answered (a manifest naming another port) is probed.
+inline bool ShouldProbeTimeshiftFileServerOnOpen(const std::string& segmentBaseUrl,
+                                                 const std::string& routeAnsweredBaseUrl)
+{
+  return !segmentBaseUrl.empty() && segmentBaseUrl != routeAnsweredBaseUrl;
 }
 
 // Whether a live read owes the plugin its heartbeat action, once `interval` has passed since the last one was due. Not

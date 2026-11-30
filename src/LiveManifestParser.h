@@ -1,5 +1,8 @@
 #pragma once
 
+#include "LiveEdgeMargin.h"
+#include "SegmentAppendOffsets.h"
+
 #include <cstdint>
 #include <nlohmann/json_fwd.hpp>
 #include <string>
@@ -73,5 +76,41 @@ bool ReadStartAnswerManifestRoute(const nlohmann::json& result, std::string& rou
 // transport failure or a body that is not the plugin's. The caller then asks the action, whose answer tells those
 // apart.
 bool WrapManifestRouteAnswer(bool transferOk, long httpStatus, const std::string& body, nlohmann::json& envelopeOut);
+
+// Whether a manifest route answer is byte for byte the last one RefreshLiveManifest() applied, so it can be skipped
+// without parsing. Applying the same answer twice changes nothing: MergeLiveManifestSegments() below appends only
+// sequences above the newest one held, every valid entry of an applied answer is at or below it, and the newest entry
+// is never dropped (PruneRolledOffLiveSegments() keeps the last; the open's trim keeps the trailing ones); `ended` and
+// the oldest sequence only move one way; and the base URL, port and route name come from the same fields and the
+// connection's fixed host. An empty `lastAppliedBody` (none applied yet) never matches.
+bool IsUnchangedManifestRouteAnswer(const std::string& body, const std::string& lastAppliedBody);
+
+// RefreshLiveManifest()'s merge of one manifest answer's `segments` array into the live stream's own list: the entries
+// newer than the newest one held (ParseNewLiveManifestSegments()) are appended at this stream's running totals, the
+// oldest sequence still available moves forward to the answer's oldest, and what has rolled off before it is dropped
+// (PruneRolledOffLiveSegments()). A template only for the segment type, which is private to DispatcharrClient.
+// SegmentT needs filename, sequence, byteOffset, byteSize and timeOffsetMs members.
+template <typename SegmentT>
+void MergeLiveManifestSegments(const nlohmann::json& segmentsArray, std::vector<SegmentT>& segments,
+                               int64_t& totalBytes, int64_t& totalDurationMs, int64_t& oldestAvailableSequence)
+{
+  const int64_t lastKnownSequence = segments.empty() ? -1 : segments.back().sequence;
+  for (auto& entry : ParseNewLiveManifestSegments(segmentsArray, lastKnownSequence))
+  {
+    SegmentT info;
+    info.filename = std::move(entry.filename);
+    info.byteSize = entry.byteSize;
+    info.sequence = entry.sequence;
+    const SegmentAppendOffsets offsets =
+        AppendSegmentOffsets(entry.byteSize, entry.durationMs, totalBytes, totalDurationMs);
+    info.byteOffset = offsets.byteOffset;
+    info.timeOffsetMs = offsets.timeOffsetMs;
+    segments.push_back(std::move(info));
+  }
+  const int64_t oldestSequence = OldestLiveManifestSequence(segmentsArray);
+  if (oldestSequence > oldestAvailableSequence)
+    oldestAvailableSequence = oldestSequence;
+  PruneRolledOffLiveSegments(segments, oldestAvailableSequence);
+}
 
 } // namespace dispatcharr

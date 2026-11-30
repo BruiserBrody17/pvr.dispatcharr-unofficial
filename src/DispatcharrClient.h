@@ -767,6 +767,9 @@ public:
   // FirstAvailableLiveByteOffset() under m_liveStateMutex, for a caller outside this class: the glue harness's stream
   // driver, whose random seeks had called the unlocked one without the lock its precondition asks for.
   int64_t LockedFirstAvailableLiveByteOffset() const;
+  // How many manifest polls of the open live stream were skipped unparsed (IsUnchangedManifestRouteAnswer()), for the
+  // glue harness, which has no other way to see that the skip happens rather than only that playback is right.
+  uint64_t UnchangedLiveManifestPolls() const;
   // Real UTC wall-clock moment corresponding to this session's local byte
   // 0/PTS 0 (see LiveTimeshiftStreamState::wallClockAnchor's own comment)
   // -- for GetStreamTimes()'s startTime, which must NOT be 0/unset: Kodi-
@@ -1388,6 +1391,13 @@ private:
     // TimeshiftFileServerKeepAlive.h).
     std::string manifestRouteName;
     std::chrono::steady_clock::time_point manifestRouteRetryAt{};
+    // The manifest route's last answer that RefreshLiveManifest() applied, byte for byte: an identical answer is not
+    // parsed again (IsUnchangedManifestRouteAnswer()). Empty until one is, and after an answer from the action.
+    std::string lastAppliedRouteBody;
+    uint64_t unchangedManifestPolls = 0; // UnchangedLiveManifestPolls()
+    // The segment base URL at which the manifest route last answered, so OpenLiveTimeshiftStream() does not probe a
+    // file server that has just answered there (ShouldProbeTimeshiftFileServerOnOpen()).
+    std::string routeAnsweredBaseUrl;
     void* curl = nullptr; // persistent handle, same rationale as RecordingStreamState::curl
     // Set once a manifest says the plugin's ffmpeg has exited (`ended`): the buffer is
     // frozen, so a read at the tail ends the stream instead of waiting, while a read
@@ -1487,9 +1497,9 @@ private:
   // (FetchLiveManifestRoute()).
   bool RefreshLiveManifest(bool force, std::string& error, bool* fatalOut = nullptr, bool coldStart = false,
                            bool* pluginAnsweredNotReadyOut = nullptr, long* httpStatusOut = nullptr);
-  // One GET of the manifest route at `url`: true with the answer wrapped as the action's envelope
-  // (WrapManifestRouteAnswer()), false for anything else, logged at debug level with `logUrl` (token redacted).
-  bool FetchLiveManifestRoute(const std::string& url, const std::string& logUrl, nlohmann::json& envelopeOut);
+  // One GET of the manifest route at `url`: true with the body of a 200 answer, which the caller checks is the plugin's
+  // (WrapManifestRouteAnswer()); false for anything else, logged at debug level with `logUrl` (token redacted).
+  bool FetchLiveManifestRoute(const std::string& url, const std::string& logUrl, std::string& bodyOut);
   // The get_live_manifest action itself: authentication, then the plugin run/ request, with the cold start's longer
   // bound when `coldStart`.
   bool RequestLiveManifestAction(const std::string& channelUuid, const std::string& viewerId,

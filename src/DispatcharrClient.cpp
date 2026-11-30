@@ -4289,7 +4289,7 @@ bool DispatcharrClient::RefreshLiveManifest(bool force, std::string& error, bool
     return true;
 
   uint64_t session = 0;
-  std::string channelUuid, viewerId, accessToken, routeUrl, routeLogUrl;
+  std::string channelUuid, viewerId, accessToken, routeUrl, routeLogUrl, routeBaseUrl;
   auto now = std::chrono::steady_clock::now();
   {
     std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
@@ -4324,13 +4324,35 @@ bool DispatcharrClient::RefreshLiveManifest(bool force, std::string& error, bool
                                           accessToken, viewerId, false);
       routeLogUrl = BuildTimeshiftSegmentUrl(m_liveTimeshiftStream.segmentBaseUrl,
                                              m_liveTimeshiftStream.manifestRouteName, accessToken, viewerId, true);
+      routeBaseUrl = m_liveTimeshiftStream.segmentBaseUrl;
     }
   }
 
   json response;
   // The manifest route first, when start_buffer's answer or a manifest has named one: the same answer, from the file
   // server, without a plugin action (TimeshiftFileServerKeepAlive.h, kManifestRouteRetryDelay, for why).
-  const bool fromRoute = !routeUrl.empty() && FetchLiveManifestRoute(routeUrl, routeLogUrl, response);
+  std::string routeBody;
+  const bool routeAnswered = !routeUrl.empty() && FetchLiveManifestRoute(routeUrl, routeLogUrl, routeBody);
+  bool routeUnchanged = false;
+  if (routeAnswered)
+  {
+    // The plugin answers byte for byte the same until its playlist changes, so with 2 s segments about five polls in
+    // six bring nothing new, and parsing and scanning a full default buffer's answer cost 3.6 ms each, under the state
+    // lock for the scans (docs/CLOSED_ITEMS.md, "The addon re-parses an unchanged live manifest on every poll").
+    // Applying the same answer again changes nothing (IsUnchangedManifestRouteAnswer(), LiveManifestParser.h, for
+    // why), so it is not parsed. The compare is under the lock because the last applied answer lives in the state.
+    std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
+    routeUnchanged = m_liveTimeshiftStream.open && m_liveSession == session &&
+                     IsUnchangedManifestRouteAnswer(routeBody, m_liveTimeshiftStream.lastAppliedRouteBody);
+    if (routeUnchanged)
+      ++m_liveTimeshiftStream.unchangedManifestPolls;
+  }
+  const bool fromRoute = routeUnchanged || (routeAnswered && WrapManifestRouteAnswer(true, 200, routeBody, response));
+  if (routeAnswered && !fromRoute)
+    kodi::Log(ADDON_LOG_DEBUG,
+              "pvr.dispatcharr-unofficial: FetchLiveManifestRoute: %s -> a 200 that is not the plugin's answer, "
+              "asking the get_live_manifest action instead",
+              routeLogUrl.c_str());
   if (!routeUrl.empty())
   {
     std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
@@ -4342,13 +4364,22 @@ bool DispatcharrClient::RefreshLiveManifest(bool force, std::string& error, bool
         // The poll refreshed the buffer and this viewer on the file server, which is what a keep-alive is for.
         m_liveTimeshiftStream.nextKeepAliveAt = NextTimeshiftKeepAliveDueAt(done, /*answered=*/true);
         m_liveTimeshiftStream.lastKeepAliveAnsweredAt = done;
+        // And it shows the file server answers at this address, which the open's own probe would ask again.
+        m_liveTimeshiftStream.routeAnsweredBaseUrl = routeBaseUrl;
       }
       else
+      {
         m_liveTimeshiftStream.manifestRouteRetryAt = done + kManifestRouteRetryDelay;
+        // The open probes again, then: the file server's last word is now a failure, whatever answered earlier (a
+        // cold start's "not ready", say).
+        m_liveTimeshiftStream.routeAnsweredBaseUrl.clear();
+      }
     }
   }
   if (fromRoute && httpStatusOut)
     *httpStatusOut = 200;
+  if (routeUnchanged)
+    return true;
   if (!fromRoute &&
       !RequestLiveManifestAction(channelUuid, viewerId, accessToken, coldStart, response, error, httpStatusOut))
     return false;
@@ -4401,38 +4432,22 @@ bool DispatcharrClient::RefreshLiveManifest(bool force, std::string& error, bool
 
   // Segments come back ordered by sequence; only ones newer than what we already know get appended, each
   // extending OUR cumulative address space (not reusing the response's own relative offsets -- see this method's
-  // header comment for why). The filtering itself lives in dispatcharr::ParseNewLiveManifestSegments()
-  // (LiveManifestParser.{h,cpp}); byteOffset/timeOffsetMs stay computed here since they're cumulative over this
-  // stream's own running totals. Read under the state lock, together with the appends, so what counts as "already
-  // known" cannot change in between.
-  int64_t lastKnownSequence =
-      m_liveTimeshiftStream.segments.empty() ? -1 : m_liveTimeshiftStream.segments.back().sequence;
-
-  for (const auto& entry : ParseNewLiveManifestSegments(result["segments"], lastKnownSequence))
-  {
-    LiveTimeshiftSegmentInfo info;
-    info.filename = entry.filename;
-    info.byteSize = entry.byteSize;
-    info.sequence = entry.sequence;
-    SegmentAppendOffsets offsets = AppendSegmentOffsets(
-        entry.byteSize, entry.durationMs, m_liveTimeshiftStream.totalBytes, m_liveTimeshiftStream.totalDurationMs);
-    info.byteOffset = offsets.byteOffset;
-    info.timeOffsetMs = offsets.timeOffsetMs;
-    m_liveTimeshiftStream.segments.push_back(std::move(info));
-  }
+  // header comment for why), and what the plugin's rolling buffer has let go of is dropped (see
+  // dispatcharr::FirstAvailableLiveSegmentIndex(); the oldest available sequence only ever moves forward). The merge
+  // itself is dispatcharr::MergeLiveManifestSegments() (LiveManifestParser.h). Under the state lock like every other
+  // access to the list, so what counts as "already known" cannot change in between; nothing keeps an index or pointer
+  // into it across an unlock (the read path copies a segment's fields out before it releases the lock).
+  MergeLiveManifestSegments(result["segments"], m_liveTimeshiftStream.segments, m_liveTimeshiftStream.totalBytes,
+                            m_liveTimeshiftStream.totalDurationMs, m_liveTimeshiftStream.oldestAvailableSequence);
 
   if (FieldOr(result, "ended", false))
     m_liveTimeshiftStream.ended = true;
-
-  // What the plugin's rolling buffer has let go of by now -- see dispatcharr::FirstAvailableLiveSegmentIndex().
-  // Only ever moves forward.
-  const int64_t oldestSequence = OldestLiveManifestSequence(result["segments"]);
-  if (oldestSequence > m_liveTimeshiftStream.oldestAvailableSequence)
-    m_liveTimeshiftStream.oldestAvailableSequence = oldestSequence;
-  // Under the state lock like every other access to the list; nothing keeps an
-  // index or pointer into it across an unlock (the read path copies a segment's
-  // fields out before it releases the lock).
-  PruneRolledOffLiveSegments(m_liveTimeshiftStream.segments, m_liveTimeshiftStream.oldestAvailableSequence);
+  // Kept only once applied, so an answer that failed above (an error, a missing field) is parsed every time it comes.
+  // An answer from the action is not the route's body, so the next route answer is parsed whatever it holds.
+  if (fromRoute)
+    m_liveTimeshiftStream.lastAppliedRouteBody = std::move(routeBody);
+  else
+    m_liveTimeshiftStream.lastAppliedRouteBody.clear();
   return true;
 }
 
@@ -4463,9 +4478,10 @@ bool DispatcharrClient::RequestLiveManifestAction(const std::string& channelUuid
   return RequestPluginRun(kTimeshiftPluginRunPath, body, responseOut, error, httpStatusOut, requestTimeoutMs);
 }
 
-bool DispatcharrClient::FetchLiveManifestRoute(const std::string& url, const std::string& logUrl, json& envelopeOut)
+bool DispatcharrClient::FetchLiveManifestRoute(const std::string& url, const std::string& logUrl, std::string& bodyOut)
 {
-  CURL* curl = curl_easy_init();
+  CurlEasyHandle curlHandle;
+  CURL* curl = curlHandle.get();
   if (!curl)
     return false;
   std::string body;
@@ -4484,9 +4500,11 @@ bool DispatcharrClient::FetchLiveManifestRoute(const std::string& url, const std
   const CURLcode res = curl_easy_perform(curl);
   long httpCode = 0;
   curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
-  curl_easy_cleanup(curl);
-  if (WrapManifestRouteAnswer(res == CURLE_OK, httpCode, body, envelopeOut))
+  if (res == CURLE_OK && httpCode == 200)
+  {
+    bodyOut = std::move(body);
     return true;
+  }
   kodi::Log(ADDON_LOG_DEBUG,
             "pvr.dispatcharr-unofficial: FetchLiveManifestRoute: %s -> curlResult=%d httpCode=%ld, asking the "
             "get_live_manifest action instead",
@@ -4762,19 +4780,23 @@ bool DispatcharrClient::OpenLiveTimeshiftStream(const std::string& channelUuid, 
     return false;
   }
 
-  // The buffer is running and its manifest came back through Dispatcharr's own port, but the segments are read from the
-  // plugin's file server on another port, which has to be published by the container and match the plugin's
-  // `http_port` setting. When it is not reachable every segment read fails until Kodi gives the stream up (a spinner
-  // for about 30 s, then the channel exits, with nothing saying why), so ask once now and say so.
+  // The buffer is running, but the segments are read from the plugin's file server on another port, which has to be
+  // published by the container and match the plugin's `http_port` setting. When it is not reachable every segment read
+  // fails until Kodi gives the stream up (a spinner for about 30 s, then the channel exits, with nothing saying why),
+  // so ask once now and say so. Not when the manifest came from the file server's own manifest route at that same
+  // address (timeshift_buffer 0.8.19 and later): it has just answered (ShouldProbeTimeshiftFileServerOnOpen()). When
+  // the manifest came through Dispatcharr's own port instead (an older plugin, or the route failing), it still asks.
   {
     std::string probeUrl;
     int probePort = 0;
+    bool probe = false;
     {
       std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
       probeUrl = m_liveTimeshiftStream.segmentBaseUrl;
       probePort = m_liveTimeshiftStream.fileServerPort;
+      probe = ShouldProbeTimeshiftFileServerOnOpen(probeUrl, m_liveTimeshiftStream.routeAnsweredBaseUrl);
     }
-    if (!probeUrl.empty() && !ProbeTimeshiftFileServer(probeUrl))
+    if (probe && !ProbeTimeshiftFileServer(probeUrl))
     {
       error = BuildTimeshiftFileServerUnreachableMessage(probePort);
       kodi::Log(ADDON_LOG_ERROR, "pvr.dispatcharr-unofficial: OpenLiveTimeshiftStream: %s", error.c_str());
@@ -5735,6 +5757,12 @@ int64_t DispatcharrClient::LockedFirstAvailableLiveByteOffset() const
 {
   std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
   return FirstAvailableLiveByteOffset();
+}
+
+uint64_t DispatcharrClient::UnchangedLiveManifestPolls() const
+{
+  std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
+  return m_liveTimeshiftStream.unchangedManifestPolls;
 }
 
 int64_t DispatcharrClient::GetLiveTimeshiftStreamBeginMs()

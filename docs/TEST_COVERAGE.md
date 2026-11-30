@@ -976,6 +976,16 @@ the cold start's polls go there too: both fields as the plugin sends them are re
 field missing, null or of the wrong type, an unsafe name and a prefix `IsValidTimeshiftRoute()` refuses (an `@`
 authority, a relative path) all return false with both outputs untouched.
 
+2026-11-30: `IsUnchangedManifestRouteAnswer()` and `MergeLiveManifestSegments()` (same file), for the live manifest's
+parse skip (`docs/CLOSED_ITEMS.md`, "The addon re-parses an unchanged live manifest on every poll"). Only a body equal
+byte for byte to the last applied one matches, and nothing matches before one was applied, an empty body included. The
+merge, moved out of `RefreshLiveManifest()` for this, appends newer entries at the running totals, drops what rolled off
+and never moves the oldest sequence back; and merging the same answer a second time changes nothing (list, totals,
+oldest sequence) over eight starting points: a fresh list, older and overlapping entries, an answer past everything held,
+malformed entries newer than the newest valid one, only malformed entries past everything held, entries out of order,
+no entries, and a list after the open's trim. Each of four mutations (no empty-body guard, the first entry read as the
+newest, no pruning, the oldest sequence allowed back) fails a case.
+
 ### `M3u8SegmentParser`
 
 `M3u8SegmentParser` is the pure parsing core of
@@ -1124,6 +1134,14 @@ failed with 13 action polls and none on the route. `live_late_start` and `live_f
 the route on: the unreachable port still fails the open at once and names the port. `live_paused_replaced` with the
 route on now expects no heartbeat action at all (the route's polls refresh the viewer from the cold start on) instead of
 one carrying the start token.
+
+2026-11-30: `ShouldProbeTimeshiftFileServerOnOpen()` (same file), for the live open's probe (`docs/CLOSED_ITEMS.md`, "The
+live open probes the file server it has just heard from"): it probes when the route has not answered, or answered at
+another address (a manifest naming another port), and never without a base URL; a mutation that ignores the address
+fails it. In the glue harness `live_manifest_route` now also requires an open served by the route to send no HEAD to
+the file server (it fails with the probe forced back on), and a buffer that stops growing for 4 s to play on once it
+grows, with all but the first of its unchanged route answers left unparsed (`UnchangedLiveManifestPolls()`; it fails
+with the body never kept); CI also runs `live` and `live_chaos` with the route and 2 s segments.
 
 ### `PluginUrlUtil`
 

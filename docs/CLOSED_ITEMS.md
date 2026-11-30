@@ -55,6 +55,83 @@ templates, removed 18 folders, among them every empty Postgres folder (`pg_notif
 more) through the library's other name for `/data/db`, and the stand-in's orphan. Not tried: a modular deployment, with
 no `/data/db` in the Dispatcharr container.
 
+#### The addon re-parses an unchanged live manifest on every poll
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; optimization, measured; untested side.**
+In Server-side mode `RefreshLiveManifest()` downloads the route's whole manifest, parses it into a JSON DOM, scans every
+entry twice under `m_liveStateMutex` (`ParseNewLiveManifestSegments()`, `OldestLiveManifestSequence()`) and frees it,
+two to three times a second, paused included. The plugin answers byte-identically until its playlist changes (the
+segment JSON is cached per `_SegmentList`; the rest is the sequence, totals and `ended`), so with 2 s segments about
+five polls in six apply nothing new. Parse, scans and free per poll: 0.13 ms at 60 segments, 3.6 ms at 1,800 (the
+defaults' full buffer, 253 KiB), 16.4 ms at 7,200 (the cap, 1 MiB); about 11 ms of CPU a second at the defaults. A
+compare of two equal 253 KiB bodies is about 32 us. Proposal: keep the last successfully applied route body in
+`LiveTimeshiftStreamState` (cleared with it), and when a fetched body equals it, do the keep-alive stamps as now and
+return without parsing; store it only after a successful apply, so an error answer is always parsed; split
+`FetchLiveManifestRoute()` into the transfer and the wrap. It rests on a re-apply of the same manifest being a no-op
+(same base URL, port and route; only higher sequences appended; `ended` and the oldest sequence only move one way;
+`PruneRolledOffLiveSegments()` idempotent), which the review should try to break. The plugin can still send a new body
+with no playlist change, when its re-stat of the newest segment finds a new size; a byte compare stays correct then.
+Tests: a Catch2 case for the extracted "same body as last applied" decision, and a glue scenario (unchanged manifest for
+several polls, then a new segment, the read carries on).
+
+**Fixed 2026-11-30 (addon, unreleased), as proposed.** `FetchLiveManifestRoute()` is now the transfer alone: it hands
+back the body of a 200, and `RefreshLiveManifest()` wraps it. Before wrapping, it compares the body with the last route
+answer it applied (`lastAppliedRouteBody`, in the stream's state and cleared with it), under the state lock, and when
+they are equal (`IsUnchangedManifestRouteAnswer()`) it stamps the keep-alive as any route answer does and returns
+without parsing. The body is kept only after a successful apply, and an answer that came from the action clears it, so
+an error answer, an answer with a missing field and the first route answer after the action are always parsed. The
+merge itself moved into `MergeLiveManifestSegments()` (`LiveManifestParser.h`, a template over the client's private
+segment type) so the claim the skip rests on is tested on the real merge: a Catch2 case merges the same answer twice
+over a fresh list, a list holding older and overlapping entries, an answer past everything held, malformed entries
+newer than the newest valid one, only malformed entries past everything held, entries out of order, no entries, and a
+list after the open's trim, and requires the list, the totals and the oldest sequence to be unchanged by the second
+merge; another pins the merge's appends, its pruning and an oldest sequence that does not move back. Of the claim's
+parts the review was asked to break, the list's newest entry is never dropped (`PruneRolledOffLiveSegments()` keeps
+the last; the trim keeps the trailing ones), so a list holding anything always has a newest sequence at or above every
+valid entry of an answer it has applied, and an empty list after an apply means the answer had no valid entry; the base
+URL, port and route name come from the answer and the connection's host, which is fixed for a client's life. The
+mutations checked: no empty-body guard, the first entry's sequence read as the newest, no pruning, and an oldest
+sequence allowed to move back each fail a case. In the glue harness, `live_manifest_route` also stops the fake's buffer
+from growing for 4 s (`live_freeze`, so the route answers the same bytes) and requires the polls to go on and the reads
+and the length to carry on once it grows again, and CI runs the byte-checking `live` and `live_chaos` readers with the
+route and 2 s segments, where most polls bring the same answer back. The review found the claim held (every write to the
+state the apply touches checked; the plugin's answer changes bytes whenever it changes meaning, and a replaced or reaped
+buffer answers 403, never the same 200) and that nothing showed the skip happened: the client now counts skipped polls
+(`UnchangedLiveManifestPolls()`, for the glue driver), and the frozen phase requires all but the first of its unchanged
+answers to be skipped (20 of 20 in a run; 0 with the body never kept, which fails).
+
+**Confirmed live 2026-11-30** on Kodi 21.3 against Dispatcharr 0.34.1 with `timeshift_buffer` 0.8.20, through a
+forwarder logging each request line, with a Kodi 21 build of the change carrying a throwaway counter: a Server-side
+channel opened in 3.6 s, played 90 s, paused 60 s (route polls went on, 96 of them), resumed, seeked back and played on,
+then opened again; 305 of 399 route answers were skipped unparsed (bodies of 0.1 to 11 KiB, the buffer then a few
+minutes long), no `get_live_manifest` action was sent (the plugin was asked only to start and stop) and the addon logged
+no error or warning. Not measured: the CPU saved, which needs a long buffer on a low-power device.
+
+#### The live open probes the file server it has just heard from
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; one round trip; untested side.**
+`OpenLiveTimeshiftStream()` sends a HEAD (`ProbeTimeshiftFileServer()`) after the first manifest to check the file
+server's port is reachable, but with plugin 0.8.19 or later that manifest normally came from the file server's own
+route, so the port has just answered. The comment above the probe still says the manifest "came back through
+Dispatcharr's own port". Skip the probe when the route answered during this open, keep it on the action fallback, and
+correct the comment. One HEAD and one connection fewer per Server-side channel open.
+
+**Fixed 2026-11-30 (addon, unreleased), as proposed.** A route answer now records the segment base URL it was fetched
+under (`routeAnsweredBaseUrl`, in the stream's state), and `OpenLiveTimeshiftStream()` probes only when
+`ShouldProbeTimeshiftFileServerOnOpen()` says so: there is a base URL and the route has not answered at that same
+address during this open. A manifest from the action (a plugin older than 0.8.19, or the route failing, which is what
+an unreachable port does) still gets the probe and its notification, and so does an address that changed after the
+route answered (a manifest naming another port). The comment above the probe was corrected. The probe after a
+mid-session give-up (`HandleLiveTimeshiftSegmentFetchFailure()`) is unchanged. A Catch2 table covers the decision;
+`live_manifest_route` in the glue harness now requires an open whose manifest came from the route to send no HEAD to the
+file server (it fails with the probe forced back on), and `live_fileserver_unreachable`, with and without the route,
+still fails the open at once and names the port. The review found that a route answer early in the open (a cold
+start's "not ready") still let the open skip the probe after a later route attempt failed and the action answered; a
+failed route attempt now clears the address, so the open then probes as described.
+
+**Confirmed live 2026-11-30** in the same run as the parse skip: the released 0.13.5 sent its `HEAD /<uuid>/` probe on
+the open, and the change sent none on either of its two opens, both playing in about 3.6 s.
+
 #### The XMLTV parse leaves each channel's programme vector with spare capacity
 
 **Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; memory, measured; tested side.**

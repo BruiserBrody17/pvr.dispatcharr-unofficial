@@ -124,3 +124,18 @@ TEST_CASE("The heartbeat action is skipped while the file server refreshes the v
   // Not answered for a whole interval (the route failing, its retry delay running): sent again.
   CHECK(ShouldSendTimeshiftHeartbeatAction(true, now - kInterval, now, kInterval));
 }
+
+TEST_CASE("A live open probes the file server unless the manifest route has just answered at that address",
+          "[timeshift_keep_alive]")
+{
+  const std::string base = "http://dispatcharr.invalid:9192/uuid/";
+  // The manifest came through the action (an older plugin, or the route failed): probe.
+  CHECK(ShouldProbeTimeshiftFileServerOnOpen(base, ""));
+  // The route answered at the same address: nothing left to ask.
+  CHECK_FALSE(ShouldProbeTimeshiftFileServerOnOpen(base, base));
+  // The manifest then named another port: the new address has not answered yet.
+  CHECK(ShouldProbeTimeshiftFileServerOnOpen("http://dispatcharr.invalid:9193/uuid/", base));
+  // Nothing to probe.
+  CHECK_FALSE(ShouldProbeTimeshiftFileServerOnOpen("", ""));
+  CHECK_FALSE(ShouldProbeTimeshiftFileServerOnOpen("", base));
+}

@@ -281,3 +281,143 @@ TEST_CASE("WrapManifestRouteAnswer refuses anything but the plugin's 200 JSON an
   CHECK_FALSE(WrapManifestRouteAnswer(true, 200, "1" + std::string(400, '0'), envelope)); // parse throws out_of_range
   CHECK(envelope == "untouched");
 }
+
+TEST_CASE("Only an answer byte for byte the last applied one skips the parse", "[LiveManifestParser]")
+{
+  const std::string applied = R"({"status":"ok","segments":[{"sequence":1}],"ended":false})";
+  CHECK(IsUnchangedManifestRouteAnswer(applied, applied));
+  CHECK_FALSE(IsUnchangedManifestRouteAnswer(R"({"status":"ok","segments":[{"sequence":2}],"ended":false})", applied));
+  CHECK_FALSE(IsUnchangedManifestRouteAnswer(applied + " ", applied));
+  CHECK_FALSE(IsUnchangedManifestRouteAnswer(applied.substr(0, applied.size() - 1), applied));
+  // Nothing applied yet (a fresh open, or the last answer came from the action): always parsed, even an empty body.
+  CHECK_FALSE(IsUnchangedManifestRouteAnswer(applied, ""));
+  CHECK_FALSE(IsUnchangedManifestRouteAnswer("", ""));
+}
+
+namespace
+{
+struct MergeSegment
+{
+  std::string filename;
+  int64_t sequence = 0;
+  int64_t byteOffset = 0;
+  int64_t byteSize = 0;
+  int64_t timeOffsetMs = 0;
+  bool operator==(const MergeSegment& o) const
+  {
+    return filename == o.filename && sequence == o.sequence && byteOffset == o.byteOffset && byteSize == o.byteSize &&
+           timeOffsetMs == o.timeOffsetMs;
+  }
+};
+
+struct MergeState
+{
+  std::vector<MergeSegment> segments;
+  int64_t totalBytes = 0;
+  int64_t totalDurationMs = 0;
+  int64_t oldest = -1;
+  void Merge(const json& answer)
+  {
+    MergeLiveManifestSegments(answer, segments, totalBytes, totalDurationMs, oldest);
+  }
+  bool operator==(const MergeState& o) const
+  {
+    return segments == o.segments && totalBytes == o.totalBytes && totalDurationMs == o.totalDurationMs &&
+           oldest == o.oldest;
+  }
+};
+
+json Seg(int64_t sequence, int64_t bytes = 1000, int64_t ms = 2000)
+{
+  return {{"sequence", sequence},
+          {"filename", "seg" + std::to_string(sequence) + ".ts"},
+          {"byte_size", bytes},
+          {"duration_ms", ms}};
+}
+} // namespace
+
+TEST_CASE("MergeLiveManifestSegments appends newer entries at the running totals and drops what rolled off",
+          "[LiveManifestParser]")
+{
+  MergeState st;
+  st.Merge(json::array({Seg(5, 100, 2000), Seg(6, 200, 2000), Seg(7, 300, 1000)}));
+  REQUIRE(st.segments.size() == 3);
+  CHECK(st.segments[1].byteOffset == 100);
+  CHECK(st.segments[2].byteOffset == 300);
+  CHECK(st.segments[2].timeOffsetMs == 4000);
+  CHECK(st.totalBytes == 600);
+  CHECK(st.totalDurationMs == 5000);
+  CHECK(st.oldest == 5);
+
+  // The buffer rolled forward: 5 and 6 are gone from the plugin, 8 is new.
+  st.Merge(json::array({Seg(7, 300, 1000), Seg(8, 400, 2000)}));
+  REQUIRE(st.segments.size() == 2);
+  CHECK(st.segments.front().sequence == 7);
+  CHECK(st.segments.back().byteOffset == 600);
+  CHECK(st.totalBytes == 1000);
+  CHECK(st.oldest == 7);
+
+  // An answer naming an older entry again does not move the oldest available sequence back.
+  st.Merge(json::array({Seg(6, 200, 2000), Seg(7, 300, 1000), Seg(8, 400, 2000)}));
+  CHECK(st.oldest == 7);
+  CHECK(st.segments.size() == 2);
+}
+
+// What the parse skip rests on (IsUnchangedManifestRouteAnswer()): whatever the list held before, merging an answer
+// a second time leaves the list, the totals and the oldest sequence exactly as the first merge left them.
+TEST_CASE("Merging the same manifest answer twice changes nothing", "[LiveManifestParser]")
+{
+  MergeState before;
+  json answer;
+
+  SECTION("a fresh list")
+  {
+    answer = json::array({Seg(1), Seg(2), Seg(3)});
+  }
+  SECTION("a list already holding older and overlapping entries")
+  {
+    before.Merge(json::array({Seg(1), Seg(2), Seg(3)}));
+    answer = json::array({Seg(2), Seg(3), Seg(4), Seg(5)});
+  }
+  SECTION("an answer that has rolled past everything held")
+  {
+    before.Merge(json::array({Seg(1), Seg(2)}));
+    answer = json::array({Seg(10), Seg(11)});
+  }
+  SECTION("malformed entries, newer than the newest valid one")
+  {
+    json bad = Seg(9);
+    bad["filename"] = "";
+    json noSize = Seg(10);
+    noSize["byte_size"] = 0;
+    answer = json::array({Seg(7), Seg(8), bad, noSize});
+  }
+  SECTION("only malformed entries, past everything held (the oldest moves on, nothing is appended)")
+  {
+    before.Merge(json::array({Seg(1), Seg(2)}));
+    json bad = Seg(20);
+    bad["filename"] = "";
+    answer = json::array({bad});
+  }
+  SECTION("entries out of order")
+  {
+    answer = json::array({Seg(3), Seg(1), Seg(4), Seg(2)});
+  }
+  SECTION("no entries at all")
+  {
+    before.Merge(json::array({Seg(1), Seg(2)}));
+    answer = json::array();
+  }
+  SECTION("after the open's trim to the trailing entries")
+  {
+    before.Merge(json::array({Seg(1), Seg(2), Seg(3), Seg(4), Seg(5)}));
+    TrimToTrailingLiveEdgeMargin(before.segments, before.totalBytes, before.totalDurationMs, 2);
+    answer = json::array({Seg(1), Seg(2), Seg(3), Seg(4), Seg(5)});
+  }
+
+  MergeState once = before;
+  once.Merge(answer);
+  MergeState twice = once;
+  twice.Merge(answer);
+  CHECK(twice == once);
+}
