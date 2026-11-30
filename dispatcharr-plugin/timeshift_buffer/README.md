@@ -65,10 +65,14 @@ without guide data has none; open it from Kodi's Recordings list instead.
    means the server is reachable, while "connection refused" or a hang means it is not.
    The file server listens on IPv6 as well as IPv4 where the host has
    IPv6 (a dual-stack `::` socket), and on IPv4 alone where it doesn't.
+   Kodi reads it over plain HTTP, even with the addon's HTTPS option on, and each request carries the buffer's access
+   token in its URL. Keep the port on a network you trust, and don't forward it to the internet.
 5. Check **Internal base URL** matches how this plugin reaches Dispatcharr's
    own web service from inside the container (default
    `http://127.0.0.1:9191`). Left at that default, the port follows `DISPATCHARR_PORT` if you set it, and on a modular
    install the plugin uses the address Dispatcharr's own recordings use, usually `http://web:9191`.
+   Don't put a username or password in it: any Dispatcharr account, not only an admin, can read this plugin's saved
+   values.
 6. The account calling these actions must be a Dispatcharr **admin**
    account (`user_level >= 10`).
 7. If you have narrowed **Settings → Network Access → Stream Endpoints**, it must allow each Kodi device's address **and**

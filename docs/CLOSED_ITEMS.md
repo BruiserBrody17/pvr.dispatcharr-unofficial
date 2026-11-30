@@ -6,6 +6,30 @@
 
 ### Fixed
 
+#### `SECURITY.md` and the plugin docs understate what the plugins expose
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; documentation only.** `SECURITY.md`'s scope says the two plugins are "exposed over
+Dispatcharr's own plugin `run/` HTTP API" and frames the attacker as a caller with API access. `timeshift_buffer` also
+listens on its own published port (9192 by default), reachable with no Dispatcharr account, and `recording_edl`'s real
+exposure is the recordings library it walks (see the scrub entry under "Fix known"). Also, on 0.34.1 any Standard
+(non-admin) user can read both plugins' saved settings through `GET /api/plugins/plugins/` (the plugin views' read
+permission, `apps/plugins/api_views.py`); nothing secret is stored there today (storage path, port, internal URL, test
+channel and recording), while running, configuring and importing a plugin are admin-only, as the READMEs say. And the
+`timeshift_buffer` README does not say that the addon's leg to the file server stays plain HTTP when the addon's HTTPS
+setting is on. Confirmed from the Dispatcharr 0.34.1 source and the docs. Fix: name the file server port and the
+filesystem in `SECURITY.md`'s scope, note in `docs/TIMESHIFT.md` that plugin settings are readable by Standard users
+(so a credential must never go in one, such as in `internal_base_url`), and add the plain-HTTP note to the README.
+
+**Fixed 2026-11-30, documentation only, as proposed.** `SECURITY.md`'s scope now names the file server's port
+(reachable with no Dispatcharr account, each buffer's files behind its token, sent over plain HTTP) and the recordings
+library `recording_edl` reads and removes in, which others sharing it may write to, beside the admin-only `run/` API.
+`docs/TIMESHIFT.md` (after "The plugin's own file server had no access control at all") says what the token does not
+cover and that any Standard account can read the plugins' saved values on 0.34.1, so no credential goes in one. The
+`timeshift_buffer` README says Kodi reads the file server over plain HTTP even with HTTPS on, to keep the port off the
+internet, and to keep credentials out of Internal base URL. The plain-HTTP claim was checked in the code
+(`PluginUrlUtil.cpp` builds the file server URL with `http://` alone); the settings read is as the sweep read it in
+0.34.1's source. No plugin version moved: a README change never has.
+
 #### A token refresh answered with 500 for a deleted account is retried as an outage, so a recreated account is never logged in again
 
 **Opened 2026-11-30, from the live check of the failed-API-key limit fix (`CLOSED_ITEMS.md`, "A 429 from Dispatcharr's
