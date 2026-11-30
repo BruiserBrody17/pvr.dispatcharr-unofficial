@@ -3188,6 +3188,16 @@ cover the own name for four file names and refuse a sibling, a different case, `
 sidecar inside the DVR directories is still read. Five older tests used an EDL name unrelated to the recording and now
 use the recording's own.
 
+2026-11-30, 0.2.5: the scan root's and the walk's directory-identity checks (`docs/CLOSED_ITEMS.md`, "`recording_edl`'s
+scrub compares scan roots by path"). A test cannot mount, so `tests/test_recording_edl.py` gives the recordings root the
+identity of another directory (`_recordings_root_identities()` patched) while `_RECORDINGS_ROOT` keeps its own name,
+and optionally gives its parent the identity of `/data`, with a stand-in Postgres directory: that other name as the
+root, a dot directory under it and the `/data` stand-in as the root (refused, nothing touched), a root above the
+recordings root and one above the `/data` stand-in (scrubbed around it, one error, logged), and a library under it
+(scrubbed). With both identity checks switched off the first four fail; with only the ancestor comparisons off, the two
+`/data` cases fail. `_recordings_root_identities()` itself is checked against a linked recordings root (the folders
+above both names) and a missing one.
+
 ### `timeshift_buffer`
 
 `timeshift_buffer` covers `_channel_dir`, `Plugin._resolve_channel_uuid`,
