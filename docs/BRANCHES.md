@@ -58,8 +58,9 @@ assets, tag suffix or versions, as in the table.
 
 ### Ported from Omega
 
-Last `Omega` commit accounted for: **`05eff79`** (everything up to it is on `Piers`; `e4d3e90`, `d2963b1` and `f1df610`
-are ports from `Piers`, logged below). When porting, list every `Omega`
+Last `Omega` commit accounted for: **`c0a5047`** (everything up to it is on `Piers`; `e4d3e90`, `d2963b1` and `f1df610`
+are ports from `Piers`, logged below, and so is every `Omega` commit from `31503d5` to `836c796`: a port from `Piers`,
+`Omega`'s own `0.13.4` to `0.13.6` release commits, or an `Omega` copy of a `Piers` record, each with its row there). When porting, list every `Omega`
 commit after the last one here (`git log --oneline <last>..Omega`), port or decide not to, record it below and move
 "last accounted for" forward. A fix that is not ported on purpose says why.
 
