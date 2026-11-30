@@ -97,7 +97,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`636410d`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`d7a1421`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -333,6 +333,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `1261763` | `dc0deb9` (`git cherry-pick -x`, without `[skip ci]`; `CHANGELOG.md`, `OPEN_ITEMS.md` and the doc-reference baseline by hand with `Omega`'s own layout and counts; the plugin is byte-identical to `Piers`'s, so the live check made on it holds; fast-forwarded) | `timeshift_buffer` 0.8.21: a smaller manifest, kept encoded between polls, and its file reads moved out of the lock every channel shares |
 | `cbac18b` | `7dbdb13` (`git cherry-pick -x`, without `[skip ci]`; `CHANGELOG.md`, `OPEN_ITEMS.md` and `CLOSED_ITEMS.md` by hand with `Omega`'s own wording and counts; fast-forwarded) | The guide parser reserves each channel's programmes to their count and gives back spare capacity |
 | `636410d` | `64a161c` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md` by hand with `Omega`'s own wording and counts; the plugin is byte-identical to `Piers`'s, so the live check made on it holds; fast-forwarded) | `recording_edl` 0.2.5: the scrub refuses a DVR template inside Dispatcharr's own folders beside the recordings, by path and by directory identity |
+| `d7a1421` | `0ff047b` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md` by hand with `Omega`'s own counts and curl-holder wording; the live check was made on a Kodi 21 build of the same `src/` change; fast-forwarded) | An unchanged live manifest is left unparsed, and the live open skips its file-server probe after the manifest route answered at the same address |
 
 ## Dependencies that differ by Kodi release
 
