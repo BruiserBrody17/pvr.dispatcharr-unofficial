@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**32 open, 500 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**33 open, 500 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -33,6 +33,8 @@ confirmed. The open ones came from:
   hazard a reviewer ran into (`gen_unicode_tables.py` rewriting on any argument) was fixed on 2026-11-29.
 - One from the 2026-11-29 live check of a Streamer-role account: the addon reports it connected and shows nothing.
 - One from the 2026-11-29 review of the `recording_edl` scrub's descriptor walk: a bind mount of the recordings root.
+- One from the 2026-11-29 review and live check of the settings re-delivery's destroy fix: the half second a destroy
+  waits before its abort reaches a request in flight.
 
 Nothing is left from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area: its low-risk
 items fixed the same day, the rest by 2026-11-26, and its one lead, the file server's HTTP/1.0, closed without a change
@@ -54,7 +56,7 @@ two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding'
 |---|---|
 | Open: Needs a live check | 2 |
 | Open: Fix known, not yet done | 5 |
-| Open: Architectural / concurrency | 0 |
+| Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 1 |
 | Open: Release, CI and manual testing | 3 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
@@ -221,7 +223,22 @@ key generation for such an account. README's account paragraph says the same in 
 
 ### Architectural / concurrency
 
-None open.
+#### A destroy waits about half a second for its abort to reach a request in flight
+
+**Opened 2026-11-29, from the review and live check of the settings re-delivery's destroy fix (`CLOSED_ITEMS.md`, "A
+background thread can write `settings_redelivery` while the PVR instance is being destroyed"); LOW; shutdown latency, not
+a hang; untested side.** `Shutdown()` calls `AbortInFlightRequests()` first, which only sets `m_abortRequests`. A
+transfer sees it in `XferInfoCallback()`, which libcurl calls when data moves and, on an idle transfer, only every so
+often (`TransferAbortResult()`'s comment says about once a second). So a request waiting on a server that has not
+answered yet carries on until the next call. Measured: the glue scenario `redelivery_destroy` (one request held by the
+fake) destroyed the instance in 480 to 501 ms on every run, with and without the fix, under ASan and TSan; live on Kodi 22
+RC2 (Linux), the addon logged the aborted request 455 ms after Kodi's "Destroying PVR client", and Kodi's main thread
+waits in that destroy on exit, on an addon disable or update, and on every client restart. The wait is per destroy, not
+per request, since every transfer polls the same flag. The same branch on `Omega`. Options, none tried: wake the
+transfers at once (running requests on a libcurl multi handle, which has a wakeup call; a large change), or make the abort
+close the transfers' sockets (`CURLOPT_OPENSOCKETFUNCTION` recording each socket, `shutdown()` on abort), which ends a
+blocked wait at once but needs care against a socket libcurl has already closed and reused. Worth it only if destroy
+latency is shown to matter, for example on a slow box where Kodi's exit is already long.
 
 ### Design decision needed
 
