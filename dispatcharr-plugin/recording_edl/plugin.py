@@ -106,6 +106,29 @@ from pathlib import Path
 # is absolute (see _dvr_sidecar_scan_roots below).
 _RECORDINGS_ROOT = Path("/data/recordings")
 
+# The folders beside the recordings root that hold Dispatcharr's own data rather than a library, which a DVR template
+# pointed there must not have scrubbed: the empty-folder sweep removes what Dispatcharr's user owns, and in the
+# all-in-one image that includes Postgres's own empty pg_* folders in db (live check, 2026-11-30). Read from
+# Dispatcharr 0.34.1's image: db is POSTGRES_DIR in docker/entrypoint.sh, the rest are the folders
+# docker/init/03-init-dispatcharr.sh creates, logo_cache is the folder that script moves to cache/logos on start, and
+# timeshift is timeshift_buffer's default storage_path. Matched by name beside /data/recordings only: a folder
+# Dispatcharr was told to keep elsewhere through its environment (BACKUP_ROOT and the like) is not known here.
+_DISPATCHARR_OWN_FOLDERS = (
+    "backups",
+    "cache",
+    "db",
+    "epgs",
+    "logo_cache",
+    "logos",
+    "logs",
+    "m3us",
+    "models",
+    "plugins",
+    "scripts",
+    "timeshift",
+    "uploads",
+)
+
 # Ordered longest-suffix-first so ".logo.txt" (a compound extension) is
 # checked before anything that would only strip its trailing ".txt".
 _SIDECAR_SUFFIXES = (".logo.txt", ".edl")
@@ -557,22 +580,25 @@ def _list_scan_dir(fd: int, path: Path):
     return listing
 
 
-def _recordings_root_alias_refusal(fd: int, identities):
+def _recordings_root_alias_refusal(fd: int, identities, own_folders=None):
     """Why the walk must not enter the directory open as `fd`: it is the recordings root or one of the folders above it
-    (`identities`, from _recordings_root_identities()) under another name, or it cannot be told apart from them. None
-    otherwise."""
+    (`identities`, from _recordings_root_identities()) or one of Dispatcharr's own folders (`own_folders`, from
+    _dispatcharr_folder_identities()) under another name, or it cannot be told apart from them. None otherwise."""
     recordings_root, ancestors = identities
-    if recordings_root is None:
+    if recordings_root is None and not own_folders:
         return None
     try:
         st = os.fstat(fd)
     except OSError as exc:
-        return f"could not be compared with the recordings root ({exc})"
+        return f"could not be compared with the recordings root or Dispatcharr's own folders ({exc})"
     identity = (st.st_dev, st.st_ino)
-    if identity == recordings_root:
-        return _ALIAS_OF_RECORDINGS_ROOT
-    if identity in ancestors:
-        return _ALIAS_OF_RECORDINGS_ROOT_ANCESTOR
+    if recordings_root is not None:
+        if identity == recordings_root:
+            return _ALIAS_OF_RECORDINGS_ROOT
+        if identity in ancestors:
+            return _ALIAS_OF_RECORDINGS_ROOT_ANCESTOR
+    if own_folders and identity in own_folders:
+        return f"Dispatcharr's own {own_folders[identity]} folder under another name"
     return None
 
 
@@ -584,13 +610,16 @@ def _walk_scan_root(root: Path, errors, visit=None, leave=None, report_unlistabl
     absolute; one that does not exist is skipped silently, as is one that is not a directory. A directory that cannot
     be opened or listed is skipped, with an error in `errors` only when `report_unlistable` (the scrub's own pass
     skipped those silently, as rglob did; the empty-directory pass reported them), as is one past the depth cap and
-    the recordings root or a folder above it met under another name (also logged, when `report_unlistable`, as it is
-    reported on every scrub until the template changes). True when `root` was opened and walked."""
+    the recordings root, a folder above it or one of Dispatcharr's own folders met under another name (also logged,
+    when `report_unlistable`, as it is reported on every scrub until the template changes). True when `root` was
+    opened and walked."""
     # A root above the recordings root under another name (an absolute template at /mnt/nas, /data/recordings a bind
     # mount of /mnt/nas/recordings) passes _real_scan_root(), which sees only the root's own path: the recordings
     # root is skipped where the walk meets it, as _resolve_scan_root() keeps the scrub out of it by name. So is /data
-    # under another name, which holds Postgres's /data/db beside the recordings in the all-in-one image.
+    # under another name, which holds Postgres's /data/db beside the recordings in the all-in-one image, and each of
+    # Dispatcharr's own folders (/data/db itself, mounted into a library) under another name.
     identities = _recordings_root_identities()
+    own_folders = _dispatcharr_folder_identities()
     try:
         root_fd = _open_dir_nofollow(root)
     except FileNotFoundError:
@@ -640,7 +669,7 @@ def _walk_scan_root(root: Path, errors, visit=None, leave=None, report_unlistabl
                         errors.append(f"{child_path}: {exc}")
                     continue
                 try:
-                    refusal = _recordings_root_alias_refusal(child_fd, identities)
+                    refusal = _recordings_root_alias_refusal(child_fd, identities, own_folders)
                     if refusal and report_unlistable:
                         errors.append(f"{child_path}: {refusal}; not scanned")
                         if logger:
@@ -691,6 +720,46 @@ def _recordings_root_identities():
     return (st.st_dev, st.st_ino), frozenset(ancestors)
 
 
+def _dispatcharr_folders():
+    """Dispatcharr's own folders beside the recordings root (_DISPATCHARR_OWN_FOLDERS), by name."""
+    return [_RECORDINGS_ROOT.parent / name for name in _DISPATCHARR_OWN_FOLDERS]
+
+
+def _dispatcharr_folder_identities():
+    """{(st_dev, st_ino): path} of each of Dispatcharr's own folders that exists, so one reached under another name (a
+    bind mount) is known by what it is. A folder that cannot be read is left out: there is nothing in it to find."""
+    found = {}
+    for folder in _dispatcharr_folders():
+        try:
+            st = os.stat(folder)
+        except OSError:
+            continue
+        if stat.S_ISDIR(st.st_mode):
+            found[(st.st_dev, st.st_ino)] = folder
+    return found
+
+
+def _dispatcharr_folder_reason(real: Path):
+    """Why the symlink-free absolute `real` must not be scanned because it is one of Dispatcharr's own folders or lies
+    inside one, by its name or, for a folder reached under another name, by directory identity; or None."""
+    for folder in _dispatcharr_folders():
+        folder_real = Path(os.path.realpath(folder))
+        if real == folder_real or folder_real in real.parents:
+            return f"Dispatcharr's own {folder} folder or inside it"
+    own_folders = _dispatcharr_folder_identities()
+    if not own_folders:
+        return None
+    for candidate in (real, *real.parents):
+        try:
+            st = os.stat(candidate)
+        except OSError:
+            continue
+        folder = own_folders.get((st.st_dev, st.st_ino))
+        if folder is not None:
+            return f"Dispatcharr's own {folder} folder or inside it, under another name"
+    return None
+
+
 def _recordings_root_alias_reason(real: Path):
     """Why the symlink-free absolute `real` must not be scanned because it is the recordings root or a folder above it
     under another name, or lies in a dot-prefixed directory of the recordings root reached under another name (the
@@ -728,7 +797,8 @@ def _real_scan_root(root: Path, errors, logger):
     then opens the root with O_NOFOLLOW at every component, so a link swapped in after this check is refused there.
     For a recordings root (or /data) also mounted somewhere else, the root, the folders above it and its dot
     directories are refused by directory identity too (_recordings_root_alias_reason()), and a root above them under
-    that other name is walked around them (_walk_scan_root())."""
+    that other name is walked around them (_walk_scan_root()). So are Dispatcharr's own folders beside the recordings
+    root and anything inside them, by name and by identity (_dispatcharr_folder_reason())."""
     try:
         real = Path(os.path.realpath(root))
     except (OSError, ValueError) as exc:
@@ -746,7 +816,7 @@ def _real_scan_root(root: Path, errors, logger):
     elif any(r in real.parents and _is_under_dotted_dir(real, r) for r in recordings_roots):
         reason = "inside a dot-prefixed directory"
     else:
-        reason = _recordings_root_alias_reason(real)
+        reason = _recordings_root_alias_reason(real) or _dispatcharr_folder_reason(real)
         if reason is None:
             return real
     message = f"{root}: {reason}; not scanned"

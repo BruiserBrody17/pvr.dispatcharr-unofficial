@@ -3204,6 +3204,16 @@ recordings root and one above the `/data` stand-in (scrubbed around it, one erro
 `/data` cases fail. `_recordings_root_identities()` itself is checked against a linked recordings root (the folders
 above both names) and a missing one.
 
+2026-11-30, 0.2.5 as well: Dispatcharr's own folders beside the recordings root (`docs/CLOSED_ITEMS.md`,
+"`recording_edl`'s scrub walks a DVR template that points inside `/data/db`"). Each name in `_DISPATCHARR_OWN_FOLDERS`
+as the scan root and with the root inside it (refused, logged, nothing touched); `/data/media` beside it (scrubbed);
+`/data/db` given the identity of another directory (`_dispatcharr_folder_identities()` patched) as the root and with the
+root inside it (refused), and inside a library (walked around, one error, logged; also with no recordings root, which
+the early return in `_recordings_root_alias_refusal()` once skipped); `_dispatcharr_folder_identities()`
+itself (existing folders only, a file of a listed name left out). Switched off one at a time: the root check fails 28,
+the name comparison 26 (the identity comparison still refuses those roots, with its own message), the identity comparison 2, the walk's
+check 2, the early return's old form 1.
+
 ### `timeshift_buffer`
 
 `timeshift_buffer` covers `_channel_dir`, `Plugin._resolve_channel_uuid`,

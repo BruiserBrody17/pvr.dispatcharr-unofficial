@@ -6,6 +6,55 @@
 
 ### Fixed
 
+#### `recording_edl`'s scrub walks a DVR template that points inside `/data/db` or another Dispatcharr folder
+
+**Opened 2026-11-30, from the live check of the bind-mount scrub fix (`CLOSED_ITEMS.md`, "`recording_edl`'s scrub
+compares scan roots by path"); LOW; pre-existing; needs an admin's own misconfiguration; unit-testable.** The scrub
+refuses a scan root that is the recordings root, a folder above it, or inside one of its dot folders, by name and since
+0.2.5 by directory identity, and nothing else under `/data`. An absolute template is a supported layout ("so users can
+structure their library under /data as desired", `_build_output_paths()` in `apps/channels/tasks.py`), so a template
+rooted inside `/data/db` (or `/data/plugins`, `/data/backups`, ...) is scrubbed like a library: its empty folders are
+removed, and in the all-in-one image the workers run as the Postgres user, so Postgres's empty `pg_*` folders go too.
+The live check's control showed what that walk removes (on 0.2.4, through a second name for `/data`: `backups`,
+`cache`, `logos`, `m3us`, `plugins/_data` and a stand-in `pg_notify`). It takes an admin pointing a recordings
+template at Dispatcharr's own folders, which would also write recordings there. Fix: refuse a root that is, or lies
+inside, any top-level folder of `/data` Dispatcharr itself uses (`db`, `plugins`, `backups`, `cache`, `logos`,
+`m3us`, `epgs`, `uploads`, `models`, `jwt`, `logs`, `scripts`), by name and by identity as the recordings root is, with
+a test per kind; or the narrower `db` alone. Read the image's entrypoint for the current list before choosing.
+
+**Fixed 2026-11-30 in `recording_edl` 0.2.5 (unreleased), for every folder Dispatcharr 0.34.1's image makes beside the
+recordings root, by name and by identity.** The list was read from that image's source rather than taken from the entry:
+`db` is `POSTGRES_DIR` in `docker/entrypoint.sh`; `backups`, `cache`, `epgs`, `logos`, `logs`, `m3us`, `models`,
+`plugins`, `scripts` and `uploads` are what `docker/init/03-init-dispatcharr.sh` creates; `logo_cache` is the older
+folder that script moves to `cache/logos` on start; `timeshift` is `timeshift_buffer`'s default `storage_path`. `jwt` is
+a file there, not a folder, and is left out. `_DISPATCHARR_OWN_FOLDERS` holds the names, looked up beside the recordings
+root (`_RECORDINGS_ROOT.parent`), so a folder Dispatcharr was told to keep elsewhere through its environment
+(`BACKUP_ROOT` and the like) is not known. `_real_scan_root()` refuses a root that is one of them or lies inside one, by
+its real path or, through `_dispatcharr_folder_reason()`, by the `(st_dev, st_ino)` of the root or a folder above it (a
+bind mount of `/data/db` elsewhere); `_walk_scan_root()` does not enter one met under another name inside a library,
+reported and logged as the recordings root is. An admin's own folder beside the recordings root (`/data/media`) is still
+scrubbed. Only the folders themselves are known by identity: a bind mount of a folder inside one of them (say
+`/data/cache/logos` at `/mnt/x`) is not recognised under its other name, the same limit the recordings root's dot
+folders have. Tests in `tests/test_recording_edl.py`: every listed folder as the root and with the root inside it,
+`/data/db` under another name as the root and with the root inside it, a library holding it under another name (with and
+without a recordings root to compare against), an own folder beside it, and `_dispatcharr_folder_identities()` itself;
+each check switched off fails at least one of them (`TEST_COVERAGE.md` has the list). The branch's review (an Opus
+reviewer) checked the folder list against the same image source and found four LOW points, all fixed before the merge:
+the walk's identity check, which ended early with no recordings root to compare against, had no test; the docs read as
+covering a bind mount of a folder inside one of the listed ones; the changelog did not say a library walked around one
+reports it on every scrub; and the message for a failed comparison named only the recordings root. **Confirmed live
+2026-11-30** on a throwaway Dispatcharr 0.34.1 all-in-one container with real mounts (no symlinks): Postgres on its own
+volume at `/data/db`, the same volume also mounted at `/mnt/alt/db` and at `/mnt/lib/pgdb` inside a library bound at
+`/mnt/lib` (`stat` gave all three one device and inode), the plugin's `plugin.py` md5-checked after the import and a
+restart. Templates `/data/db/...`, `/mnt/alt/db/...`, `/mnt/lib/...` and `/data/media/...`: three errors (by name, by
+identity, and the walk around `/mnt/lib/pgdb`), each logged as a warning and repeated on a second scrub; the orphans and
+empty folders in `/data/media` and the rest of `/mnt/lib` removed; all ten of Postgres's empty top-level folders and a
+stand-in left. Templates `/data/plugins/...`, `/data/timeshift/...` and the default relative `Movies/...`: the first two
+refused, the relative one scrubbed. The control, the plugin as it was before this change with the first set of
+templates, removed 18 folders, among them every empty Postgres folder (`pg_notify`, `pg_wal/archive_status` and twelve
+more) through the library's other name for `/data/db`, and the stand-in's orphan. Not tried: a modular deployment, with
+no `/data/db` in the Dispatcharr container.
+
 #### The XMLTV parse leaves each channel's programme vector with spare capacity
 
 **Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; memory, measured; tested side.**

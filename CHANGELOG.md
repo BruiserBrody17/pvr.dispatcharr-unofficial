@@ -49,6 +49,12 @@ Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
   that is the recordings folder, a folder above it or one of its dot-prefixed folders is skipped with an error. One
   further up is scrubbed without going into them, and the scrub reports and logs that it skipped them each time it
   runs. A network share mounted twice is caught only when the system reports both mounts as the same folder.
+- The same scrub no longer goes into Dispatcharr's own folders beside `/data/recordings` (`/data/db`, `/data/plugins`,
+  `/data/backups` and the others the Dispatcharr image creates, and `timeshift_buffer`'s `/data/timeshift`) when a DVR
+  path template points inside one, or at one of them mounted somewhere else (a bind mount). Before, their empty folders
+  were removed, which in the all-in-one image included some of the database's own. Such a template is skipped with an
+  error; one further up is scrubbed without going into them, and the scrub reports and logs that it skipped them each
+  time it runs.
 
 ## `timeshift_buffer` [0.8.21] - Unreleased
 
