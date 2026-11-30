@@ -1725,6 +1725,127 @@ def test_recordings_root_identities_cover_every_folder_above_both_names(tmp_path
     assert recording_edl_plugin._recordings_root_identities() == (None, frozenset())
 
 
+def _dispatcharr_data(tmp_path, monkeypatch):
+    """A /data with the recordings root, Postgres's folder beside it (its empty pg_notify, its PG_VERSION and an .edl
+    that no recording owns) and an admin's own media folder; returns /data."""
+    data = tmp_path / "data"
+    (data / "recordings").mkdir(parents=True)
+    (data / "db" / "pg_notify").mkdir(parents=True)
+    (data / "db" / "PG_VERSION").write_text("16")
+    (data / "db" / "stray.edl").write_text("x")
+    (data / "media" / "Gone").mkdir(parents=True)
+    (data / "media" / "orphan.edl").write_text("x")
+    monkeypatch.setattr(recording_edl_plugin, "_RECORDINGS_ROOT", data / "recordings")
+    return data
+
+
+def _dispatcharr_db_untouched(data):
+    return (data / "db" / "pg_notify").is_dir() and (data / "db" / "stray.edl").exists()
+
+
+@pytest.mark.parametrize("folder", recording_edl_plugin._DISPATCHARR_OWN_FOLDERS)
+@pytest.mark.parametrize("below", ["", "TV/Show"], ids=["the-folder", "inside-it"])
+def test_scrub_refuses_a_template_inside_dispatcharrs_own_folders(tmp_path, monkeypatch, folder, below):
+    # An absolute template is a supported layout, but one rooted at /data/db had Postgres's empty pg_* folders removed,
+    # as the all-in-one image's workers own them (2026-11-30 live check of the bind-mount fix, on 0.2.4).
+    data = _dispatcharr_data(tmp_path, monkeypatch)
+    own = data / folder
+    (own / "pg_notify").mkdir(parents=True, exist_ok=True)
+    (own / "stray.edl").write_text("x")
+    root = own / below if below else own
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "Empty").mkdir()
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [root])
+    logger = _CollectingLogger()
+
+    removed_files, removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=logger)
+
+    assert removed_files == [] and removed_dirs == []
+    assert errors == [f"{root}: Dispatcharr's own {own} folder or inside it; not scanned"]
+    assert logger.warnings == [f"recording_edl: {errors[0]}"]
+    assert (own / "pg_notify").is_dir() and (own / "stray.edl").exists() and (root / "Empty").is_dir()
+
+
+def test_scrub_still_walks_an_admins_own_folder_beside_the_recordings_root(tmp_path, monkeypatch):
+    # Only Dispatcharr's own folders are refused: /data/media is a library like any other.
+    data = _dispatcharr_data(tmp_path, monkeypatch)
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [data / "media"])
+
+    removed_files, removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert errors == []
+    assert removed_files == [str(data / "media" / "orphan.edl")]
+    assert removed_dirs == [str(data / "media" / "Gone")]
+    assert _dispatcharr_db_untouched(data)
+
+
+def _dispatcharr_db_under_another_name(tmp_path, monkeypatch):
+    """/data/db and mnt/alt/db as one directory under two names, as a bind mount makes them: a test cannot mount, so
+    /data/db's identity is mnt/alt/db's. Returns (/data, mnt/alt/db), the latter holding an empty pg_notify and an
+    orphan."""
+    data = _dispatcharr_data(tmp_path, monkeypatch)
+    alias = tmp_path / "mnt" / "alt" / "db"
+    (alias / "pg_notify").mkdir(parents=True)
+    (alias / "stray.edl").write_text("x")
+    st = os.stat(alias)
+    monkeypatch.setattr(
+        recording_edl_plugin, "_dispatcharr_folder_identities", lambda: {(st.st_dev, st.st_ino): data / "db"}
+    )
+    return data, alias
+
+
+@pytest.mark.parametrize("below", ["", "TV"], ids=["the-folder", "inside-it"])
+def test_scrub_refuses_dispatcharrs_own_folder_reached_under_another_name(tmp_path, monkeypatch, below):
+    data, alias = _dispatcharr_db_under_another_name(tmp_path, monkeypatch)
+    root = alias / below if below else alias
+    root.mkdir(exist_ok=True)
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [root])
+
+    removed_files, removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert removed_files == [] and removed_dirs == []
+    assert errors == [f"{root}: Dispatcharr's own {data / 'db'} folder or inside it, under another name; not scanned"]
+    assert (alias / "pg_notify").is_dir() and (alias / "stray.edl").exists()
+    assert root == alias or root.is_dir()
+
+
+@pytest.mark.parametrize("recordings_root", ["present", "missing"])
+def test_scrub_walks_around_dispatcharrs_own_folder_under_another_name(tmp_path, monkeypatch, recordings_root):
+    # A library holding /data/db under another name is scrubbed, but not inside that folder; also with no recordings
+    # root to compare against, which once ended the walk's identity check early (found by the branch's review).
+    data, alias = _dispatcharr_db_under_another_name(tmp_path, monkeypatch)
+    if recordings_root == "missing":
+        (data / "recordings").rmdir()
+    library = alias.parent
+    (library / "Movies" / "Gone").mkdir(parents=True)
+    (library / "Movies" / "orphan.edl").write_text("x")
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [library])
+    logger = _CollectingLogger()
+
+    removed_files, removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=logger)
+
+    assert removed_files == [str(library / "Movies" / "orphan.edl")]
+    assert sorted(removed_dirs) == [str(library / "Movies"), str(library / "Movies" / "Gone")]
+    assert errors == [f"{alias}: Dispatcharr's own {data / 'db'} folder under another name; not scanned"]
+    assert logger.warnings == [f"recording_edl: {errors[0]}"]
+    assert (alias / "pg_notify").is_dir() and (alias / "stray.edl").exists()
+
+
+def test_dispatcharr_folder_identities_cover_the_existing_folders_beside_the_recordings_root(tmp_path, monkeypatch):
+    data = _dispatcharr_data(tmp_path, monkeypatch)
+    (data / "plugins").mkdir()
+    (data / "logs").write_text("not a folder")
+
+    def ident(p):
+        st = os.stat(p)
+        return (st.st_dev, st.st_ino)
+
+    assert recording_edl_plugin._dispatcharr_folder_identities() == {
+        ident(data / "db"): data / "db",
+        ident(data / "plugins"): data / "plugins",
+    }
+
+
 def test_walk_reports_a_link_swapped_into_an_ancestor_after_the_check(tmp_path):
     # O_PATH | O_NOFOLLOW on the link fails with ENOTDIR, which had read as "the root is missing": nothing was walked,
     # but nothing said so either.

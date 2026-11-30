@@ -245,6 +245,26 @@ network share mounted twice only when the kernel gives both mounts one
 superblock (not CIFS with different prefix paths, NFS with
 `nosharecache`, or a FUSE pool over the same disks).
 
+**Dispatcharr's own folders, 2026-11-30.** The live check of that fix
+showed the other side of it: an absolute template is a supported layout,
+and nothing stopped one pointing inside `/data/db`, `/data/plugins` or
+another folder Dispatcharr keeps beside the recordings, whose empty
+folders the scrub then removed (Postgres's `pg_*` among them in the
+all-in-one image, where the workers own them). The names are now listed
+in the plugin, read from Dispatcharr 0.34.1's image (its entrypoint and
+`docker/init/03-init-dispatcharr.sh`) plus `timeshift_buffer`'s default
+`/data/timeshift`, and a root that is one of them or inside one is
+refused by path and by directory identity, the latter for a bind mount of
+one somewhere else, which the walk also steps around. Only those names
+beside the recordings root count: a folder Dispatcharr was configured to
+keep elsewhere is not known to the plugin, and an admin's own folder such
+as `/data/media` is scrubbed as before. Only the folders themselves are
+known by identity: a bind mount of a folder inside one of them
+(`/data/cache/logos` mounted at `/mnt/x`) is not recognised under that
+other name, as a mount of one of the recordings root's dot folders is
+not; telling those apart would take a device check on every directory
+walked.
+
 ## `.dvr_*_hls` staging directories: diagnose first, delete only what's provably safe
 
 Deliberately kept out of `scrub_orphaned_sidecars` -- much higher stakes
