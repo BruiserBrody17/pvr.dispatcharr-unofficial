@@ -19,6 +19,12 @@ compare against.
   write the DVR padding back over a server setting it could not read whole.
 - A server answer or TV guide made of a huge number of tiny entries is refused before it can use up the device's memory.
   Real answers and guides up to the existing size limits still load.
+- When Dispatcharr refuses the addon's API key and no working one can be had (for example, the account was deactivated),
+  the addon stops resending that key for a minute. Before, it resent it many times a second, which tripped Dispatcharr's
+  failed-key limit and locked out every other Kodi box at the same address for a minute.
+- A recording no longer stops playing when Dispatcharr's failed-key limit is briefly in effect. The read waits for the
+  limit to lift, as it does for a short server outage. Opening a recording while the limit is in effect now says so,
+  instead of showing a generic error.
 
 ## [0.13.6] - 2026-11-29
 

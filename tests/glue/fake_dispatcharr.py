@@ -26,6 +26,8 @@ PORT = int(sys.argv[1])
 counts = collections.Counter()
 lock = threading.Lock()
 CTL = collections.defaultdict(str)
+# The refused X-API-Key times api_key_throttled() counts, oldest first.
+API_KEY_FAILS = collections.deque()
 CTL.update({"seg_ms": "300", "window": "12", "ip_seg_ms": "300"})
 T0 = {"live": None, "ip": time.time(), "first_start": None}
 LIVE_FROZEN_AT = {"n": None}
@@ -618,6 +620,28 @@ class H(BaseHTTPRequestHandler):
     def J(self, code, obj):
         return self.send(code, json.dumps(obj).encode())
 
+    def api_key_throttled(self):
+        """Dispatcharr's failed-API-key limit (0.34.1, apps/accounts/authentication.py, scope api_key_auth at 10 a
+        minute per client IP): with api_key_limit=1, once ten refused keys are on record within 60 s, every request that
+        carries an X-API-Key answers 429, a valid key included, and records nothing; a request without one is not
+        counted. key_throttle_left=N answers 429 to the next N requests that carry one, whatever their key."""
+        if self.headers.get("X-API-Key") is None:
+            return False
+        with lock:
+            if ctl_int("key_throttle_left") > 0:
+                CTL["key_throttle_left"] = str(ctl_int("key_throttle_left") - 1)
+                counts["api key 429"] += 1
+                return True
+            if CTL["api_key_limit"] != "1":
+                return False
+            now = time.time()
+            while API_KEY_FAILS and API_KEY_FAILS[0] <= now - 60:
+                API_KEY_FAILS.popleft()
+            if len(API_KEY_FAILS) >= 10:
+                counts["api key 429"] += 1
+                return True
+            return False
+
     def J_deep(self, code, obj):
         """J(), with each "__DEEP__" string replaced by arrays deep_answers levels deep: json.dumps() cannot write a
         document that deep (RecursionError), and the addon must not copy one recursively."""
@@ -904,7 +928,8 @@ class H(BaseHTTPRequestHandler):
                 counts["401 " + key] += 1
             return self.J(401, {"detail": "Given token not valid for any token type", "code": "token_not_valid"})
         if p == "/api/accounts/api-keys/":
-            return self.J(200, {"key": CTL["require_key"] or "K1"})
+            # api_keys_answer=K: the account reports K, a key the server refuses all the same (a deactivated account).
+            return self.J(200, {"key": CTL["api_keys_answer"] or CTL["require_key"] or "K1"})
         if p == "/api/plugins/plugins/recording_edl/run/":
             req = json.loads(b or b"{}")
             rid = int((req.get("params") or {}).get("recording_id", 0))
@@ -1034,9 +1059,19 @@ class H(BaseHTTPRequestHandler):
             parts = [x for x in p.split("/") if x]
             rid = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else -1
             rest = parts[4:]
+            if rest and self.api_key_throttled():
+                return self.J(429, {"detail": "Too many API key attempts. Try again later."})
+            if CTL["require_key"] and rest and self.headers.get("X-API-Key") is None:
+                # As 0.34.1's file and hls views answer a request with no credentials (AllowAny, then
+                # _playable_recording()): 403, not the 401 a bad key gets.
+                with lock:
+                    counts["403 " + key] += 1
+                return self.J(403, {"error": "Forbidden"})
             if CTL["require_key"] and rest and self.headers.get("X-API-Key") != CTL["require_key"]:
                 with lock:
                     counts["401 " + key] += 1
+                    counts["refused key"] += 1
+                    API_KEY_FAILS.append(time.time())
                 return self.send(401, b'{"detail":"bad key"}')
             if rid == 5:  # completed recording
                 if rest == ["file"]:

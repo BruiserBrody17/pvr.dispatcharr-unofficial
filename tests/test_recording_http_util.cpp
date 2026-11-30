@@ -108,6 +108,9 @@ TEST_CASE("DescribeRecordingOpenFailure explains a recording whose file is missi
   CHECK(notFound.find("no file") != std::string::npos);
   CHECK_FALSE(DescribeRecordingOpenFailure(403).empty());
   CHECK(DescribeRecordingOpenFailure(403) != notFound);
+  // Dispatcharr's failed-API-key limit at open time: its own message, not the generic dialog.
+  CHECK_FALSE(DescribeRecordingOpenFailure(429).empty());
+  CHECK(DescribeRecordingOpenFailure(429) != DescribeRecordingOpenFailure(403));
 }
 
 TEST_CASE("DescribeRecordingOpenFailure leaves every other status to Kodi's own dialog", "[RecordingHttpUtil]")
@@ -129,7 +132,7 @@ TEST_CASE("ClassifyRecordingReadResponse retries what may clear and fails the re
   // No response at all (the transport failed), whatever the status field holds.
   CHECK(ClassifyRecordingReadResponse(false, 0, false, 0, 100, -1) == RecordingReadOutcome::kRetryTransient);
   CHECK(ClassifyRecordingReadResponse(false, 200, true, 0, 100, -1) == RecordingReadOutcome::kRetryTransient);
-  for (long status : {500L, 502L, 503L, 504L})
+  for (long status : {429L, 500L, 502L, 503L, 504L})
     CHECK(ClassifyRecordingReadResponse(true, status, false, 0, 100, -1) == RecordingReadOutcome::kRetryTransient);
   for (long status : {301L, 400L, 403L, 404L, 416L, 501L, 505L})
     CHECK(ClassifyRecordingReadResponse(true, status, false, 0, 100, -1) == RecordingReadOutcome::kFailPermanently);
@@ -258,7 +261,7 @@ TEST_CASE("ClassifyInProgressSegmentResponse retries what may clear, singles out
 {
   CHECK(ClassifyInProgressSegmentResponse(false, 0, false) == InProgressSegmentOutcome::kRetryTransient);
   CHECK(ClassifyInProgressSegmentResponse(false, 404, false) == InProgressSegmentOutcome::kRetryTransient);
-  for (long status : {500L, 502L, 503L, 504L})
+  for (long status : {429L, 500L, 502L, 503L, 504L})
     CHECK(ClassifyInProgressSegmentResponse(true, status, false) == InProgressSegmentOutcome::kRetryTransient);
   CHECK(ClassifyInProgressSegmentResponse(true, 404, false) == InProgressSegmentOutcome::kSegmentNotFound);
   CHECK(ClassifyInProgressSegmentResponse(true, 404, true) == InProgressSegmentOutcome::kSegmentNotFound);

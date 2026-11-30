@@ -85,6 +85,8 @@ TEST_CASE("A transport failure and a gateway error are transient reads, anything
   CHECK(IsTransientReadFailure(true, 502));
   CHECK(IsTransientReadFailure(true, 503));
   CHECK(IsTransientReadFailure(true, 504));
+  // Dispatcharr's failed-API-key limit, which lifts within a minute (ApiKeyRefusal.h).
+  CHECK(IsTransientReadFailure(true, 429));
   CHECK_FALSE(IsTransientReadFailure(true, 200));
   CHECK_FALSE(IsTransientReadFailure(true, 206));
   CHECK_FALSE(IsTransientReadFailure(true, 401));

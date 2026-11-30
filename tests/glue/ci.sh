@@ -102,6 +102,8 @@ run "short-bounded give-up, first refresh since a login" TMO=30 T=90 -- auth_flo
 run "completed recording"        TMO=30 T=120 -- rec
 run "recording, Range dropped"   TMO=30 T=120 -- rec_range_dropped
 run "recording with no file"     TMO=30 T=120 -- rec_open_missing
+run "recording, key refused"    TMO=30 T=120 -- rec_refused_key
+run "recording, key limit hit"  TMO=30 T=120 -- rec_key_throttled
 run "in-progress recording"      TMO=30 T=120 -- ip 6000
 run "in-progress (tail wait in one read)" TMO=30 T=120 -- ip_tail_bound
 run "in-progress, probe cascade" TMO=30 T=120 -- ip_cascade
