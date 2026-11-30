@@ -3098,11 +3098,11 @@ def test_get_live_manifest_lists_the_segments_carried_over_from_before_a_stream_
 
     manifest = timeshift_buffer_plugin._get_live_manifest(state, _FakeLogger())
 
-    assert [(seg["sequence"], seg["filename"], seg["byte_offset"]) for seg in manifest["segments"]] == [
-        (11, "seg_00011.ts", 0),
-        (12, "seg_00012.ts", 10),
+    assert [(seg["sequence"], seg["filename"], seg["byte_size"]) for seg in manifest["segments"]] == [
+        (11, "seg_00011.ts", 10),
+        (12, "seg_00012.ts", 20),
         (14, "seg_00014.ts", 30),
-        (15, "seg_00015.ts", 60),
+        (15, "seg_00015.ts", 40),
     ]
     assert manifest["media_sequence"] == 11
 
@@ -3139,23 +3139,10 @@ def test_get_live_manifest_basic(tmp_path):
     assert manifest["media_sequence"] == 5
     assert manifest["total_bytes"] == 300
     assert manifest["total_duration_ms"] == 4500
+    # Exactly the four fields the addon reads (LiveManifestParser.cpp); the two offsets went in 0.8.21.
     assert manifest["segments"] == [
-        {
-            "filename": "seg0.ts",
-            "sequence": 5,
-            "byte_offset": 0,
-            "byte_size": 100,
-            "time_offset_ms": 0,
-            "duration_ms": 2000,
-        },
-        {
-            "filename": "seg1.ts",
-            "sequence": 6,
-            "byte_offset": 100,
-            "byte_size": 200,
-            "time_offset_ms": 2000,
-            "duration_ms": 2500,
-        },
+        {"filename": "seg0.ts", "sequence": 5, "byte_size": 100, "duration_ms": 2000},
+        {"filename": "seg1.ts", "sequence": 6, "byte_size": 200, "duration_ms": 2500},
     ]
 
 
@@ -3270,7 +3257,7 @@ def test_get_live_manifest_drops_newest_segment_recycled_between_listing_and_the
 def _seeded_cache_segments(ordered):
     """The segment fields of a _manifest_cache entry, built the way _get_live_manifest() builds them, from
     (sequence, filename, byte_size, duration_ms) tuples."""
-    segments, total_bytes, total_ms = timeshift_buffer_plugin._manifest_offsets(ordered)
+    segments, total_bytes, total_ms = timeshift_buffer_plugin._manifest_segments(ordered)
     return {"segments": segments, "total_bytes": total_bytes, "total_duration_ms": total_ms}
 
 
@@ -4060,9 +4047,7 @@ def test_run_get_live_manifest_for_an_ended_buffer_serves_the_manifest_and_does_
             {
                 "filename": "seg0.ts",
                 "sequence": 0,
-                "byte_offset": 0,
                 "byte_size": 10,
-                "time_offset_ms": 0,
                 "duration_ms": 2000,
             }
         ],
@@ -11415,35 +11400,35 @@ def test_a_restarted_ffmpeg_numbers_on_from_the_old_playlist_in_the_new_format(t
 # ---------------------------------------------------------------------
 
 
-def test_manifest_offsets_accumulates_bytes_and_time_in_order():
-    segments, total_bytes, total_ms = timeshift_buffer_plugin._manifest_offsets(
+def test_manifest_segments_keeps_playlist_order_and_adds_up_the_totals():
+    segments, total_bytes, total_ms = timeshift_buffer_plugin._manifest_segments(
         [(7, "a.ts", 100, 2000), (8, "b.ts", 50, 2500), (9, "c.ts", 25, 1000)]
     )
-    assert [(s["sequence"], s["byte_offset"], s["time_offset_ms"]) for s in segments] == [
-        (7, 0, 0),
-        (8, 100, 2000),
-        (9, 150, 4500),
+    assert list(segments) == [
+        {"filename": "a.ts", "sequence": 7, "byte_size": 100, "duration_ms": 2000},
+        {"filename": "b.ts", "sequence": 8, "byte_size": 50, "duration_ms": 2500},
+        {"filename": "c.ts", "sequence": 9, "byte_size": 25, "duration_ms": 1000},
     ]
     assert (total_bytes, total_ms) == (175, 5500)
     assert isinstance(segments, timeshift_buffer_plugin._SegmentList) and segments.encoded is None
 
 
-def test_manifest_offsets_of_nothing_is_empty():
-    segments, total_bytes, total_ms = timeshift_buffer_plugin._manifest_offsets([])
+def test_manifest_segments_of_nothing_is_empty():
+    segments, total_bytes, total_ms = timeshift_buffer_plugin._manifest_segments([])
     assert (list(segments), total_bytes, total_ms) == ([], 0, 0)
 
 
 def test_dropping_or_resizing_the_newest_segment_matches_a_rebuild_and_leaves_the_old_list_alone():
     ordered = [(1, "a.ts", 100, 2000), (2, "b.ts", 50, 2000), (3, "c.ts", 25, 2000)]
-    segments, total_bytes, total_ms = timeshift_buffer_plugin._manifest_offsets(ordered)
+    segments, total_bytes, total_ms = timeshift_buffer_plugin._manifest_segments(ordered)
     before = copy.deepcopy(list(segments))
 
     dropped = timeshift_buffer_plugin._without_newest_segment(segments, total_bytes, total_ms)
-    rebuilt = timeshift_buffer_plugin._manifest_offsets(ordered[:-1])
+    rebuilt = timeshift_buffer_plugin._manifest_segments(ordered[:-1])
     assert (list(dropped[0]), dropped[1], dropped[2]) == (list(rebuilt[0]), rebuilt[1], rebuilt[2])
 
     resized, resized_total = timeshift_buffer_plugin._with_newest_segment_resized(segments, total_bytes, 80)
-    rebuilt = timeshift_buffer_plugin._manifest_offsets(ordered[:-1] + [(3, "c.ts", 80, 2000)])
+    rebuilt = timeshift_buffer_plugin._manifest_segments(ordered[:-1] + [(3, "c.ts", 80, 2000)])
     assert (list(resized), resized_total) == (list(rebuilt[0]), rebuilt[1])
     assert isinstance(resized, timeshift_buffer_plugin._SegmentList) and resized.encoded is None
 
@@ -11456,7 +11441,7 @@ def test_dropping_the_newest_segment_of_an_empty_list_changes_nothing():
 
 
 def test_encoded_manifest_answer_decodes_to_the_answer_and_keeps_the_segments_json():
-    segments, total_bytes, total_ms = timeshift_buffer_plugin._manifest_offsets([(1, "a.ts", 10, 2000)])
+    segments, total_bytes, total_ms = timeshift_buffer_plugin._manifest_segments([(1, "a.ts", 10, 2000)])
     answer = {
         "status": "ok",
         "message": "1 segment(s)",
@@ -11469,9 +11454,10 @@ def test_encoded_manifest_answer_decodes_to_the_answer_and_keeps_the_segments_js
     }
     body = timeshift_buffer_plugin._encode_manifest_answer(answer)
     assert json.loads(body) == json.loads(json.dumps(answer))
-    assert segments.encoded == json.dumps(list(segments))
+    assert segments.encoded == json.dumps(list(segments), separators=(",", ":")).encode("utf-8")
+    assert b", " not in body and b'": ' not in body  # compact
     # The kept JSON is what the next answer with the same list carries.
-    segments.encoded = '[{"kept": true}]'
+    segments.encoded = b'[{"kept":true}]'
     assert json.loads(timeshift_buffer_plugin._encode_manifest_answer({**answer, "ended": True}))["segments"] == [
         {"kept": True}
     ]
@@ -11479,11 +11465,13 @@ def test_encoded_manifest_answer_decodes_to_the_answer_and_keeps_the_segments_js
 
 def test_encoded_manifest_answer_falls_back_to_plain_json_without_a_segment_list():
     for answer in ({"status": "error", "message": "x"}, {"segments": [1, 2]}, {}):
-        assert timeshift_buffer_plugin._encode_manifest_answer(answer) == json.dumps(answer).encode("utf-8")
+        assert timeshift_buffer_plugin._encode_manifest_answer(answer) == json.dumps(
+            answer, separators=(",", ":")
+        ).encode("utf-8")
 
 
 def test_encoded_manifest_answer_of_only_a_segment_list():
-    segments, _, _ = timeshift_buffer_plugin._manifest_offsets([(1, "a.ts", 10, 2000)])
+    segments, _, _ = timeshift_buffer_plugin._manifest_segments([(1, "a.ts", 10, 2000)])
     body = timeshift_buffer_plugin._encode_manifest_answer({"segments": segments})
     assert json.loads(body) == {"segments": json.loads(json.dumps(list(segments)))}
 
@@ -11513,7 +11501,7 @@ def test_a_changed_playlist_builds_a_new_segment_list(tmp_path):
     _write_playlist(channel_dir, media_sequence=0, segments=[("s0.ts", b"a" * 10, "2.0"), ("s1.ts", b"b" * 5, "3.0")])
     second = timeshift_buffer_plugin._get_live_manifest(state, _FakeLogger())
     assert second["segments"] is not first["segments"]
-    assert [(s["filename"], s["byte_offset"]) for s in second["segments"]] == [("s0.ts", 0), ("s1.ts", 10)]
+    assert [(s["filename"], s["byte_size"]) for s in second["segments"]] == [("s0.ts", 10), ("s1.ts", 5)]
     assert (second["total_bytes"], second["total_duration_ms"]) == (15, 5000)
 
 
@@ -11796,3 +11784,162 @@ def test_eval_unless_refused_falls_back_only_where_scripts_cannot_run():
     assert run(_Client(NoPermissionError("NOPERM")), "script") is refused
     with pytest.raises(ConnectionError):
         run(_Client(ConnectionError("down")), "script")
+
+
+# ---------------------------------------------------------------------
+# 0.8.21: the playlist read and the stat()s happen outside _manifest_cache_lock (docs/CLOSED_ITEMS.md,
+# "`timeshift_buffer` reads the playlist and stats segments while holding the one manifest lock").
+# ---------------------------------------------------------------------
+
+
+@contextlib.contextmanager
+def _manifest_cache_lock_or_fail():
+    """_manifest_cache_lock for a test's stand-in for another request, taken from inside the code under test: a bounded
+    wait, so code that holds the lock across its file reads fails the test instead of deadlocking it."""
+    lock = timeshift_buffer_plugin._manifest_cache_lock
+    assert lock.acquire(timeout=2), "_manifest_cache_lock is held across the manifest's file reads"
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+def test_two_polls_of_one_channel_during_a_slow_cold_rebuild_read_its_files_once(tmp_path, monkeypatch):
+    # A cold sweep that outlasts the addon's 3 s route timeout makes it poll again; the second poll must wait for the
+    # first and answer from what it stored, not sweep beside it (found by the 0.8.21 branch's review).
+    _write_playlist(tmp_path / _UUID, media_sequence=0, segments=[(f"s{i}.ts", b"a" * 10, "2.0") for i in range(3)])
+    entered, release = threading.Event(), threading.Event()
+    stats = []
+    real_stat = Path.stat
+
+    def counting_stat(self, *args, **kwargs):
+        if self.suffix == ".ts":
+            stats.append(self.name)
+            if not entered.is_set():
+                entered.set()
+                release.wait(10)
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", counting_stat)
+    results = []
+
+    def poll():
+        results.append(timeshift_buffer_plugin._get_live_manifest(_make_state(tmp_path), _FakeLogger()))
+
+    first = threading.Thread(target=poll)
+    first.start()
+    try:
+        assert entered.wait(5)
+        second = threading.Thread(target=poll)
+        second.start()
+        second.join(0.5)  # without the channel's lock it sweeps all three segments meanwhile
+    finally:
+        release.set()
+        first.join(10)
+        second.join(10)
+    assert len(results) == 2 and results[0]["segments"] == results[1]["segments"]
+    # The cold sweep's three, then the second poll's fast path re-stats only the newest.
+    assert stats == ["s0.ts", "s1.ts", "s2.ts", "s2.ts"]
+
+
+def test_a_cold_rebuild_blocked_on_storage_does_not_hold_up_another_channels_manifest(tmp_path, monkeypatch):
+    for uuid in (_UUID, _OTHER_UUID):
+        _write_playlist(tmp_path / uuid, media_sequence=0, segments=[("s0.ts", b"a" * 10, "2.0")])
+    entered, release = threading.Event(), threading.Event()
+    real_stat = Path.stat
+
+    def slow_stat(self, *args, **kwargs):
+        if self.suffix == ".ts" and self.parent.name == _UUID:
+            entered.set()
+            release.wait(10)
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", slow_stat)
+    results = {}
+
+    def manifest(uuid):
+        results[uuid] = timeshift_buffer_plugin._get_live_manifest(
+            _make_state(tmp_path, channel_uuid=uuid), _FakeLogger()
+        )
+
+    slow = threading.Thread(target=manifest, args=(_UUID,))
+    slow.start()
+    try:
+        assert entered.wait(5)
+        other = threading.Thread(target=manifest, args=(_OTHER_UUID,))
+        other.start()
+        other.join(3)
+        # Held by the lock, the other channel's answer waited for the slow sweep: it fails without the fix.
+        assert not other.is_alive() and [s["filename"] for s in results[_OTHER_UUID]["segments"]] == ["s0.ts"]
+    finally:
+        release.set()
+        slow.join(10)
+    assert [s["byte_size"] for s in results[_UUID]["segments"]] == [10]
+    assert set(timeshift_buffer_plugin._manifest_cache) == {_UUID, _OTHER_UUID}
+
+
+@pytest.mark.parametrize("meanwhile", ["dropped", "replaced"])
+def test_a_rebuild_is_not_stored_over_an_entry_that_moved_on_while_it_read(tmp_path, monkeypatch, meanwhile):
+    # A stop drops the entry (_delete_buffer_state()), or another request stores a newer one, while this rebuild reads
+    # the playlist outside the lock: storing the older read over it would bring back a dropped buffer's entry or
+    # replace a newer one.
+    channel_dir = tmp_path / _UUID
+    _write_playlist(channel_dir, media_sequence=0, segments=[("s0.ts", b"a" * 10, "2.0")])
+    state = _make_state(tmp_path)
+    timeshift_buffer_plugin._get_live_manifest(state, _FakeLogger())
+    _write_playlist(channel_dir, media_sequence=0, segments=[("s0.ts", b"a" * 10, "2.0"), ("s1.ts", b"b" * 5, "2.0")])
+    newer = {"marker": "newer"}
+    real_listed = timeshift_buffer_plugin._listed_segments
+
+    def listed_while_the_entry_moves_on(*args):
+        with _manifest_cache_lock_or_fail():
+            if meanwhile == "dropped":
+                timeshift_buffer_plugin._manifest_cache.pop(_UUID)
+            else:
+                timeshift_buffer_plugin._manifest_cache[_UUID] = newer
+        return real_listed(*args)
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_listed_segments", listed_while_the_entry_moves_on)
+    manifest = timeshift_buffer_plugin._get_live_manifest(state, _FakeLogger())
+
+    assert [s["filename"] for s in manifest["segments"]] == ["s0.ts", "s1.ts"]  # the answer itself is current
+    assert timeshift_buffer_plugin._manifest_cache.get(_UUID) is (None if meanwhile == "dropped" else newer)
+
+
+def test_a_rebuild_for_a_new_buffer_instance_replaces_the_old_instances_entry(tmp_path):
+    # The entry read at the start belongs to the old instance (another access token): the rebuild must still replace
+    # it, or every poll of the new instance would rebuild from scratch.
+    channel_dir = tmp_path / _UUID
+    _write_playlist(channel_dir, media_sequence=0, segments=[("s0.ts", b"a" * 10, "2.0")])
+    timeshift_buffer_plugin._get_live_manifest(_make_state(tmp_path, access_token="old"), _FakeLogger())
+    _write_playlist(channel_dir, media_sequence=0, segments=[("s0.ts", b"c" * 7, "2.0")])
+
+    timeshift_buffer_plugin._get_live_manifest(_make_state(tmp_path, access_token="new"), _FakeLogger())
+
+    entry = timeshift_buffer_plugin._manifest_cache[_UUID]
+    assert entry["instance_token"] == "new" and [s["byte_size"] for s in entry["segments"]] == [7]
+
+
+def test_a_newest_segment_resize_is_not_stored_over_a_list_another_request_stored_meanwhile(tmp_path, monkeypatch):
+    # Two polls re-stat the newest segment at once, outside the lock: the one that stores second must not replace the
+    # list the first stored with the one it built from the older entry.
+    channel_dir = tmp_path / _UUID
+    _write_playlist(channel_dir, media_sequence=0, segments=[("s0.ts", b"a" * 10, "2.0"), ("s1.ts", b"b" * 20, "2.0")])
+    state = _make_state(tmp_path)
+    first = timeshift_buffer_plugin._get_live_manifest(state, _FakeLogger())
+    (channel_dir / "s1.ts").write_bytes(b"b" * 25)
+    stored_meanwhile = timeshift_buffer_plugin._SegmentList(first["segments"])
+    real_stat = Path.stat
+
+    def stat_while_another_poll_stores(self, *args, **kwargs):
+        if self.name == "s1.ts":
+            with _manifest_cache_lock_or_fail():
+                timeshift_buffer_plugin._manifest_cache[_UUID]["segments"] = stored_meanwhile
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat_while_another_poll_stores)
+    second = timeshift_buffer_plugin._get_live_manifest(state, _FakeLogger())
+
+    assert [s["byte_size"] for s in second["segments"]] == [10, 25]  # this poll's own answer is current
+    assert timeshift_buffer_plugin._manifest_cache[_UUID]["segments"] is stored_meanwhile
+    assert [s["byte_size"] for s in first["segments"]] == [10, 20]

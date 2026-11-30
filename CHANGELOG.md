@@ -45,6 +45,18 @@ Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
   further up is scrubbed without going into them, and the scrub reports and logs that it skipped them each time it
   runs. A network share mounted twice is caught only when the system reports both mounts as the same folder.
 
+## `timeshift_buffer` [0.8.21] - Unreleased
+
+Plugin only. **Requires redeploying the updated plugin to Dispatcharr.** Works with every addon release.
+
+### Changed
+
+- The manifest the addon polls in Server-side mode is about 40% smaller (two unused fields per segment are gone, and
+  the JSON is compact) and quicker for the plugin to send: about 150 KB instead of 260 KB for a full hour's buffer at
+  the default settings.
+- With several channels buffering at once on slow storage, one channel starting or catching up no longer holds up the
+  others' manifests.
+
 ## [0.14.6] - 2026-11-29
 
 For Kodi 22 only, and still built against Kodi 22.0 RC1, so it is a pre-release like `0.14.5`; it also runs on Kodi

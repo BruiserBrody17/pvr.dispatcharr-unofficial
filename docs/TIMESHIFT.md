@@ -2062,7 +2062,12 @@ is checked cheaply via the playlist file's own `mtime`/`size` (one
   offsets is built when the playlist changes and returned as it is while
   it has not, with its JSON kept for the file server
   (`docs/CLOSED_ITEMS.md`, "`timeshift_buffer`: an unchanged manifest is
-  rebuilt and re-serialized on every poll").
+  rebuilt and re-serialized on every poll"). *Update 2026-11-30
+  (`timeshift_buffer` 0.8.21):* the entries carry no offsets any more,
+  only `filename`, `sequence`, `byte_size` and `duration_ms` (no addon
+  release ever read the offsets), and the JSON is compact and kept as
+  bytes (`docs/CLOSED_ITEMS.md`, "The live manifest carries two
+  per-segment fields no client reads").
 
 Being per-worker rather than cross-worker means the benefit depends on
 how consistently Dispatcharr's WSGI layer routes one viewer's repeated
@@ -2222,7 +2227,8 @@ into its own cumulative address space exactly once (its own comment:
 *later* segment's `byteOffset` is computed by adding onto that same
 running total -- never recomputed from the plugin's own response
 offsets, which are deliberately window-relative (see the top of this
-file). If the plugin ever reports a `byte_size` smaller than a
+file; since `timeshift_buffer` 0.8.21 the plugin sends no offsets at
+all). If the plugin ever reports a `byte_size` smaller than a
 segment's real size, the addon requests exactly that (smaller) range,
 gets a clean, fully valid 206 response for it (no error anywhere -- it's
 genuinely a truthful subset of real, correctly-encoded bytes), advances
