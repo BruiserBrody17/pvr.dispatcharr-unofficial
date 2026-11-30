@@ -800,3 +800,50 @@ TEST_CASE("Fails a guide with more programmes than the bound, leaving nothing pa
   // The default bound follows the byte ceiling at one programme per 128 bytes, the smallest real programme measured.
   CHECK(kMaxXmlTvProgrammes == kMaxXmlTvResponseBytes / 128);
 }
+
+TEST_CASE("Each channel's programmes take exactly the room they need, skipped programmes included", "[XmlTvParser]")
+{
+  // Growth by doubling left 63,104 slots for 45,103 entries in a synthetic guide, kept for the guide's lifetime
+  // (2026-11-28 refactoring sweep). A channel whose programmes are all skipped gets no key: reserving every counted
+  // channel up front would have made one.
+  auto valid = [](const std::string& channel, int hour)
+  {
+    std::string start = (hour < 10 ? "202601010" : "202601011") + std::to_string(hour % 10) + "0000 +0000";
+    std::string stop = (hour + 1 < 10 ? "202601010" : "202601011") + std::to_string((hour + 1) % 10) + "0000 +0000";
+    return R"(<programme channel=")" + channel + R"(" start=")" + start + R"(" stop=")" + stop +
+           R"("><title>A</title></programme>)";
+  };
+  const std::string skipped = R"(<programme channel="9" start="not-a-time" stop="20260101130000 +0000"/>)";
+  std::string doc = "<tv>";
+  for (int hour = 0; hour < 17; ++hour)
+  {
+    doc += valid("1", hour);
+    if (hour % 3 == 0)
+      doc += valid("2", hour);
+    if (hour % 4 == 0)
+      doc += R"(<programme channel="1" start="not-a-time" stop="20260101130000 +0000"/>)" + skipped;
+  }
+  doc += valid("3", 5) + "</tv>";
+
+  auto check = [](const std::unordered_map<std::string, std::vector<EpgEntry>>& out)
+  {
+    REQUIRE(out.size() == 3);
+    CHECK(out.at("1").size() == 17);
+    CHECK(out.at("2").size() == 6);
+    CHECK(out.at("3").size() == 1);
+    CHECK(out.count("9") == 0);
+    for (const auto& [channel, programmes] : out)
+    {
+      INFO("channel " << channel);
+      CHECK(programmes.capacity() == programmes.size());
+    }
+  };
+  std::unordered_map<std::string, std::vector<EpgEntry>> out;
+  std::string error;
+  REQUIRE(XmlTvParser::Parse(doc, out, error));
+  check(out);
+  // A bound the document's programmes (skipped ones included) pass stops the count part-way: the channels it did not
+  // reach grow as before, and still end up exact.
+  REQUIRE(XmlTvParser::Parse(doc, out, error, 24));
+  check(out);
+}

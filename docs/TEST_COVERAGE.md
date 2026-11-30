@@ -2656,6 +2656,12 @@ POSIX and Windows paths, `zip://`, a leading space and empty cleared (nine fail 
 the bytes read, not the memory the parse builds"). One case: exactly the bound passes with skipped programmes not
 counted, one more fails with an empty result, and the default follows the byte ceiling.
 
+2026-11-30: each channel's vector is reserved to its programme count and trimmed after skipped programmes
+(`CLOSED_ITEMS.md`, "The XMLTV parse leaves each channel's programme vector with spare capacity"). One case: a synthetic
+guide with skipped programmes on one channel and a channel whose programmes are all skipped (no key), parsed with
+the default bound and with a bound the count stops short of; capacity equals size on every channel each time. It fails
+on the old code, with the reservation but no trim, and with every counted channel reserved up front.
+
 ### Glue and threading notes (not unit-tested)
 
 `EnsureEpgLoaded()` defers when the forced channel refresh it follows did not happen (not unit-tested -- member state --

@@ -6,6 +6,30 @@
 
 ### Fixed
 
+#### The XMLTV parse leaves each channel's programme vector with spare capacity
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; memory, measured; tested side.**
+`XmlTvParser::Parse()` appends each programme to its channel's `std::vector<EpgEntry>` (352 bytes an entry on 64-bit),
+which grows by doubling, and `EnsureEpgLoaded()` swaps the result in whole, so the spare capacity stays for the guide's
+lifetime: 63,104 slots for 45,103 entries in a synthetic guide. Counting programmes per channel first and reserving
+exactly: retained 35.0 to 28.9 MB (45k entries) and 265 to 210 MB (327k), peak lower by 6 and 55 MB, parse 4% slower; a
+`shrink_to_fit` call after the loop gives the same retained size but no peak gain. Trap, confirmed: reserving every
+counted channel up front creates an empty key for a channel whose programmes are all skipped, which the existing "Skips
+a programme with an unparseable start/stop time" case catches; keep the counts in a side map and reserve on a channel's
+first insert. Test: capacity equals size for every channel after a parse with valid and skipped programmes.
+
+**Fixed 2026-11-30 (addon, unreleased), as proposed.** `XmlTvParser::Parse()` counts each channel's programmes in a
+first pass over the parsed document (`std::string_view` keys into the buffer it parses in place), reserves a channel's
+vector to that count when its first programme is stored, so a channel whose programmes are all skipped still gets no
+key, and gives back what a skipped programme's count reserved (`shrink_to_fit()` on a vector whose capacity is not its
+size, which the skipped programmes alone cause). The count and the total reserved both stop at `maxProgrammes`, so a
+document of unusable programmes cannot reserve past the bound that caps the parse's memory (the 2026-11-30 entry on the
+response size caps); a channel the count did not reach grows as before and is trimmed the same way. The memory figures
+are the sweep's own measurements, not repeated here. A Catch2 case checks that capacity equals size for every channel
+of a guide with skipped programmes and an all-skipped channel, with the default bound and with one the count stops
+short of; it fails with the old code, with the reservation and no trim, and with every channel reserved up front (the
+trap the entry names). Pure parser code on the tested side, so no live check.
+
 #### `timeshift_buffer` reads the playlist and stats segments while holding the one manifest lock
 
 **Opened 2026-11-29, from the 2026-11-29 documentation sweep's follow-up on Dispatcharr 0.34's workers; optimization,
