@@ -1,5 +1,6 @@
 // Stream-path glue harness: drives DispatcharrClient's live-timeshift, completed-recording and
 // in-progress-recording paths against fake_dispatcharr.py, from several threads, verifying every byte.
+#include "CatchUpUtil.h"
 #include "DispatcharrClient.h"
 #include "RequestTimeout.h"
 #include "driver_common.h"
@@ -440,8 +441,14 @@ static void live_tail_bound(DispatcharrClient& cl)
         "the stream gave up (0) after %ld ms at the tail; a quiet buffer on an answering plugin is waited on for about "
         "a minute (a silent stall that Dispatcharr heals by switching streams)",
         waitBeforeFirstZero);
-  if (maxTailReadMs > 1800)
-    FAIL("one read at the live tail blocked for %ld ms; Kodi cannot act on a close for that long", maxTailReadMs);
+  // A read hands the wait back after one slice (kLiveTailWaitSliceMs) plus at most one manifest refresh; before the
+  // slicing it waited out the whole stall budget, many seconds. 2.5 slices, not 1.8: the old bound failed once by 22 ms
+  // under ASan with sixteen scenarios sharing a CI runner (docs/CLOSED_ITEMS.md, "`live_tail_bound`'s 1,800 ms per-read
+  // bound missed by 22 ms on a busy CI runner"). The count of -1 returns below checks the slicing on its own.
+  const long kMaxTailReadMs = static_cast<long>(dispatcharr::kLiveTailWaitSliceMs * 5 / 2);
+  if (maxTailReadMs > kMaxTailReadMs)
+    FAIL("one read at the live tail blocked for %ld ms (bound %ld); Kodi cannot act on a close for that long",
+         maxTailReadMs, kMaxTailReadMs);
   if (minusOnes < 10)
     FAIL("only %ld -1 returns in 20 s at the tail, so the wait was not handed back in slices", minusOnes);
   if (!cl.IsLiveTimeshiftStreamOpen())
