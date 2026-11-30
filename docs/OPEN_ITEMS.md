@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**28 open, 498 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**25 open, 501 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -18,9 +18,10 @@ confirmed. The open ones came from:
 - One user report from 2026-11-24 (GitHub issue #3): the repository offering nothing to 32-bit CoreELEC on Kodi 21.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Eleven from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
+- Nine from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
   addon or plugins), all proposals; its two missing drift guards were added, and the glue harness driver's unlocked
-  read closed, on 2026-11-29.
+  read closed, on 2026-11-29; its dead code was removed, and the manifest's two unread fields and per-poll encoding
+  fixed, on 2026-11-30.
 - One from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
   every finding checked against the code before it was filed, all LOW; its PVR and Kodi 22 warm-up findings are `Piers`
   only, and the HEAD change is filed here as the missing 0.34 notes); its three tooling findings (the glue CI script's
@@ -33,9 +34,6 @@ confirmed. The open ones came from:
   URLs were refused, and its two `recording_edl` findings, the guide icon's scheme, the clear-text API key, the stack
   overflow on a deeply nested answer and the parse memory the size caps did not bound fixed, on 2026-11-30;
   its documentation finding (`SECURITY.md` and the plugin docs) on 2026-11-30.
-- One from the 2026-11-29 documentation sweep, not a documentation finding (those were all fixed the same day): a lock
-  in `timeshift_buffer` that its follow-up on Dispatcharr 0.34's workers found held across file reads. The tooling
-  hazard a reviewer ran into (`gen_unicode_tables.py` rewriting on any argument) was fixed on 2026-11-29.
 - One from the 2026-11-29 review and live check of `Piers`'s settings re-delivery destroy fix: the half second a
   destroy waits before its abort reaches a request in flight.
 
@@ -55,7 +53,8 @@ source and checked against `Omega`'s code (all fourteen findings held here, all 
 findings, the three `timeshift_buffer` findings, the EDL fetch's timeout, the series-rule parser and the glue fake on
 2026-11-23, the two DVR padding findings on 2026-11-24). The CI speed sweeps of 2026-11-27 and 2026-11-28 left nothing open
 either, nor did the 2026-11-29 documentation sweep, made on `Piers` and checked against `Omega`'s docs (six read-only reviews by
-area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two non-documentation items it filed.
+area, 68 findings, all LOW or MEDIUM, fixed the same day; of its two non-documentation items, the tooling hazard was
+fixed on 2026-11-29 and the `timeshift_buffer` manifest lock on 2026-11-30).
 
 | Section | Entries |
 |---|---|
@@ -67,8 +66,8 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 12 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 442 |
+| Open: Refactoring and optimization | 9 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 445 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -405,34 +404,13 @@ with no playlist change, when its re-stat of the newest segment finds a new size
 Tests: a Catch2 case for the extracted "same body as last applied" decision, and a glue scenario (unchanged manifest for
 several polls, then a new segment, the read carries on).
 
-#### The live manifest carries two per-segment fields no client reads, in non-compact JSON
-
-**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; wire size, measured; tested side.** Each
-entry of `timeshift_buffer`'s manifest carries `byte_offset` and `time_offset_ms` (`_manifest_offsets()`), but the
-addon reads only `sequence`, `filename`, `byte_size` and `duration_ms` plus the top-level `ended`
-(`LiveManifestParser.cpp`), on both branches; the glue fake does not emit them and neither the plugin's README nor
-`TIMESHIFT.md` documents them. Dropping them (keeping `total_bytes`/`total_duration_ms`) and serializing with
-`separators=(",", ":")`: 259 KiB to 151 KiB at 1,800 segments, 1,042 to 605 KiB at 7,200 (compact alone is 8%). The
-plugin's `json.dumps` per playlist change goes from 1.97 to 1.17 ms, and the addon parses about 42% less per poll. A
-wire change, of two undocumented fields; it would ride in the next plugin release. Work: five test sites assert the
-offsets, `TEST_COVERAGE.md` cites `_manifest_offsets` once, the `_get_live_manifest` docstring's byte-addressable
-paragraphs, the manifest cache's size comment (re-measure) and `CHANGELOG.md`.
-
-#### The plugin re-encodes the whole manifest body on every poll
-
-**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; optimization, measured; tested side.**
-`_encode_manifest_answer()` keeps the list's JSON as a `str`, so every poll builds `head + encoded + "}"` and then
-`.encode("utf-8")`s 259 KiB to 1 MB. Since the 0.8.20 manifest cache that is most of a warm poll's in-process time.
-Keeping `_SegmentList.encoded` as bytes and joining bytes: 174 to 7 us at 1,800 segments, 862 to 29 us at 7,200, with a
-byte-identical body. A few lines; best in the same change as the entry above.
-
 #### An unchanged live manifest is still sent in full
 
 **Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; design decision, computed (not
 captured).** The 2026-11-24 manifest-cache entry (`CLOSED_ITEMS.md`) left an ETag/304 answer out because both sides
 would change, without a rate. At the roughly three polls a second the 2026-11-26 capture counted at the live edge, a
-full default buffer's body is about 6.4 Mbit/s of JSON per viewer, 25.6 at the cap (3.7 and 14.9 after the field drop
-above); the capture itself ran two minutes in, with a body of about 9 KiB. Two shapes: `If-None-Match` and a 304 with
+full default buffer's body is about 6.4 Mbit/s of JSON per viewer, 25.6 at the cap (3.7 and 14.9 since `timeshift_buffer` 0.8.21 dropped two
+fields per segment); the capture itself ran two minutes in, with a body of about 9 KiB. Two shapes: `If-None-Match` and a 304 with
 no body after the same side effects (heartbeat, stream-switch follow), which needs no version negotiation since an old
 peer ignores the header; or a `since=<sequence>` query answered with only newer entries plus an explicit oldest
 sequence (the client must then read that field, not compute it from a filtered list, or it prunes the whole buffer).
@@ -513,25 +491,6 @@ About 25 lines; no speed change.
 one poll behind `PTSEnd`, and a stream closing between the calls gives a real anchor with zero begin and end and
 `NO_ERROR`. One `GetLiveTimeshiftStreamTimes` call that polls once and fills all three under one lock, like
 `Piers`' recorded-stream times lookup. No symptom found; needs a Server-side seek-bar live check.
-
-#### `timeshift_buffer` reads the playlist and stats segments while holding the one manifest lock
-
-**Opened 2026-11-29, from the 2026-11-29 documentation sweep's follow-up on Dispatcharr 0.34's workers; optimization,
-not measured on 0.34; unit-testable.** `_get_live_manifest()` holds the process-wide `_manifest_cache_lock` for its
-whole cache check and, on a miss, for the rebuild: it reads `live.m3u8` (`_listed_segments()`) and `stat()`s every
-listed segment it has no size for yet, which on a cold rebuild is every one, up to `_MAX_VISIBLE_SEGMENTS` (7,200).
-The lock is one per process and shared by every channel, so a cold rebuild for one channel holds up every other
-manifest request in that process: the file server's manifest route (`_serve_manifest()`) on its own threads and the
-`get_live_manifest` action, both through `_answer_live_manifest_poll()`. Moving the sweep out of the lock would not
-have helped on Dispatcharr 0.33 and earlier, where a gevent greenlet's `stat()` held the whole worker anyway (the
-comment above `_MAX_VISIBLE_SEGMENTS`). On 0.34 a plugin action runs in a Celery prefork process with no gevent patching (confirmed live
-2026-11-29 with a throwaway probe plugin on 0.34.1), so the file server's threads are real OS threads and only the lock
-makes them wait. Measured before the cap on 0.33: a worker's first manifest of 43,200 segments took 3.2 s on local disk
-(0.6 s cached); 7,200 cached took 0.2 s. The cap keeps it short, so this matters only with several channels buffering
-at once on slow storage. Fix: take the cached entry under the lock, do the playlist read and the `stat()`s outside it,
-and store the result under the lock again only if the cache entry has not moved on in between (compare the playlist
-`mtime`/size and `instance_token` once more); or a lock per channel. A pytest can pin it by making `Path.stat` block on
-an event for one channel and checking that a second channel's manifest still answers.
 
 #### Small leftovers to fold into a later change, not worth a change alone
 

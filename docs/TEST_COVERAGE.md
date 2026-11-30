@@ -3768,6 +3768,16 @@ body decodes to the answer, `Content-Length` matches and the list keeps its JSON
 Measured with a standalone script, not in the suite: a warm poll (manifest and body) went from 3.3 to 0.08 ms at 1,800
 segments and from 13.3 to 0.72 ms at 7,200, the body the same JSON when decoded (the segment list moved last).
 
+0.8.21: the manifest's segment entries carry the four fields the addon reads, compact JSON kept as bytes, and the file
+reads outside `_manifest_cache_lock` under a per-channel lock (`docs/CLOSED_ITEMS.md`'s three 2026-11-30 manifest
+entries). `_manifest_segments()` replaces the offsets builder, its test pinning the exact entry shape; the encoding
+tests check compact bytes. Five tests on a real directory pin the locking: one channel's rebuild held inside
+`Path.stat` while another channel's manifest answers (fails on 0.8.20), two polls of one channel during a held cold
+rebuild reading its files once (fails without the per-channel lock), a rebuild not stored over an entry dropped or
+replaced meanwhile and a resize not stored over a list stored meanwhile (these three fail when the store ignores
+whether the entry moved on, and fail rather than hang on 0.8.20: the tests' stand-in requests take the lock with a
+bounded wait), and a new buffer instance's rebuild replacing the old instance's entry.
+
 0.8.20 also, two behaviour-preserving refactors from the 2026-11-22 sweep (`docs/CLOSED_ITEMS.md`,
 "Structural refactors in `timeshift_buffer`").
 `_setting()` reads each default and range from `_SETTING_SPECS`, in place of 23 call sites that each wrote them out.

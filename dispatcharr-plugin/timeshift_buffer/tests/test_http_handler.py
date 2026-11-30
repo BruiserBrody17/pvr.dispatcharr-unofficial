@@ -1004,14 +1004,15 @@ def test_a_request_url_is_parsed_once_per_request(served, polls, monkeypatch):
 
 def test_the_manifest_route_sends_a_built_segment_list_with_its_kept_json(served, polls, monkeypatch):
     # The answer the real poll gives: a _SegmentList, whose JSON the route encodes once and splices in (0.8.20).
-    segments, total_bytes, total_ms = plugin._manifest_offsets([(3, "a.ts", 100, 2000), (4, "b.ts", 50, 2000)])
+    segments, total_bytes, total_ms = plugin._manifest_segments([(3, "a.ts", 100, 2000), (4, "b.ts", 50, 2000)])
     answer = {"status": "ok", "http_port": 9192, "segments": segments, "total_bytes": total_bytes, "ended": False}
     monkeypatch.setattr(plugin.Plugin, "_answer_live_manifest_poll", staticmethod(lambda *a, **k: answer))
     status, headers, body = _request(served, "GET", f"/{_UUID}/manifest.json?token={_TOKEN}")
     assert status == 200
     assert int(headers["Content-Length"]) == len(body)
     assert json.loads(body) == json.loads(json.dumps(answer))
-    assert segments.encoded == json.dumps(list(segments))  # kept for the next poll that answers with this list
+    # Kept, as compact UTF-8, for the next poll that answers with this list.
+    assert segments.encoded == json.dumps(list(segments), separators=(",", ":")).encode("utf-8")
 
 
 def test_the_manifest_route_passes_an_error_answer_through_as_200(served, polls, monkeypatch):

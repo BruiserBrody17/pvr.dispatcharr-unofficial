@@ -6,6 +6,86 @@
 
 ### Fixed
 
+#### `timeshift_buffer` reads the playlist and stats segments while holding the one manifest lock
+
+**Opened 2026-11-29, from the 2026-11-29 documentation sweep's follow-up on Dispatcharr 0.34's workers; optimization,
+not measured on 0.34; unit-testable.** `_get_live_manifest()` holds the process-wide `_manifest_cache_lock` for its
+whole cache check and, on a miss, for the rebuild: it reads `live.m3u8` (`_listed_segments()`) and `stat()`s every
+listed segment it has no size for yet, which on a cold rebuild is every one, up to `_MAX_VISIBLE_SEGMENTS` (7,200).
+The lock is one per process and shared by every channel, so a cold rebuild for one channel holds up every other
+manifest request in that process: the file server's manifest route (`_serve_manifest()`) on its own threads and the
+`get_live_manifest` action, both through `_answer_live_manifest_poll()`. Moving the sweep out of the lock would not
+have helped on Dispatcharr 0.33 and earlier, where a gevent greenlet's `stat()` held the whole worker anyway (the
+comment above `_MAX_VISIBLE_SEGMENTS`). On 0.34 a plugin action runs in a Celery prefork process with no gevent patching (confirmed live
+2026-11-29 with a throwaway probe plugin on 0.34.1), so the file server's threads are real OS threads and only the lock
+makes them wait. Measured before the cap on 0.33: a worker's first manifest of 43,200 segments took 3.2 s on local disk
+(0.6 s cached); 7,200 cached took 0.2 s. The cap keeps it short, so this matters only with several channels buffering
+at once on slow storage. Fix: take the cached entry under the lock, do the playlist read and the `stat()`s outside it,
+and store the result under the lock again only if the cache entry has not moved on in between (compare the playlist
+`mtime`/size and `instance_token` once more); or a lock per channel. A pytest can pin it by making `Path.stat` block on
+an event for one channel and checking that a second channel's manifest still answers.
+
+**Fixed 2026-11-30 in `timeshift_buffer` 0.8.21 (unreleased), by the first of the two shapes proposed.**
+`_get_live_manifest()` reads the channel's cache entry under `_manifest_cache_lock`, decides between the fast path and
+a rebuild there, and does the newest segment's re-stat, the playlist read and every segment `stat()` outside it, under
+a lock of the channel's own (`_manifest_build_lock()`), so two polls of one channel still read once, the second
+answering from what the first stored, as when the one lock covered both. The branch's review (an Opus reviewer) found
+that without it a cold sweep outlasting the addon's 3 s route timeout made the next poll sweep beside it; the lock was
+added for that. A result is stored back under `_manifest_cache_lock` only if the channel's entry is still the one the
+call started from, holding the same list (`still_started_from()`): a stop that dropped it or another request that
+stored a newer one meanwhile is not overwritten, while an entry left by an old buffer instance (another access token)
+is still replaced, so the new instance caches. Tests in `tests/test_timeshift_buffer.py`: one channel's rebuild held inside `Path.stat` while a
+second channel's manifest answers (fails on 0.8.20: the second waits on the lock), two polls of one channel during a
+held cold rebuild reading its files once (fails without the channel's lock), a rebuild not stored over an entry
+dropped or replaced meanwhile, a newest-segment resize not stored over a list another poll stored meanwhile (these
+three fail when the store skips the check), and an old instance's entry replaced by a new instance's rebuild (a guard
+against a mistake in this change's first draft, which compared with the wrong list and would never have cached the
+new instance). **Checked live 2026-11-30** on a throwaway Dispatcharr 0.34.1 all-in-one container with this branch's
+plugin (`plugin.py` md5-checked after the import and a restart) and a paced 800 kbit/s test source on three channels:
+buffers on two channels at once, each one's manifest route answering in 5 to 16 ms with exactly the four fields, the
+body compact and `Content-Length` matching it; then Kodi 21.3 with the released 0.13.5 (an addon from before this
+change) in Server-side mode: a channel opened and advanced within 4 s, a 30 s and a 45 s pause resumed 30 and 45 s
+behind live, three seeks back and a jump forward played on, and a switch to a second channel and back (a new buffer
+instance) played at once, with no "Packet corrupt" in Kodi's log and no plugin error in the server's. The decoder's
+`non-existing PPS` lines at the seek back are the known seek effect (`TIMESHIFT.md`). Not tried: slow storage, a
+manifest at the 7,200-segment cap, two viewers on one channel through a cold rebuild, and Kodi 22.
+
+#### The plugin re-encodes the whole manifest body on every poll
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; optimization, measured; tested side.**
+`_encode_manifest_answer()` keeps the list's JSON as a `str`, so every poll builds `head + encoded + "}"` and then
+`.encode("utf-8")`s 259 KiB to 1 MB. Since the 0.8.20 manifest cache that is most of a warm poll's in-process time.
+Keeping `_SegmentList.encoded` as bytes and joining bytes: 174 to 7 us at 1,800 segments, 862 to 29 us at 7,200, with a
+byte-identical body. A few lines; best in the same change as the entry above.
+
+**Fixed 2026-11-30 in `timeshift_buffer` 0.8.21 (unreleased), with the entry above.** `_SegmentList.encoded` holds
+UTF-8 bytes, the rest of the answer is encoded on its own and the body is joined as bytes. Warm encode, same machine:
+27 to 13 us at 1,800 segments and 863 to 42 us at 7,200 (this machine's 1,800-segment figure before the change was
+lower than the sweep's 174 us; the 7,200 one agrees). Tests: the kept JSON is bytes, compact, and reused
+(`tests/test_timeshift_buffer.py`, and the manifest route's test in `tests/test_http_handler.py`).
+
+#### The live manifest carries two per-segment fields no client reads, in non-compact JSON
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; wire size, measured; tested side.** Each
+entry of `timeshift_buffer`'s manifest carries `byte_offset` and `time_offset_ms` (`_manifest_offsets()`), but the
+addon reads only `sequence`, `filename`, `byte_size` and `duration_ms` plus the top-level `ended`
+(`LiveManifestParser.cpp`), on both branches; the glue fake does not emit them and neither the plugin's README nor
+`TIMESHIFT.md` documents them. Dropping them (keeping `total_bytes`/`total_duration_ms`) and serializing with
+`separators=(",", ":")`: 259 KiB to 151 KiB at 1,800 segments, 1,042 to 605 KiB at 7,200 (compact alone is 8%). The
+plugin's `json.dumps` per playlist change goes from 1.97 to 1.17 ms, and the addon parses about 42% less per poll. A
+wire change, of two undocumented fields; it would ride in the next plugin release. Work: five test sites assert the
+offsets, `TEST_COVERAGE.md` cites `_manifest_offsets` once, the `_get_live_manifest` docstring's byte-addressable
+paragraphs, the manifest cache's size comment (re-measure) and `CHANGELOG.md`.
+
+**Fixed 2026-11-30 in `timeshift_buffer` 0.8.21 (unreleased), as proposed.** `_manifest_segments()` (renamed from
+`_manifest_offsets()`) builds entries of the four fields the addon reads, and `_encode_manifest_answer()` serializes
+with `separators=(",", ":")`. No addon release ever read the two dropped fields (`git log -S byte_offset -- src/` finds
+nothing), so an older addon with the new plugin is unaffected. Measured on CPython 3.12 on one x86 machine: the body
+259 to 151 KiB at 1,800 segments and 1,041 to 605 KiB at 7,200; a cached entry with its JSON (tracemalloc) 1.15 to
+0.66 MB and 4.63 to 2.61 MB, so the 16-entry cache bound is now about 11 and 42 MB (the comment above
+`_MANIFEST_CACHE_MAX_ENTRIES` re-measured). Tests: the exact entry shape (`test_get_live_manifest_basic`, the new
+`_manifest_segments()` test), compact output and the four other sites that asserted the offsets now assert sizes.
+
 #### `recording_edl`'s scrub compares scan roots by path, so a bind mount of the recordings root under another name is walked
 
 **Opened 2026-11-29, from the review of the scrub's descriptor walk; LOW; pre-existing; unit-testable only in part.**
