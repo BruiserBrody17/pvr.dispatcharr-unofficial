@@ -33,6 +33,11 @@ compare against.
 - An account deleted on the server and created again under the same name now logs back in. Before, the addon kept
   retrying its old session until Kodi was restarted.
 
+### Changed
+
+- The TV guide takes about a fifth less memory once loaded, and less while it loads, which matters most for a large
+  guide on a device with little memory.
+
 ## `recording_edl` [0.2.5] - Unreleased
 
 Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**

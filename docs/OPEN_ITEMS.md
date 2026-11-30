@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**25 open, 512 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**24 open, 513 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -18,10 +18,10 @@ confirmed. The open ones came from:
 - One user report from 2026-11-24 (GitHub issue #3): the repository offering nothing to 32-bit CoreELEC on Kodi 21.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Nine from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
+- Eight from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
   addon or plugins), all proposals; its two missing drift guards were added, and the glue harness driver's unlocked
-  read closed, on 2026-11-29; its dead code was removed, and the manifest's two unread fields and per-poll encoding
-  fixed, on 2026-11-30.
+  read closed, on 2026-11-29; its dead code was removed, the manifest's two unread fields and per-poll encoding
+  fixed, and the guide's spare vector capacity given back, on 2026-11-30.
 - One from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
   every finding checked against the code before it was filed, all LOW); its three tooling findings (the glue CI
   script's verdict, the release gate's Kodi and resources check, the CI skip's pull-request check), its four plugin
@@ -64,8 +64,8 @@ the tooling hazard was fixed on 2026-11-29 and the `timeshift_buffer` manifest l
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 9 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 455 |
+| Open: Refactoring and optimization | 8 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 456 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 47 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -427,22 +427,11 @@ sequence (the client must then read that field, not compute it from a filtered l
 Harmless on a wired LAN; it matters for a client on Wi-Fi or a WAN with a long buffer. Both sides and both branches
 change, with live checks; the parse skip above takes most of the addon's CPU share first.
 
-#### The XMLTV parse leaves each channel's programme vector with spare capacity
-
-**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; memory, measured; tested side.**
-`XmlTvParser::Parse()` appends each programme to its channel's `std::vector<EpgEntry>` (352 bytes an entry on 64-bit),
-which grows by doubling, and `EnsureEpgLoaded()` swaps the result in whole, so the spare capacity stays for the guide's
-lifetime: 63,104 slots for 45,103 entries in a synthetic guide. Counting programmes per channel first and reserving
-exactly: retained 35.0 to 28.9 MB (45k entries) and 265 to 210 MB (327k), peak lower by 6 and 55 MB, parse 4%
-slower; `shrink_to_fit()` after the loop gives the same retained size but no peak gain. Trap, confirmed: reserving every
-counted channel up front creates an empty key for a channel whose programmes are all skipped, which the existing
-"Skips a programme with an unparseable start/stop time" case catches; keep the counts in a side map and reserve on a
-channel's first insert. Test: capacity equals size for every channel after a parse with valid and skipped programmes.
-
 #### `EpgEntry` is 352 bytes, most of it inline strings few programmes use
 
 **Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; memory, measured; optional.** After the
-entry above the structs are about half of a large guide's memory. Step 1: drop `channelXmltvId`, which duplicates the
+spare-capacity fix (`CLOSED_ITEMS.md`, "The XMLTV parse leaves each channel's programme vector with spare capacity",
+fixed 2026-11-30) the structs are about half of a large guide's memory. Step 1: drop `channelXmltvId`, which duplicates the
 map key (rejected on 2026-11-22 without a number: 10 MB at 327k entries, 1.4 MB at 45k), 352 to 320 bytes. Step 2:
 move `iconPath`, `cast`, `director` and `writer` to a side struct allocated only when one is set, 320 to 200 bytes.
 327k entries: 210 to 200 to 176 MB. Data-dependent: the synthetic guide had icons on 30% of entries and no
