@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`2821410`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`5c95994`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -320,6 +320,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `304a150` | `74dbcfa` (`git cherry-pick -x`, without `[skip ci]`; `src/` and the Catch2 tests applied cleanly; by hand: `OPEN_ITEMS.md` with `Omega`'s own counts, the closed entries' live check attributed to `Piers`, `TEST_COVERAGE.md`, the CHANGELOG and the glue driver, `ci.sh` and README at `Omega`'s own anchors, the fake's `Piers`-only knob dropped from one condition; fast-forwarded) | The bounded JSON parse (depth and value count), the shared reusable answer and the guide's programme cap |
 | `43bc0ac` | `df23154` (`git cherry-pick -x`, without `[skip ci]`; by hand: the read site on `Omega`'s single `m_recordingStream`, the two stream scenarios on its single-stream API, `OPEN_ITEMS.md` with `Omega`'s own counts and its missing-0.34-notes entry updated, `TEST_COVERAGE.md`, the live check attributed to `Piers`; fast-forwarded after one rerun of a timing flake) | The refused API key withheld for the failed-key limit's window, 429 a transient read failure, and the deleted-account refresh 500 filed |
 | `2821410` | `5e3056c` (by hand, the same entry with `Omega`'s own counts) | `live_tail_bound`'s tight per-read bound filed as an open item |
+| `5c95994` | `eb6829f` (`git cherry-pick -x`, without `[skip ci]`; `src/`, the unit tests, the fake and the CMake lists applied cleanly; by hand: the glue scenario at `Omega`'s own anchor, with the `StatCount()` helper `Omega` lacked, `OPEN_ITEMS.md` with `Omega`'s own counts, `TEST_COVERAGE.md`, the live check attributed to `Piers`; fast-forwarded) | A Streamer account reported as access denied, with one notice and no API key at startup |
 
 ## Dependencies that differ by Kodi release
 
