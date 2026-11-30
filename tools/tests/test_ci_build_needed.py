@@ -406,6 +406,14 @@ def test_the_job_groups_are_decided_separately():
     assert decided("tests/test_time_util.cpp\n") == [False, False, False, True]
 
 
+def test_group_needed_builds_everything_when_unclear_and_nothing_for_no_files():
+    # main() and decide() both answer through group_needed(), so the "unclear builds everything" rule has one home.
+    for _, relevant in gate.JOB_GROUPS:
+        assert gate.group_needed(relevant, None)
+        assert not gate.group_needed(relevant, [])
+    assert gate.group_needed(gate.ADDON_RELEVANT, ["docs/x.md", "src/PVRDispatcharr.cpp"])
+
+
 @pytest.mark.parametrize(
     "args,expected",
     [

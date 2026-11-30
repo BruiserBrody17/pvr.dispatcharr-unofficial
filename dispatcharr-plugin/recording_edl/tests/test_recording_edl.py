@@ -1402,6 +1402,21 @@ def test_count_ts_segments_ignores_a_directory_named_like_a_segment(tmp_path):
     assert recording_edl_plugin._count_ts_segments(tmp_path / "missing") is None
 
 
+def test_count_ts_segments_agrees_with_the_iterdir_count_it_replaced(tmp_path):
+    # The scandir count (2026-11-28 sweep) must count exactly what `iterdir()` + `is_file()` + `Path.suffix` counted.
+    for name in ("a.ts", "b.TS", ".ts", "..ts", "...ts", "c.ts.part", "d..ts", "e.ts.", "f", "g.m3u8", "h.tsx"):
+        (tmp_path / name).write_text("x")
+    (tmp_path / "dir.ts").mkdir()
+    (tmp_path / "target").write_text("x")
+    (tmp_path / "link.ts").symlink_to(tmp_path / "target")
+    (tmp_path / "dangling.ts").symlink_to(tmp_path / "nowhere")
+    (tmp_path / "dirlink.ts").symlink_to(tmp_path / "dir.ts")
+
+    old = sum(1 for f in tmp_path.iterdir() if f.is_file() and f.suffix == ".ts")
+    assert old == 5  # a.ts, ..ts, ...ts, d..ts and the link to a file
+    assert recording_edl_plugin._count_ts_segments(tmp_path) == old
+
+
 def test_staging_dirs_message_distinguishes_zero_segments_from_unknown():
     dirs = [
         {"path": "/d/.dvr_1_hls", "classification": "orphaned", "segment_count": 0},

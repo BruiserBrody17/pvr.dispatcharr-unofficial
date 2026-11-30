@@ -11943,3 +11943,75 @@ def test_a_newest_segment_resize_is_not_stored_over_a_list_another_request_store
     assert [s["byte_size"] for s in second["segments"]] == [10, 25]  # this poll's own answer is current
     assert timeshift_buffer_plugin._manifest_cache[_UUID]["segments"] is stored_meanwhile
     assert [s["byte_size"] for s in first["segments"]] == [10, 20]
+
+
+# ---------------------------------------------------------------------------
+# _attach_viewer / _detach_viewer (start_buffer's reattach and stop_buffer's removal, pulled out 2026-11-30)
+# ---------------------------------------------------------------------------
+
+
+def test_attach_viewer_adds_the_viewer_with_its_stamp_and_kodi_version():
+    state = {"viewers": ["a"], "viewer_heartbeats": {"a": 5.0}, "last_heartbeat": 5.0, "access_token": "tok"}
+    timeshift_buffer_plugin._attach_viewer(state, 100.0, "b", 21)
+    assert state["viewers"] == ["a", "b"]
+    assert state["viewer_heartbeats"] == {"a": 5.0, "b": 100.0}
+    assert state["last_heartbeat"] == 100.0
+    assert state["viewer_kodi_versions"] == {"b": 21}
+    assert state["access_token"] == "tok"
+
+
+def test_attach_viewer_brings_back_a_viewer_that_stopped_moments_ago():
+    # The trap the extraction had to keep: _apply_heartbeat() ignores a recently stopped viewer, so the stop mark has
+    # to go first or an explicit restart within two minutes would never be counted.
+    state = {"viewers": [], "access_token": "tok"}
+    timeshift_buffer_plugin._detach_viewer(state, "v", 100.0)
+    timeshift_buffer_plugin._attach_viewer(state, 101.0, "v", 22)
+    assert state["viewers"] == ["v"]
+    assert state["viewer_heartbeats"]["v"] == 101.0
+    assert "stopped_viewers" not in state
+    assert state["viewer_kodi_versions"] == {"v": 22}
+
+
+def test_attach_viewer_does_not_list_a_viewer_twice_and_keeps_another_viewers_stop_mark():
+    state = {"viewers": ["v"], "viewer_heartbeats": {"v": 1.0}, "stopped_viewers": {"w": 90.0}, "access_token": "t"}
+    timeshift_buffer_plugin._attach_viewer(state, 100.0, "v", None)
+    assert state["viewers"] == ["v"]
+    assert state["viewer_heartbeats"] == {"v": 100.0}
+    assert state["stopped_viewers"] == {"w": 90.0}
+    assert "viewer_kodi_versions" not in state
+
+
+def test_attach_viewer_without_an_id_stamps_only_the_buffer():
+    state = {"viewers": ["a"], "viewer_heartbeats": {"a": 5.0}, "access_token": "tok"}
+    timeshift_buffer_plugin._attach_viewer(state, 100.0, None, 21)
+    assert state == {"viewers": ["a"], "viewer_heartbeats": {"a": 5.0}, "access_token": "tok", "last_heartbeat": 100.0}
+
+
+def test_attach_viewer_gives_a_tokenless_state_a_token():
+    state = {}
+    timeshift_buffer_plugin._attach_viewer(state, 100.0, "v", None)
+    assert isinstance(state["access_token"], str) and len(state["access_token"]) >= 32
+
+
+def test_detach_viewer_removes_only_that_viewer_and_marks_it_stopped():
+    state = {
+        "viewers": ["a", "b"],
+        "viewer_heartbeats": {"a": 1.0, "b": 2.0},
+        "viewer_kodi_versions": {"a": 21, "b": 22},
+        "last_heartbeat": 2.0,
+    }
+    timeshift_buffer_plugin._detach_viewer(state, "a", 100.0)
+    assert state["viewers"] == ["b"]
+    assert state["viewer_heartbeats"] == {"b": 2.0}
+    assert state["viewer_kodi_versions"] == {"b": 22}
+    assert state["stopped_viewers"] == {"a": 100.0}
+    assert state["last_heartbeat"] == 2.0
+
+
+def test_detach_viewer_marks_an_unlisted_viewer_stopped_so_a_late_heartbeat_cannot_add_it():
+    state = {"viewers": ["b"], "viewer_heartbeats": {"b": 2.0}}
+    timeshift_buffer_plugin._detach_viewer(state, "a", 100.0)
+    assert state["viewers"] == ["b"]
+    assert state["stopped_viewers"] == {"a": 100.0}
+    timeshift_buffer_plugin._apply_heartbeat(state, 101.0, "a")
+    assert state["viewers"] == ["b"]

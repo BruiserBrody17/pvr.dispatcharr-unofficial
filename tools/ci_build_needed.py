@@ -89,10 +89,14 @@ def changed_files(event, ref, base, head, run_git=None):
     return [name for name in output.split("\0") if name]
 
 
+def group_needed(relevant, files):
+    """True when the jobs the pattern `relevant` stands for should run; `files` None (unclear) builds everything."""
+    return True if files is None else needs(relevant, files)
+
+
 def decide(event, ref, base, head, relevant, run_git=None):
     """True when the jobs the pattern `relevant` stands for should run."""
-    files = changed_files(event, ref, base, head, run_git)
-    return True if files is None else needs(relevant, files)
+    return group_needed(relevant, changed_files(event, ref, base, head, run_git))
 
 
 def _same_repository_pull_request_into(pull_requests, branch):
@@ -181,7 +185,7 @@ def main(argv):
         print("%s already passed a pull-request run; skipping" % head, file=sys.stderr)
         files = []
     for name, relevant in JOB_GROUPS:
-        print("%s=%s" % (name, "true" if files is None or needs(relevant, files) else "false"))
+        print("%s=%s" % (name, "true" if group_needed(relevant, files) else "false"))
     return 0
 
 

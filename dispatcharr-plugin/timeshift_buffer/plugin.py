@@ -5054,6 +5054,42 @@ def _clear_stopped_viewer(state: dict, viewer_id) -> dict:
     return state
 
 
+def _attach_viewer(state: dict, now: float, viewer_id, kodi_version) -> dict:
+    """start_buffer's reattach to a running buffer: stamps the buffer, adds `viewer_id` (if given) with its own stamp
+    and Kodi version, and gives the state an access token if it has none. The caller refuses a state marked stopping
+    first, against the freshest state and atomically with the write: a teardown that marked the buffer stopping after
+    start_buffer's classification must not gain a viewer (the marker used to be overwritable by a concurrent write,
+    reopening exactly the race it closed). Returns `state`, mutated in place.
+
+    The stop mark is cleared before _apply_heartbeat(), which would otherwise ignore a viewer that stopped in the last
+    two minutes: an explicit start is that viewer coming back, not a straggling heartbeat.
+
+    The token retrofit makes state left by a plugin older than the access-token requirement (_check_access_token())
+    self-healing across an upgrade, instead of a buffer nobody could ever produce a token for ("none stored")."""
+    if viewer_id:
+        _clear_stopped_viewer(state, viewer_id)
+    _apply_heartbeat(state, now, viewer_id)
+    if viewer_id:
+        _record_viewer_kodi_version(state, viewer_id, kodi_version)
+    if "access_token" not in state:
+        state["access_token"] = secrets.token_urlsafe(24)
+    return state
+
+
+def _detach_viewer(state: dict, viewer_id, now: float) -> dict:
+    """stop_buffer's removal of one viewer: drops it from `viewers`, its stamp and its Kodi version, and marks it
+    stopped at `now`. The mark is recorded even when the viewer was not listed (its start_buffer may have been the one
+    refused while another start held the lock): either way a heartbeat it still has in flight must not add it back
+    (_apply_heartbeat()). Returns `state`, mutated in place."""
+    viewers = state.get("viewers", [])
+    if viewer_id in viewers:
+        viewers.remove(viewer_id)
+        state.get("viewer_heartbeats", {}).pop(viewer_id, None)
+    _forget_viewer_kodi_version(state, viewer_id)
+    _record_stopped_viewer(state, viewer_id, now)
+    return state
+
+
 def _apply_heartbeat(state: dict, now: float, viewer_id=None) -> dict:
     """Pure state-mutation core of every heartbeat-only write-back path
     (_touch_heartbeat/_heartbeat/_get_live_manifest_action's own
@@ -6104,29 +6140,10 @@ class Plugin:
 
             def attach(current):
                 # Checked against the freshest state, atomically with the
-                # write: a teardown that marked this buffer stopping after
-                # the classification above must not gain a viewer (the
-                # "stopping" marker used to be overwritable by a concurrent
-                # write, reopening exactly the race that marker closed).
+                # write (_attach_viewer()).
                 if current.get("stopping"):
                     return None
-                current["last_heartbeat"] = _shared_now()
-                if viewer_id:
-                    viewers = current.setdefault("viewers", [])
-                    if viewer_id not in viewers:
-                        viewers.append(viewer_id)
-                    current.setdefault("viewer_heartbeats", {})[viewer_id] = _shared_now()
-                    _clear_stopped_viewer(current, viewer_id)
-                    _record_viewer_kodi_version(current, viewer_id, kodi_version)
-                # Retrofits a token onto state left behind by a plugin version
-                # older than the access-token requirement (see
-                # _check_access_token) -- makes this self-healing across an
-                # upgrade instead of leaving a pre-existing buffer permanently
-                # unreachable (nobody could ever produce a token matching
-                # "none stored").
-                if "access_token" not in current:
-                    current["access_token"] = secrets.token_urlsafe(24)
-                return current
+                return _attach_viewer(current, _shared_now(), viewer_id, kodi_version)
 
             outcome, existing = _update_buffer_state(channel_uuid, attach)
             if outcome != "written":
@@ -6304,15 +6321,7 @@ class Plugin:
             def drop_viewer(current):
                 if _is_stale_access_token(current, supplied_token):
                     return None
-                current_viewers = current.get("viewers", [])
-                if viewer_id in current_viewers:
-                    current_viewers.remove(viewer_id)
-                    current.get("viewer_heartbeats", {}).pop(viewer_id, None)
-                _forget_viewer_kodi_version(current, viewer_id)
-                # Recorded even when the viewer was not listed (its start_buffer may have been the one refused while
-                # another start held the lock): either way a heartbeat it still has in flight must not add it back.
-                _record_stopped_viewer(current, viewer_id, _shared_now())
-                return current
+                return _detach_viewer(current, viewer_id, _shared_now())
 
             outcome, state = _update_buffer_state(channel_uuid, drop_viewer)
             if outcome == "absent":
