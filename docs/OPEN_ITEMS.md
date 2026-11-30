@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**27 open, 498 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**28 open, 498 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -26,6 +26,8 @@ confirmed. The open ones came from:
   only, and the HEAD change is filed here as the missing 0.34 notes); its three tooling findings (the glue CI script's
   verdict, the release gate's Kodi and resources check, the CI skip's pull-request check), its four plugin findings,
   its four untested helper behaviours and its failed-API-key limit finding were fixed on 2026-11-29 and 2026-11-30.
+- One from the 2026-11-30 live check of the bind-mount scrub fix: a DVR template inside `/data/db` or another
+  Dispatcharr folder is scrubbed.
 - Three from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
   0.34.1's source, every finding checked against the code before it was filed, all LOW); its plain-HTTP repository
   URLs were refused, and its two `recording_edl` findings, the guide icon's scheme, the clear-text API key, the stack
@@ -58,7 +60,7 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 2 |
-| Open: Fix known, not yet done | 0 |
+| Open: Fix known, not yet done | 1 |
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 1 |
 | Open: Release, CI and manual testing | 2 |
@@ -137,7 +139,21 @@ own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparin
 
 ### Fix known, not yet done
 
-None open.
+#### `recording_edl`'s scrub walks a DVR template that points inside `/data/db` or another Dispatcharr folder
+
+**Opened 2026-11-30, from the live check of the bind-mount scrub fix (`CLOSED_ITEMS.md`, "`recording_edl`'s scrub
+compares scan roots by path"); LOW; pre-existing; needs an admin's own misconfiguration; unit-testable.** The scrub
+refuses a scan root that is the recordings root, a folder above it, or inside one of its dot folders, by name and since
+0.2.5 by directory identity, and nothing else under `/data`. An absolute template is a supported layout ("so users can
+structure their library under /data as desired", `_build_output_paths()` in `apps/channels/tasks.py`), so a template
+rooted inside `/data/db` (or `/data/plugins`, `/data/backups`, ...) is scrubbed like a library: its empty folders are
+removed, and in the all-in-one image the workers run as the Postgres user, so Postgres's empty `pg_*` folders go too.
+The live check's control showed what that walk removes (on 0.2.4, through a second name for `/data`: `backups`,
+`cache`, `logos`, `m3us`, `plugins/_data` and a stand-in `pg_notify`). It takes an admin pointing a recordings
+template at Dispatcharr's own folders, which would also write recordings there. Fix: refuse a root that is, or lies
+inside, any top-level folder of `/data` Dispatcharr itself uses (`db`, `plugins`, `backups`, `cache`, `logos`,
+`m3us`, `epgs`, `uploads`, `models`, `jwt`, `logs`, `scripts`), by name and by identity as the recordings root is, with
+a test per kind; or the narrower `db` alone. Read the image's entrypoint for the current list before choosing.
 
 ### Architectural / concurrency
 
