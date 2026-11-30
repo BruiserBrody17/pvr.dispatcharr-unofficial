@@ -6,6 +6,36 @@
 
 ### Fixed
 
+#### Small leftovers to fold into a later change, not worth a change alone
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; low value.**
+- `recording_edl`'s `_count_ts_segments()` stats every file: a `scandir` count is over 10x faster (40,000 segments
+  0.35 to 0.02 s), but linear and sub-second on local disk. (`_prune_empty_directories()`, the other half of this
+  bullet, became a descriptor walk that skips dot directories on 2026-11-29, `CLOSED_ITEMS.md`'s symlinked-scan-root
+  entry.)
+- `ci_build_needed.decide()` has no production caller; `main()` inlines the same expression, so ten test assertions go
+  through a copy. A shared `group_needed` helper (keeping "unclear builds everything" pinned).
+- `timeshift_buffer`'s `attach` and `drop_viewer` closures are the last viewer-list mutations not extracted as pure
+  functions; trap: clear the stop mark before `_apply_heartbeat()`.
+- `tests/glue/README.md` says the fake's knobs are documented at the top of `fake_dispatcharr.py`; the header covers 3
+  of 63, and 12 are by-hand fault inputs no script uses. Reword the sentence or add a one-line-per-knob table.
+
+**Fixed 2026-11-30, all four.** `_count_ts_segments()` counts with one `os.scandir` pass whose entry types answer
+`is_file()` without a stat per file, testing the name by `Path.suffix`'s own rule so it counts exactly what the old
+count did (a test checks the two agree over dotfiles, upper case, double suffixes, a directory and three kinds of
+symlink; `os.path.splitext()`, the first version, skipped every leading dot and dropped `..ts`, which the review caught). `tools/ci_build_needed.py` has `group_needed`, the one place "unclear builds everything"
+is decided, used by both `decide()` and `main()`. `timeshift_buffer`'s reattach and stop are `_attach_viewer()` and
+`_detach_viewer()`, the closures now only refusing a stopping buffer or a stale token; the reattach clears the stop
+mark and then goes through `_apply_heartbeat()`, and takes Redis's clock once where it took it twice (the buffer's
+and the viewer's stamps are now equal). Seven tests pin them, and four mistakes (no stop-mark clear, the Kodi version
+recorded before the viewer is listed, a stop mark only for a listed viewer, no token retrofit) each fail one.
+`tests/glue/README.md` no longer claims the knobs are documented in the fake's header: it says where each is read
+and that some are only for faults injected by hand. `recording_edl` and `timeshift_buffer` carry no version bump:
+both changes fold into the unreleased 0.2.5 and 0.8.21. Reviewed (`pvr-behavior-reviewer`): nothing blocking, the
+reattach and stop confirmed equivalent statement by statement; its two LOW findings (the segment count's
+`os.path.splitext()` dropping `..ts`, and this entry's coverage note splitting an older paragraph) fixed. Not checked
+live: the plugin actions' own tests drive both through `Plugin.run()`, and the review judged a live run unneeded.
+
 #### `recording_edl`'s scrub walks a DVR template that points inside `/data/db` or another Dispatcharr folder
 
 **Opened 2026-11-30, from the live check of the bind-mount scrub fix (`CLOSED_ITEMS.md`, "`recording_edl`'s scrub

@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**21 open, 505 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**20 open, 506 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -18,11 +18,11 @@ confirmed. The open ones came from:
 - One user report from 2026-11-24 (GitHub issue #3): the repository offering nothing to 32-bit CoreELEC on Kodi 21.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Six from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
+- Five from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
   addon or plugins), all proposals; its two missing drift guards were added, and the glue harness driver's unlocked
   read closed, on 2026-11-29; its dead code was removed, the manifest's two unread fields and per-poll encoding
-  fixed, the guide's spare vector capacity given back, an unchanged live manifest left unparsed and the live open's
-  file-server probe skipped after the manifest route answered, on 2026-11-30.
+  fixed, the guide's spare vector capacity given back, an unchanged live manifest left unparsed, the live open's
+  file-server probe skipped after the manifest route answered and its small leftovers done, on 2026-11-30.
 - One from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
   every finding checked against the code before it was filed, all LOW; its PVR and Kodi 22 warm-up findings are `Piers`
   only, and the HEAD change is filed here as the missing 0.34 notes); its three tooling findings (the glue CI script's
@@ -67,8 +67,8 @@ day.
 | Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 6 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 449 |
+| Open: Refactoring and optimization | 5 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 450 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -440,17 +440,3 @@ About 25 lines; no speed change.
 one poll behind `PTSEnd`, and a stream closing between the calls gives a real anchor with zero begin and end and
 `NO_ERROR`. One `GetLiveTimeshiftStreamTimes` call that polls once and fills all three under one lock, like
 `Piers`' recorded-stream times lookup. No symptom found; needs a Server-side seek-bar live check.
-
-#### Small leftovers to fold into a later change, not worth a change alone
-
-**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; low value.**
-- `recording_edl`'s `_count_ts_segments()` stats every file: a `scandir` count is over 10x faster (40,000 segments
-  0.35 to 0.02 s), but linear and sub-second on local disk. (`_prune_empty_directories()`, the other half of this
-  bullet, became a descriptor walk that skips dot directories on 2026-11-29, `CLOSED_ITEMS.md`'s symlinked-scan-root
-  entry.)
-- `ci_build_needed.decide()` has no production caller; `main()` inlines the same expression, so ten test assertions go
-  through a copy. A shared `group_needed` helper (keeping "unclear builds everything" pinned).
-- `timeshift_buffer`'s `attach` and `drop_viewer` closures are the last viewer-list mutations not extracted as pure
-  functions; trap: clear the stop mark before `_apply_heartbeat()`.
-- `tests/glue/README.md` says the fake's knobs are documented at the top of `fake_dispatcharr.py`; the header covers 3
-  of 63, and 12 are by-hand fault inputs no script uses. Reword the sentence or add a one-line-per-knob table.

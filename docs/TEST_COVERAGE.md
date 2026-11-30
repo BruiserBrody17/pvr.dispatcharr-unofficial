@@ -3166,6 +3166,11 @@ itself (existing folders only, a file of a listed name left out). Switched off o
 the name comparison 26 (the identity comparison still refuses those roots, with its own message), the identity comparison 2, the walk's
 check 2, the early return's old form 1.
 
+2026-11-30, folded into the unreleased 0.2.5: `_count_ts_segments()` counts with one `os.scandir` pass instead of
+`iterdir()` plus a stat per file (`docs/CLOSED_ITEMS.md`, "Small leftovers to fold into a later change"). A test
+builds names the two could read differently (a bare `.ts`, `..ts`, `.TS`, `d..ts`, `e.ts.`, `.ts.part`, a directory named
+`dir.ts`, links to a file, to a directory and to nothing) and requires the new count to equal the old expression's.
+
 ### `timeshift_buffer`
 
 `timeshift_buffer` covers `_channel_dir`, `Plugin._resolve_channel_uuid`,
@@ -3428,6 +3433,16 @@ listed viewer with a stale mark), and `Plugin.run()`-level stop-then-heartbeat, 
 reattach that clears the mark; eight fail on 0.8.15. The plugin integration run's `race` scenario is the end-to-end
 check (`docs/CLOSED_ITEMS.md`, "timeshift_buffer: a heartbeat that lands just after its viewer's stop re-adds the
 viewer").
+
+2026-11-30, folded into the unreleased 0.8.21: `start_buffer`'s reattach and `stop_buffer`'s removal of one viewer, the
+last viewer-list mutations written inline as closures, are `_attach_viewer()` and `_detach_viewer()`
+(`docs/CLOSED_ITEMS.md`, "Small leftovers to fold into a later change"). Seven tests: a viewer added with its stamp and
+Kodi version, a viewer that stopped a moment ago brought back by an explicit start (the stop mark is cleared before
+`_apply_heartbeat()`, which would otherwise ignore it), no duplicate and another viewer's mark kept, no id stamping
+only the buffer, a token retrofitted, one viewer of two removed and marked, and an unlisted viewer marked so a late
+heartbeat cannot add it. Dropping the mark clear, recording the Kodi version before the viewer is listed, marking
+only a listed viewer, or dropping the token retrofit each fails one. The `Plugin.run()` tests above still cover both
+through the actions.
 
 `timeshift_buffer` 0.6.6 and `recording_edl` 0.2.1 (2026-10-01; unit-tested, live confirmation tracked in
 `docs/OPEN_ITEMS.md`): `_clear_channel_dir()` empties a leftover channel directory on every fresh start
@@ -4160,6 +4175,10 @@ lists a real ARMv7-A Linux and that CoreELEC build separately, and
 `test_kodi_21_offers_each_platform_its_own_build_and_32_bit_coreelec_nothing` builds a Kodi 21 index and checks what
 each platform is offered. The CoreELEC gap is documented, not fixed (`OPEN_ITEMS.md`); the test fails if the CoreELEC
 entry is retagged `linux`, which would give an x86_64 Linux Kodi 21 two entries, the ARM one with the higher version.
+
+2026-11-30: `tools/ci_build_needed.py`'s `group_needed` is the one place "unclear builds everything" is decided, for
+`decide()` (which ten assertions go through) and `main()` alike. `test_ci_build_needed.py`: every group built when the
+files are unknown, none for an empty diff, and a mixed diff building the addon.
 
 ### `kodi_smoke_test.py`
 

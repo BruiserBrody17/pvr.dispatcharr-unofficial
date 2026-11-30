@@ -79,7 +79,10 @@ stub includes too, so a declaration that drifts from its definition fails to com
 
 `IP_EXPECT_RESUME=1` makes `ip` fail when playback has not resumed after its faults clear (the other drivers only check bytes and miss an early end). `ip_chaos` verifies bytes from a position it reads back while its own seeker thread moves it, so it reports
 false mismatches (identical on builds before and after any change); run it with `IP_NOVERIFY=1` as a crash and
-hang stress. Fault knobs and counters (`api_down`, `api_hang`, `api_delay_ms`, ...) are documented at the top of `fake_dispatcharr.py` (`/__ctl`, `/__stats`).
+hang stress. The fake's fault knobs (`api_down`, `api_hang`, `api_delay_ms`, about seventy in all) are set through
+`/__ctl` and its counters read through `/__stats`. Only a few are described at the top of `fake_dispatcharr.py`;
+each is read as `CTL["<knob>"]` or `ctl_int("<knob>")` where it takes effect, so grep the fake for the name, and
+`ci.sh` and the drivers' `ctl(...)` calls show the ones a scenario uses. Some exist only for faults injected by hand.
 
 `pvr_harness` (`pvr_driver.cpp`, `pvr_stub.cpp`) builds a real `CInstancePVRClient` from a hand-made instance
 struct and drives it as Kodi's PVR manager does (everything in the driver that depends on the shape of Kodi's PVR C ABI -- struct string fields, backend strings, properties, EDL and timer-type out-parameters, the recorded-stream calls -- lives in `kodi_abi.h`, so a branch built against another Kodi release swaps that one header): `ctor_dtor`, `dtor_busy`, `functional` (the radio lists, EPG on six channels
