@@ -7,7 +7,7 @@ tests that exercise it run on a 64-bit host, where a plain `timegm()` gives the 
 if a parser quietly goes back to the plain call. This reads the real sources instead:
 
 - the two parsers that turn a server-supplied date into a `time_t` (`DateTimeFormat.cpp`, `XmlTvParser.cpp`) must call
-  `PortableTimeGmSaturating()`, or `ValidatedUtcFromCivilFields()`, which must call it, and nothing narrower;
+  `SaturatingTimeGm()`, or `ValidatedUtcFromCivilFields()`, which must call it, and nothing narrower;
 - nothing outside `TimeUtil.h` may call `timegm`, `_mkgmtime` or `mktime` directly;
 - the plain `PortableTimeGm()` is used only where it is today, with the counts pinned, so a new use is a decision made
   on purpose (add it to the table with a reason) rather than a copy of the nearest example.
@@ -51,16 +51,16 @@ def _function_body(path: Path, name: str) -> str:
 
 def test_the_parsers_use_the_saturating_conversion_and_nothing_narrower():
     validated = _function_body(SRC / "TimeUtil.h", VALIDATED)
-    assert re.search(r"\bPortableTimeGmSaturating\s*\(", validated), f"{VALIDATED}() no longer saturates"
+    assert re.search(r"\bSaturatingTimeGm\s*\(", validated), f"{VALIDATED}() no longer saturates"
     for name in PARSERS:
         path = SRC / name
         assert (
-            _calls(path, "PortableTimeGmSaturating") + _calls(path, VALIDATED) >= 1
-        ), f"{name} calls neither PortableTimeGmSaturating() nor {VALIDATED}()"
+            _calls(path, "SaturatingTimeGm") + _calls(path, VALIDATED) >= 1
+        ), f"{name} calls neither SaturatingTimeGm() nor {VALIDATED}()"
         for plain in ("PortableTimeGm", "timegm", "_mkgmtime", "mktime"):
             assert _calls(path, plain) == 0, (
                 f"{name} calls {plain}(): a server date past 2038 would wrap or fail on a 32-bit time_t. "
-                "Use PortableTimeGmSaturating() (TimeUtil.h)."
+                "Use SaturatingTimeGm() (TimeUtil.h)."
             )
 
 
@@ -72,9 +72,7 @@ def test_nothing_outside_timeutil_calls_the_c_library_conversion_directly():
         for plain in ("timegm", "_mkgmtime", "mktime"):
             if _calls(path, plain):
                 offenders.append(f"{path.name}: {plain}()")
-    assert offenders == [], "call PortableTimeGm()/PortableTimeGmSaturating() from TimeUtil.h instead: " + ", ".join(
-        offenders
-    )
+    assert offenders == [], "call PortableTimeGm()/SaturatingTimeGm() from TimeUtil.h instead: " + ", ".join(offenders)
 
 
 def test_the_plain_conversion_is_used_only_where_it_is_today():
@@ -95,4 +93,4 @@ def test_the_guard_itself_notices_a_plain_call(tmp_path):
     fake.write_text("// PortableTimeGm(&x) in a comment\ntime_t t = PortableTimeGm(&tmVal);\n/* timegm(&y) */\n")
     assert _calls(fake, "PortableTimeGm") == 1  # the call counts, the comments do not
     assert _calls(fake, "timegm") == 0
-    assert _calls(fake, "PortableTimeGmSaturating") == 0
+    assert _calls(fake, "SaturatingTimeGm") == 0

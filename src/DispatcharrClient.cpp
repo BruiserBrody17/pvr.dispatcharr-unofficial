@@ -1454,8 +1454,8 @@ void DispatcharrClient::SendTimeshiftHeartbeat(const std::string& channelUuid, c
   std::string authHeader = "Authorization: Bearer " + token;
   headers.Append(authHeader.c_str());
 
-  // Bounded to a 1-byte FixedBufferSink, not a plain unbounded
-  // WriteCallback into a std::string (fixed 2026-09-27, a 58th-pass
+  // Bounded to a 1-byte FixedBufferSink, not an unbounded sink appending
+  // to a std::string (fixed 2026-09-27, a 58th-pass
   // audit, fixing a real, confirmed gap found via a project-wide review,
   // not itself independently reproduced): the response body is never
   // read below -- only `res` (the transfer result) is checked -- so
@@ -3582,8 +3582,8 @@ int DispatcharrClient::ReadInProgressRecordingStream(uint8_t* buffer, unsigned i
       const std::string sentKey = ApiKeyToSend(heldKey);
       struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, sentKey));
 
-      // Bounded to segByteSize via FixedBufferSink, not a plain unbounded
-      // WriteCallback into a std::string (fixed 2026-09-27, a 55th-pass
+      // Bounded to segByteSize via FixedBufferSink, not an unbounded sink appending
+      // to a std::string (fixed 2026-09-27, a 55th-pass
       // audit, fixing a real, confirmed bug a 53rd-pass audit's earlier
       // ProbeSegmentByteSize() clamp introduced, found via a project-wide
       // review, not itself independently reproduced): docs/OPEN_ITEMS.md's
@@ -3973,8 +3973,8 @@ bool DispatcharrClient::OpenRecordingStream(int recordingId, std::string& error,
     // safer to assume that only applies to the method a real player
     // actually uses (GET) rather than trust it also applies to HEAD.
     //
-    // Bounded to a 1-byte FixedBufferSink, not a plain unbounded
-    // WriteCallback into a std::string (fixed 2026-09-27, a 57th-pass
+    // Bounded to a 1-byte FixedBufferSink, not an unbounded sink appending
+    // to a std::string (fixed 2026-09-27, a 57th-pass
     // audit, fixing a real, confirmed gap found via a project-wide
     // review, not itself independently reproduced): "0-0" only asks for
     // 1 byte, but nothing here actually enforced that on the read side --

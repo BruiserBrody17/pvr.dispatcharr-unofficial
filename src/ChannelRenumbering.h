@@ -91,7 +91,7 @@ inline std::string ChannelGuideKey(const Channel& ch)
 
 inline bool HaveChannelNumbersChanged(const std::vector<Channel>& oldChannels, const std::vector<Channel>& newChannels)
 {
-  // Compared as the guide-lookup key text (FormatChannelNumberKey()), not
+  // Compared as the guide-lookup key text (ChannelGuideKey()), not
   // the raw number: that text is exactly what a renumbering has to change
   // for a cached guide to go stale, and it keeps 5 and 5.1 -- distinct
   // channels to Dispatcharr, but the same integer before the subchannel
@@ -123,7 +123,7 @@ inline bool HaveChannelNumbersChanged(const std::vector<Channel>& oldChannels, c
   return false;
 }
 
-// Returns the channelNumber values (as the same FormatChannelNumberKey()
+// Returns the channelNumber values (as the same ChannelGuideKey()
 // text PVRDispatcharr::GetEPGForChannel()/ResolveRecordingBroadcastId() use
 // against m_epgByChannelNumber) shared by two or more channels in the given
 // list. Keyed by the exact text, so a subchannel 5.1 and a channel 5 are

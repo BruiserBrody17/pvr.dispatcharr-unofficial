@@ -62,11 +62,8 @@ size_t RecordingHeaderCallback(char* buffer, size_t size, size_t nitems, void* u
 // carries either way).
 size_t ContentLengthHeaderCallback(char* buffer, size_t size, size_t nitems, void* userdata);
 
-// Plain "append everything to a string" sink, for requests whose response
-// body is read in full (not into a fixed caller buffer).
-size_t WriteCallback(char* ptr, size_t size, size_t nmemb, void* userdata);
-
-// WriteCallback with a ceiling. WriteCallback itself appends without limit,
+// The sink for a response body read in full into a string, with a ceiling. The
+// unbounded sink every caller used before (WriteCallback) appended without limit,
 // so a server (or a proxy in front of one) that answered with a response far
 // larger than anything real -- or never stopped -- ran this addon out of
 // memory, and the std::bad_alloc is thrown inside a plain C callback libcurl

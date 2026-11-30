@@ -59,13 +59,6 @@ uint64_t DecodeExtendedPayloadLength16(const uint8_t ext[2]);
 
 uint64_t DecodeExtendedPayloadLength64(const uint8_t ext[8]);
 
-// In-place XOR-unmask, per RFC 6455's masking algorithm -- the same
-// operation BuildMaskedControlFrame() above applies when masking a frame
-// (XOR is its own inverse), exposed separately here since
-// ReceiveTextMessage() unmasks an already-received payload rather than
-// building one.
-void UnmaskPayload(std::vector<uint8_t>& payload, const uint8_t maskKey[4]);
-
 // Which kind of message ReceiveTextMessage() is currently assembling
 // across a run of fragmented frames (opcode 0x0 continuations) --
 // kNone before any initiating frame has arrived, or once a message has

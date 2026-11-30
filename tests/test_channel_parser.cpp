@@ -65,7 +65,7 @@ TEST_CASE("ParseChannelJson keeps a fractional channel number instead of truncat
   // became channel 5. Parsed from JSON text, the way a real response is.
   Channel ch = ParseChannelJson(json::parse(R"({"id": 1, "channel_number": 88881.1})"));
   CHECK(ch.channelNumber == 88881.1);
-  CHECK(FormatChannelNumberKey(ch.channelNumber) == "88881.1");
+  CHECK(SplitChannelNumber(ch.channelNumber).key == "88881.1");
   CHECK(WholeChannelNumber(ch.channelNumber) == 88881);
   CHECK(SubChannelNumber(ch.channelNumber) == 1);
 }
@@ -75,7 +75,7 @@ TEST_CASE("ParseChannelJson reads a whole-valued float channel number as that wh
   // The real API returns 101.0 for channel 101.
   Channel ch = ParseChannelJson(json::parse(R"({"channel_number": 101.0})"));
   CHECK(ch.channelNumber == 101.0);
-  CHECK(FormatChannelNumberKey(ch.channelNumber) == "101");
+  CHECK(SplitChannelNumber(ch.channelNumber).key == "101");
   CHECK(SubChannelNumber(ch.channelNumber) == 0);
 }
 
@@ -83,7 +83,7 @@ TEST_CASE("ParseChannelJson prefers a fractional effective_channel_number over t
 {
   Channel ch = ParseChannelJson(json::parse(R"({"channel_number": 105, "effective_channel_number": 5.25})"));
   CHECK(ch.channelNumber == 5.25);
-  CHECK(FormatChannelNumberKey(ch.channelNumber) == "5.25");
+  CHECK(SplitChannelNumber(ch.channelNumber).key == "5.25");
 }
 
 TEST_CASE("ParseChannelJson maps a null or missing channel number to 0 (no number)", "[ChannelParser]")

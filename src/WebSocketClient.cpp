@@ -508,20 +508,11 @@ int WebSocketClient::ReceiveTextMessage(std::string& message, int timeoutSeconds
       return -1;
     }
 
-    uint8_t maskKey[4] = {0, 0, 0, 0};
-    if (masked)
-    {
-      if (!ReadRestOfFrame(maskKey, 4, frameDeadline, error, r))
-        return r;
-    }
-
     std::vector<uint8_t> payload(static_cast<size_t>(len));
     if (len > 0)
     {
       if (!ReadRestOfFrame(payload.data(), payload.size(), frameDeadline, error, r))
         return r;
-      if (masked)
-        UnmaskPayload(payload, maskKey);
     }
 
     switch (opcode)

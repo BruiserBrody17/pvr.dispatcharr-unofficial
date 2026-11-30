@@ -154,40 +154,6 @@ TEST_CASE("DecodeExtendedPayloadLength64 handles a value spanning every byte", "
   CHECK(DecodeExtendedPayloadLength64(ext) == (uint64_t{1} << 32));
 }
 
-TEST_CASE("UnmaskPayload XORs every byte, cycling the 4-byte key", "[WebSocketFrame]")
-{
-  std::vector<uint8_t> payload = {10, 20, 30, 40, 50, 60};
-  uint8_t maskKey[4] = {1, 2, 3, 4};
-  std::vector<uint8_t> expected;
-  for (size_t i = 0; i < payload.size(); ++i)
-    expected.push_back(payload[i] ^ maskKey[i % 4]);
-
-  UnmaskPayload(payload, maskKey);
-
-  CHECK(payload == expected);
-}
-
-TEST_CASE("UnmaskPayload is its own inverse -- masking twice with the same key restores the original",
-          "[WebSocketFrame]")
-{
-  std::vector<uint8_t> original = {1, 2, 3, 4, 5, 6, 7};
-  std::vector<uint8_t> payload = original;
-  uint8_t maskKey[4] = {0xDE, 0xAD, 0xBE, 0xEF};
-
-  UnmaskPayload(payload, maskKey);
-  CHECK(payload != original);
-  UnmaskPayload(payload, maskKey);
-  CHECK(payload == original);
-}
-
-TEST_CASE("UnmaskPayload handles an empty payload", "[WebSocketFrame]")
-{
-  std::vector<uint8_t> payload;
-  uint8_t maskKey[4] = {1, 2, 3, 4};
-  UnmaskPayload(payload, maskKey);
-  CHECK(payload.empty());
-}
-
 // ---------------------------------------------------------------------
 // DecideWebSocketDataFrameAction
 // ---------------------------------------------------------------------

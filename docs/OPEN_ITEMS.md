@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**29 open, 496 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**28 open, 497 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -18,7 +18,7 @@ confirmed. The open ones came from:
 - One user report from 2026-11-24 (GitHub issue #3): the repository offering nothing to 32-bit CoreELEC on Kodi 21.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Twelve from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
+- Eleven from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
   addon or plugins), all proposals; its two missing drift guards were added, and the glue harness driver's unlocked
   read closed, on 2026-11-29.
 - One from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
@@ -66,8 +66,8 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 13 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 440 |
+| Open: Refactoring and optimization | 12 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 441 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -455,24 +455,6 @@ move `iconPath`, `cast`, `director` and `writer` to a side struct allocated only
 credits, so a guide with credits on most would gain little. Touches the parser, one consumer block in
 `PVRDispatcharr.cpp` (untested side) and about 50 test references; worth it only for large guides on memory-constrained
 devices.
-
-#### Dead and duplicated code left after earlier changes
-
-**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; dead code, each checked with a grep of
-`src/`, `tests/glue/` and `tools/`; tested side.**
-- `ReceiveTextMessage()`'s masked-frame branch (reading the mask key, `UnmaskPayload()`) cannot run:
-  `IsValidServerFrame()` refuses every masked frame first. Delete the branch and the `maskKey` local; `UnmaskPayload()`
-  is then used only by its own three tests (delete it or keep it; `CLOSED_ITEMS.md` cites it).
-- `WriteCallback()` (`CurlCallbacks`), the unbounded sink: every caller moved to `BoundedWriteCallback()`, only two test
-  cases use it, and removing it removes the one way back to an unbounded body. Comments and docs that cite it need
-  rewording (`check_doc_refs.py` lists them).
-- `FormatChannelNumberKey()` (`ChannelNumber`): tests only; a comment in `test_channel_renumbering.cpp` still says
-  `GetEPGForChannel()` uses it.
-- `PortableTimeGmSaturating()` (`TimeUtil.h`), a one-line alias of `SaturatingTimeGm()`; `LowerAscii()`
-  (`SeriesRuleTextMatch.cpp`), a private copy of `StringUtil`'s `ToLower()`.
-- `tools/build_kodi_repo.py`'s `asset_platform`: no caller anywhere.
-
-About 60 lines of source and 25 of tests.
 
 #### The live open probes the file server it has just heard from
 

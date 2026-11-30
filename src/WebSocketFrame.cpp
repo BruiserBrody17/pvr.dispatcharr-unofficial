@@ -48,12 +48,6 @@ uint64_t DecodeExtendedPayloadLength64(const uint8_t ext[8])
   return len;
 }
 
-void UnmaskPayload(std::vector<uint8_t>& payload, const uint8_t maskKey[4])
-{
-  for (size_t i = 0; i < payload.size(); ++i)
-    payload[i] ^= maskKey[i % 4];
-}
-
 WebSocketDataFrameAction DecideWebSocketDataFrameAction(uint8_t opcode, bool fin, WebSocketMessageKind& kind)
 {
   if (opcode == 0x0) // continuation

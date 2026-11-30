@@ -1,5 +1,6 @@
 #include "SeriesRuleTextMatch.h"
 
+#include "StringUtil.h"
 #include "UnicodeText.h"
 
 #include <optional>
@@ -392,22 +393,11 @@ private:
   bool m_overBudget = false;
 };
 
-std::string LowerAscii(const std::string& s)
-{
-  std::string out = s;
-  for (char& c : out)
-  {
-    if (c >= 'A' && c <= 'Z')
-      c = static_cast<char>(c + ('a' - 'A'));
-  }
-  return out;
-}
-
 } // namespace
 
 SeriesTextMode ParseSeriesTextMode(const std::string& rawMode, bool isTitle)
 {
-  const std::string mode = LowerAscii(rawMode);
+  const std::string mode = ToLower(rawMode);
   if (mode.empty())
     return isTitle ? SeriesTextMode::kExact : SeriesTextMode::kContains;
   if (mode == "regex")
