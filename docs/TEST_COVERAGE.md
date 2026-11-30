@@ -360,7 +360,8 @@ duration from PTS deltas.
 `HasTailWaitSliceElapsed()` in `CatchUpUtil.h`, unit-tested: episodes continue at one position and restart on a moved position or a
 gap, the give-up decision needs the whole budget or a seek probe). The glue harness gained `live_tail_bound` (a frozen live tail: the
 longest read, the `-1` retries before the first `0`, the total wait, and the stream resuming), which is how the change was measured
-(4515 ms to 1004 ms); it is in CI's glue run. What no test reaches is how ffmpeg reacts to the `-1`s on a slow device; that was
+(4515 ms to 1004 ms); it is in CI's glue run. Its bound on the longest read is 2.5 slices since 2026-11-30, after the
+1,800 ms one failed once on a busy runner (`CLOSED_ITEMS.md`); the unsliced 4,515 ms is still well past it. What no test reaches is how ffmpeg reacts to the `-1`s on a slow device; that was
 checked by hand on a 64-bit phone on 2026-10-10 and showed no glitch (`docs/CLOSED_ITEMS.md`).
 
 2026-10-11: the in-progress recording's tail wait uses the same slices (`ReadInProgressRecordingStream()` calls `HasTailWaitSliceElapsed()`,

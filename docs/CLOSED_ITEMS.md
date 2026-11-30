@@ -6,6 +6,23 @@
 
 ### Fixed
 
+#### `live_tail_bound`'s 1,800 ms per-read bound missed by 22 ms on a busy CI runner
+
+**Opened 2026-11-30, from the `Omega` port's CI run of the failed-key limit fix; a test-only change.** The glue scenario
+`live_tail_bound` ("live (tail wait in slices)" in `ci.sh`) failed `glue-harness` once: one read at the live tail took
+1,822 ms against its 1,800 ms bound, under ASan with sixteen scenarios sharing the runner. The change under test does not
+touch the live path, the scenario passed 3 of 3 locally and on the job's rerun, and every other job was green. The bound
+is there to catch a read that waits out the whole tail budget again instead of handing it back in one-second slices
+(`kLiveTailWaitSliceMs`), which took several seconds before the slicing, so a wider bound still catches that. Fix: raise
+it with a comment saying why (2,500 ms, say), or measure the read's own wait rather than its wall time, as the
+series-rule speed test now counts work.
+
+**Fixed 2026-11-30, by widening it.** The bound is now 2.5 times `kLiveTailWaitSliceMs` (2,500 ms), with a comment
+saying why. Even on an idle machine the slowest read at the tail took 1,757 and 1,758 ms in two local runs under ASan
+(one slice, plus the manifest refresh made in it), so the old bound had about 40 ms to spare; the unsliced wait it
+guards against took many seconds, and the scenario's separate check that the wait is handed back at least ten times in
+20 s still catches a read that stops slicing.
+
 #### A Streamer-role account is reported as connected and shows an empty channel list with no explanation
 
 **Opened 2026-11-29, from a live check of a disposable Streamer-role account against Dispatcharr 0.34.1; LOW; the
