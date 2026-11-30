@@ -95,7 +95,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`600645f`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`304a150`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -317,6 +317,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `a7f9516` | `ae8646c` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md` by hand with `Omega`'s own counts; fast-forwarded) | The series-rule repeated-term test pinned by the matcher's work instead of a time bound |
 | `228424b` | not ported: `Piers` only | The settings re-delivery write skipped once the instance is being destroyed; `Omega`'s re-delivery task makes no request between its wait and its write, so a destroy cannot land there. |
 | `600645f` | `9bbd395` (`git cherry-pick -x`; `OPEN_ITEMS.md` by hand with `Omega`'s own counts, the closed entry cited as `Piers`'s and the glue measurement as made there) | The half-second abort wait during a destroy filed |
+| `304a150` | `74dbcfa` (`git cherry-pick -x`, without `[skip ci]`; `src/` and the Catch2 tests applied cleanly; by hand: `OPEN_ITEMS.md` with `Omega`'s own counts, the closed entries' live check attributed to `Piers`, `TEST_COVERAGE.md`, the CHANGELOG and the glue driver, `ci.sh` and README at `Omega`'s own anchors, the fake's `Piers`-only knob dropped from one condition; fast-forwarded) | The bounded JSON parse (depth and value count), the shared reusable answer and the guide's programme cap |
 
 ## Dependencies that differ by Kodi release
 
