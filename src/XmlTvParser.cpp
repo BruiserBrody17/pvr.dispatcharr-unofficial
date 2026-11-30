@@ -220,14 +220,14 @@ void AppendCredit(std::string& joined, const std::string& name)
 } // namespace
 
 bool XmlTvParser::Parse(const std::string& xmlContent, std::unordered_map<std::string, std::vector<EpgEntry>>& out,
-                        std::string& error)
+                        std::string& error, std::size_t maxProgrammes)
 {
   std::string copy(xmlContent);
-  return Parse(std::move(copy), out, error);
+  return Parse(std::move(copy), out, error, maxProgrammes);
 }
 
 bool XmlTvParser::Parse(std::string&& xmlContent, std::unordered_map<std::string, std::vector<EpgEntry>>& out,
-                        std::string& error)
+                        std::string& error, std::size_t maxProgrammes)
 {
   pugi::xml_document doc;
   // The document's strings point into xmlContent, which outlives doc: both end with this call.
@@ -246,6 +246,7 @@ bool XmlTvParser::Parse(std::string&& xmlContent, std::unordered_map<std::string
   }
 
   out.clear();
+  std::size_t stored = 0;
   for (pugi::xml_node programme : tv.children("programme"))
   {
     EpgEntry entry;
@@ -348,6 +349,12 @@ bool XmlTvParser::Parse(std::string&& xmlContent, std::unordered_map<std::string
       }
     }
 
+    if (++stored > maxProgrammes)
+    {
+      out.clear();
+      error = "XMLTV document holds more than " + std::to_string(maxProgrammes) + " programmes";
+      return false;
+    }
     out[entry.channelXmltvId].push_back(std::move(entry));
   }
 

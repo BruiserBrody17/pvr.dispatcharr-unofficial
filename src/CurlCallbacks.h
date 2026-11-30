@@ -110,6 +110,17 @@ constexpr size_t kMaxJsonResponseBytes = (kIs64BitAddressSpace ? 128u : 64u) * 1
 constexpr size_t kMaxXmlTvResponseBytes = (kIs64BitAddressSpace ? 512u : 256u) * 1024u * 1024u;
 constexpr size_t kMaxPlaylistResponseBytes = (kIs64BitAddressSpace ? 64u : 32u) * 1024u * 1024u;
 
+// The byte ceilings above bound what is read, not what parsing it builds, and a hostile body builds far more per byte
+// than a real one: measured (64-bit, 2026-11-30) a real channel list builds 62 bytes per JSON
+// value at 12 bytes of body each (5.2x its size), `[{},{},...]` 44 bytes per value at 3 bytes each (29x), and a minimal
+// XMLTV programme a 352-byte EpgEntry for 78 bytes of body, where the smallest programme in a real guide took 128 bytes
+// (its sparsest channels about 158 on average; the guide's mean about 550). Capping the count at the densest real
+// answer measured (about 10 bytes of body per JSON value, 128 per programme) keeps every real answer that fits the byte
+// ceiling and limits a hostile one to about what a real one that dense at the ceiling builds (docs/CLOSED_ITEMS.md,
+// "The response size caps bound the bytes read, not the memory the parse builds").
+constexpr size_t kMaxJsonResponseValues = kMaxJsonResponseBytes / 10;
+constexpr size_t kMaxXmlTvProgrammes = kMaxXmlTvResponseBytes / 128;
+
 // What libcurl's transfer-progress callback (CURLOPT_XFERINFOFUNCTION) should
 // return given an abort flag: non-zero ends the transfer at once (with
 // CURLE_ABORTED_BY_CALLBACK), zero lets it carry on. libcurl calls it about once

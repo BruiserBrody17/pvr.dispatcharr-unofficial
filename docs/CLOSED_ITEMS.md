@@ -6,6 +6,84 @@
 
 ### Fixed
 
+#### A deeply nested core-settings or current-user answer overflows the stack again
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable, plus a glue scenario.** The closed entry "Deeply nested
+`custom_properties` could overflow the stack on Android" (2026-10-19) removed every deep copy of a server subtree,
+because nlohmann parses and destroys any depth iteratively but its copy constructor recurses once per level. It left
+only the copy of a settings row's `value`, which only a Dispatcharr admin can write. `GetReusableAnswer()`, added when
+the core settings and the current user were first read once at startup, deep-copies the whole parsed answer into its
+`ReusableJson` memo and copies it out again on reuse, so the copy is back for `FindCoreSettingsRow()` and the three
+`/api/accounts/users/me/` readers, and for any nesting, not just a value Dispatcharr can store. A server or a MITM on a
+plain-HTTP setup that answers either endpoint with `[[[[...]]]]` crashes Kodi on every connect until the addon is
+disabled. Reproduced in a scratch glue scenario with a hostile fake: depth 200,000 gave an AddressSanitizer
+stack-overflow in nlohmann's copy constructor for both endpoints, and a plain -O1 build crashed at depth 20,000 on a
+1 MiB stack (about 40 KB of body), while the same body on the channel and recording lists ran clean. The 2026-10-19
+regression tests do not reach `GetReusableAnswer()`. Fix: move the parsed answer into the `shared_ptr` and give callers
+the pointer or a const reference, and bound the depth at parse time in `ParseJsonResponseBody()` with nlohmann's parser
+callback, discarding only a too-deep subtree (so one deep value does not empty a whole list, the 2026-10-19 entry's
+objection to a cap), since the DVR settings PATCH still copies and dumps a row's value. Test with `RunOnSmallStack`.
+
+**Fixed 2026-11-30, as proposed, with one change of method.** `GetReusableAnswer()` now hands out the memo's
+`shared_ptr` to the parsed answer, which its callers read through a const reference, so nothing is copied in or out.
+`ParseJsonResponseBody()` cuts off any container opened more than `kMaxJsonNestingDepth` (64) levels deep, with
+everything in it, keeps the rest of the document and reports that it did. `Request()` logs a warning naming the endpoint.
+The deepest answer read from a real server was 6 levels (core settings and channel groups; 4 for the channel list). The
+method change: nlohmann's parser callback, which the entry proposed, rescans the whole parent container each time an
+object closes, so 1 MiB of `[{},{},...]` took 152 s with it. The parse is a SAX handler instead (`BoundedDomBuilder`,
+`JsonResponse.cpp`), which builds what `json::parse()` builds, a later duplicate key included. On a real channel list it
+built the same document 3 to 9% slower than `json::parse()` over three runs. The DVR padding push merges into the row it
+reads and PATCHes the whole value back, and a PATCH replaces it, so it now refuses, as it already did for a non-object
+value, when the parse of the settings list left anything out; no other write sends back data it read. Tests: five
+Catch2 cases (a deep value cut off at the bound with its siblings kept, an object member and an array element dropped
+whole, a document exactly at the bound kept, a deep answer's result copied and dumped on a 1 MiB stack, agreement with
+`json::parse()` on ordinary, duplicate-key and malformed documents); the glue scenario `deep_answers` (in CI) answers
+core settings and users/me with a value 200,000 levels deep inside real rows: on the old code AddressSanitizer reports a
+stack overflow at construction, and with the fix the admin flag, the zone and the padding sync from those answers, and
+a padding edit makes no PATCH (its refusal is logged).
+
+Live on `Piers` (Kodi 22 RC2, Linux, that branch's CI build) against a real Dispatcharr 0.34.1, 2026-11-30, for both
+this entry and the next; the `Omega` port is the same change to the same code and was not run live on Kodi 21: the connect synced the admin flag, the zone and the padding, and the log had none of the new lines (no
+"nests deeper", no "more than N values", no JSON parse failure, no programme cap); the guide loaded (the only guide
+errors were the usual "server error" answers before the first load). A padding edit made in Kodi reached the server and
+changed only `pre_offset_minutes`, the row's other keys comparing equal before and after; the edit was then undone and
+the row compared byte for byte with the original. A channel in Server-side mode played, a step back seeked inside the
+buffer ("demuxer seek ... success") and playback carried on, with no manifest or parse error.
+
+#### The response size caps bound the bytes read, not the memory the parse builds
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable.** `kMaxJsonResponseBytes` (128 MiB on 64-bit) and
+`kMaxXmlTvResponseBytes` (512 MiB) were sized against body size only. Measured in a scratch build: a 32 MiB JSON body of
+empty arrays parses to 548 MiB resident (17 times), and a 64 MiB guide of minimal entries peaks at 612 MiB (about 10
+times, pugixml's nodes plus a 352-byte `EpgEntry` each). At the caps that extrapolates to about 2.2 GiB and 4.8 GiB, more
+than many Kodi boxes have, repeatable at every refresh. `std::bad_alloc` is caught on both paths, but on 64-bit Linux and
+Android with overcommit the out-of-memory killer is likely to act first (not run). It needs the server or a MITM on a
+plain-HTTP setup to send the full bytes, since compressed answers are not accepted. Fix: cap what is built, not only
+what is read: stop the XMLTV loop at an entry count, and/or lower the 64-bit caps to a small multiple of the largest
+real answer measured; for JSON the depth callback above can also count elements.
+
+**Fixed 2026-11-30, by counting what is built against ceilings tied to real density.** Measured on 64-bit against a real
+server's answers and synthetic hostile ones: a real channel list builds 62 bytes per JSON value at 12 bytes of body
+each (5.2 times its size), `[[],[],...]` 28 bytes per value at 3 bytes each (18.7 times), `[{},{},...]` 44 bytes (29
+times), `{"0":0,...}` 48 (8.8 times). For the guide, pugixml's tree costs about the same per byte for a real guide (2.27
+times its size) as for a minimal hostile one (2.25 times); the difference is the 352-byte `EpgEntry`, one per 78 bytes in
+the hostile guide against one per about 550 bytes on average in the real one, whose smallest programme took 128 bytes
+(5% took 164 or less, and its sparsest channels averaged about 158). So both caps are counts derived from the byte
+ceilings at the densest real answer: `kMaxJsonResponseValues` is
+`kMaxJsonResponseBytes / 10` (13.4 million values on 64-bit; the densest real answer measured was about 10 bytes per
+value, so every real answer that fits the byte ceiling still parses), counted by the same SAX handler as the depth bound
+above (keys and containers included) and failing the parse past it; `kMaxXmlTvProgrammes` is
+`kMaxXmlTvResponseBytes / 128` (about 4.2 million on 64-bit, 2.1 million on 32-bit), and `XmlTvParser::Parse()` fails
+with nothing kept past it, as a guide past the byte ceiling does. (The branch first divided by 512, from the guide's
+average; its review showed that a guide of sparse channels would then fail at about a third of the byte ceiling, so the
+divisor is the smallest real programme instead.) For the guide that gain is smaller than for JSON: a hostile guide's
+entries now cost at most 2.75 times its body instead of 4.5. A hostile answer now builds at most about what a real one
+that dense at the byte ceiling would: 120 MiB of `[{},{},...]` stopped at the value cap in 1.9 s
+with nothing kept, where `json::parse()` built all 42 million values. What stays is the byte ceilings themselves, sized
+for large real guides and channel lists, and a guide's pugixml tree, which a real guide at the ceiling needs as much as
+a hostile one. Tests: a Catch2 case each (exactly the bound passes, one more fails, a left-out subtree and a skipped
+programme do not count, the defaults follow the byte ceilings).
+
 #### Two series-rule speed tests use a fixed 2-second wall-clock bound that a sanitizer build on a busy runner can miss
 
 **Opened 2026-11-29, from the `0.14.6-Piers` tag's CI run; a test-only change.** "MatchSeriesText searches for a

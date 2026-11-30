@@ -1695,6 +1695,18 @@ it removed both fail ("Kodi's padding setting was reverted to 1"), the new insta
 the handed-off push stored before its PATCH. The ticket's wiring is covered by the unit test only, the race being a
 matter of timing.
 
+2026-11-30 (`CLOSED_ITEMS.md`, "A deeply nested core-settings or current-user answer overflows the stack again" and "The
+response size caps bound the bytes read, not the memory the parse builds"): the memo shares the parsed answer instead
+of copying it in and out, and `ParseJsonResponseBody()` (`JsonResponse.h`, `tests/test_json_response.cpp`) cuts off a
+container nested past `kMaxJsonNestingDepth` and fails past `kMaxJsonResponseValues`, through a SAX handler that builds
+what `json::parse()` builds. Five cases: a deep value cut off at the bound with its siblings kept and the first container
+past the bound dropped whole (an object member with its key, an array element), a document exactly at the bound kept and
+reported as complete, a deep answer's result copied and dumped on a 1 MiB stack (`RunOnSmallStack`), the value bound
+(exactly the bound passes, one more fails, a left-out subtree does not count), and agreement with `json::parse()` on
+ordinary, duplicate-key and malformed documents, a failed parse leaving the output untouched. The glue scenario
+`deep_answers` (in CI) is the wiring: it crashes the old code under AddressSanitizer, and with the fix the constructor's
+syncs read the deep answers and the padding push refuses to write back a settings answer with a part left out.
+
 
 ### `SegmentAppendOffsets`
 
@@ -2599,6 +2611,10 @@ express without a season.
 2026-11-29: a programme's `<icon src>` is kept only as an `http(s)` address (`docs/CLOSED_ITEMS.md`'s entry on the
 guide icon's scheme). Twelve cases: `http` and `https` kept; `smb://`, a UNC path, `nfs://`, `ftp://`, `special://`,
 POSIX and Windows paths, `zip://`, a leading space and empty cleared (nine fail without the check).
+
+2026-11-30: `Parse()` fails with nothing kept past `kMaxXmlTvProgrammes` (`CLOSED_ITEMS.md`, "The response size caps bound
+the bytes read, not the memory the parse builds"). One case: exactly the bound passes with skipped programmes not
+counted, one more fails with an empty result, and the default follows the byte ceiling.
 
 ### Glue and threading notes (not unit-tested)
 

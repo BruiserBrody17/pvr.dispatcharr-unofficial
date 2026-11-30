@@ -129,6 +129,7 @@ run "PVR surface: threads"       BIN=pvr_harness T=180 -- surface 6000
 run "PVR: an exception inside an override" BIN=pvr_harness T=60 -- escaped_exception
 run "PVR: an exception in the constructor" BIN=pvr_harness T=60 -- escaped_exception_ctor
 run "PVR: settings delivered again after construction" BIN=pvr_harness T=60 -- settings_redelivery
+run "PVR: deeply nested settings and user answers" BIN=pvr_harness T=60 CTL="deep_answers=200000" -- deep_answers
 run "PVR: padding saved during construction, slow server" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 20000 reachable
 run_long "PVR: padding saved during construction, server not answering" BIN=pvr_harness T=150 TMO=5 -- padding_ctor 120000 hang
 run "PVR: padding and server saved during construction" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 0 moved

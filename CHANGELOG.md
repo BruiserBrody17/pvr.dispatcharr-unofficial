@@ -10,6 +10,16 @@ Versions before `0.2.0` aren't itemized here -- that was this project's
 initial scaffold and buildout, before it had any tagged releases to
 compare against.
 
+## [Unreleased] -- addon
+
+### Fixed
+
+- A server answer nested very deeply, from a misbehaving server or anything sitting between Kodi and a plain-HTTP
+  server, no longer crashes Kodi when the addon connects. The too-deep part is left out, and the addon then refuses to
+  write the DVR padding back over a server setting it could not read whole.
+- A server answer or TV guide made of a huge number of tiny entries is refused before it can use up the device's memory.
+  Real answers and guides up to the existing size limits still load.
+
 ## [0.13.6] - 2026-11-29
 
 For Kodi 21; Kodi 22 users want `0.14.6` (tag `0.14.6-Piers`), which has the same changes and one Kodi 22 crash fix.

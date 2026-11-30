@@ -1,5 +1,8 @@
 #pragma once
 
+#include "CurlCallbacks.h"
+
+#include <cstddef>
 #include <ctime>
 #include <string>
 #include <unordered_map>
@@ -117,12 +120,13 @@ class XmlTvParser
 public:
   // Parses in place: pugixml builds its DOM inside xmlContent's own buffer instead of a copy of the whole document,
   // so a guide costs one document's worth of memory less at the peak (about 15% for a large guide). The
-  // string's contents are unspecified afterwards.
+  // string's contents are unspecified afterwards. More than `maxProgrammes` programmes fails the parse with `out`
+  // empty, as a guide past the byte ceiling does: see kMaxXmlTvProgrammes.
   static bool Parse(std::string&& xmlContent, std::unordered_map<std::string, std::vector<EpgEntry>>& out,
-                    std::string& error);
+                    std::string& error, std::size_t maxProgrammes = kMaxXmlTvProgrammes);
   // Copies, then parses the copy in place.
   static bool Parse(const std::string& xmlContent, std::unordered_map<std::string, std::vector<EpgEntry>>& out,
-                    std::string& error);
+                    std::string& error, std::size_t maxProgrammes = kMaxXmlTvProgrammes);
 };
 
 } // namespace dispatcharr

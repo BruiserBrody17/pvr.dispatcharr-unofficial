@@ -887,15 +887,21 @@ private:
   // different rows of the same /api/core/settings/ list.
   //
   // Reuses a recent answer (GetReusableAnswer()) unless reuseRecentAnswer is false, as for the padding write's
-  // read-modify-write, which must merge into what the server holds now.
+  // read-modify-write, which must merge into what the server holds now. `answerDroppedTooDeepOut` says whether the
+  // parse of the settings list left anything out (ParseJsonResponseBody()), which that write must refuse.
   bool FindCoreSettingsRow(const std::string& key, int& idOut, nlohmann::json& valueOut, std::string& error,
-                           bool* valueWasObjectOut = nullptr, bool reuseRecentAnswer = true);
+                           bool* valueWasObjectOut = nullptr, bool reuseRecentAnswer = true,
+                           bool* answerDroppedTooDeepOut = nullptr);
 
   // GET `path`, or the answer to it stored in `memo` if that is recent enough (ReusableAnswer.h): the constructor's
   // syncs read /api/core/settings/ and /api/accounts/users/me/ three times each. Only a successful answer is stored.
-  using ReusableJson = dispatcharr::ReusableAnswer<std::shared_ptr<const nlohmann::json>>;
-  bool GetReusableAnswer(const char* path, ReusableJson& memo, nlohmann::json& responseOut, std::string& error,
-                         bool reuseRecentAnswer = true);
+  // Null on failure. The answer is shared, never copied: nlohmann's copy recurses once per nesting level, and a copy in
+  // and out of this memo overflowed a 1 MiB stack on a deep answer (docs/CLOSED_ITEMS.md, "A deeply nested
+  // core-settings or current-user answer overflows the stack again").
+  struct ReusedJsonAnswer; // the parsed answer and whether its parse left anything out; defined in the .cpp
+  using ReusableJson = dispatcharr::ReusableAnswer<std::shared_ptr<const ReusedJsonAnswer>>;
+  std::shared_ptr<const ReusedJsonAnswer> GetReusableAnswer(const char* path, ReusableJson& memo, std::string& error,
+                                                            bool reuseRecentAnswer = true);
   // Guards the two memos below, never held across a request.
   std::mutex m_reusableAnswersMutex;
   ReusableJson m_coreSettingsAnswer{dispatcharr::kReusableAnswerMaxAge};
@@ -1044,10 +1050,12 @@ private:
   // (dispatcharr::ShouldCountTowardLoginBackoff(), AuthBackoff.h); the
   // other callers act on a 404 or on "no response". `errorBodyOut`, if
   // non-null, receives a non-2xx response's body when it parses as JSON
-  // (null otherwise); only RequestPluginRun() uses it.
+  // (null otherwise); only RequestPluginRun() uses it. `droppedTooDeepOut`, if non-null, says whether the parse left
+  // out a too-deep part of the answer (ParseJsonResponseBody()); only GetReusableAnswer() uses it.
   bool Request(const std::string& method, const std::string& path, const nlohmann::json& body,
                nlohmann::json& responseOut, std::string& error, bool withAuth = true, int retryOnAuthFailure = 1,
-               long* httpStatusOut = nullptr, long timeoutMsOverride = 0, nlohmann::json* errorBodyOut = nullptr);
+               long* httpStatusOut = nullptr, long timeoutMsOverride = 0, nlohmann::json* errorBodyOut = nullptr,
+               bool* droppedTooDeepOut = nullptr);
 
   // A list endpoint's GET: EnsureAuthenticated(), Request(), then dispatcharr::CheckedListResponse() (JsonFieldUtil.h)
   // with `what` naming the endpoint in its errors. Returns the list, a pointer into `responseOut` (which must outlive

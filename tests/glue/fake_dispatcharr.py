@@ -327,9 +327,21 @@ def pvr_route(h, method, p, q, body):
         # A proxy or fork that strips the level: the addon must still report CONNECTED.
         if ctl_int("me_no_level"):
             del me["user_level"]
+        if ctl_int("deep_answers"):
+            me.setdefault("custom_properties", {})["deep"] = "__DEEP__"
+            return h.J_deep(200, me)
         return h.J(200, me)
     if p == "/api/core/timezones/":
         return h.J(200, {"timezones": ["UTC", "Europe/London", "Asia/Tokyo"]})
+    # deep_answers=N: the settings list and the current user each carry a value N arrays deep, inside the
+    # system_settings and dvr_settings rows and the user's custom_properties.
+    if p == "/api/core/settings/" and ctl_int("deep_answers"):
+        with DBL:
+            rows = json.loads(json.dumps(list(DB["settings"].values())))
+        for row in rows:
+            if row.get("key") in ("system_settings", "dvr_settings") and isinstance(row.get("value"), dict):
+                row["value"]["deep"] = "__DEEP__"
+        return h.J_deep(200, rows)
     if p == "/api/core/settings/":
         with DBL:
             return h.J(200, list(DB["settings"].values()))
@@ -605,6 +617,13 @@ class H(BaseHTTPRequestHandler):
 
     def J(self, code, obj):
         return self.send(code, json.dumps(obj).encode())
+
+    def J_deep(self, code, obj):
+        """J(), with each "__DEEP__" string replaced by arrays deep_answers levels deep: json.dumps() cannot write a
+        document that deep (RecursionError), and the addon must not copy one recursively."""
+        n = ctl_int("deep_answers")
+        text = json.dumps(obj).replace('"__DEEP__"', "[" * n + "0" + "]" * n)
+        return self.send(code, text.encode())
 
     def plugin_error(self, result):
         """A plugin action's own {"status": "error"} result. plugin_v034_errors=1 sends it the way Dispatcharr 0.34.0

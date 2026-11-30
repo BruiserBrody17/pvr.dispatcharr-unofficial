@@ -456,6 +456,14 @@ int main(int argc, char** argv)
     if (argc > 4 && std::string(argv[4]) == "late")
       ctl("api_down=1");
   }
+  // deep_answers (run with CTL="deep_answers=200000"): the constructor syncs the admin flag, the zone and the padding
+  // (the server holds 1) from answers that each carry a value 200,000 levels deep.
+  if (what == "deep_answers")
+  {
+    set("dispatcharr_is_admin", "false");
+    set("recording_pre_offset_minutes", "9");
+    set("recording_post_offset_minutes", "2");
+  }
   KODI_ADDON_INSTANCE_STRUCT* inst = MakePvrInstanceStruct();
   long c0 = ms();
   PVRDispatcharr* pvr;
@@ -1828,6 +1836,29 @@ int main(int argc, char** argv)
       FAIL("the second start looked the key up again (%d lookups in all)", second);
     if (setting("api_key") != ownerStampsKey)
       FAIL("api_key is '%s', not the account's key", setting("api_key").c_str());
+  }
+  else if (what == "deep_answers")
+  {
+    // The reusable answer copied the whole parsed document in and out, and nlohmann's copy recurses once per level:
+    // AddressSanitizer reported a stack overflow there for both endpoints (docs/CLOSED_ITEMS.md, "A deeply nested
+    // core-settings or current-user answer overflows the stack again"). Reaching this line is most of the check.
+    INFO("constructed; admin '%s', zone '%s', pre '%s'", stored("dispatcharr_is_admin").c_str(),
+         stored("dispatcharr_timezone_info").c_str(), stored("recording_pre_offset_minutes").c_str());
+    if (stored("dispatcharr_is_admin") != "true")
+      FAIL("the admin flag was not read from the deep users/me answer");
+    if (stored("dispatcharr_timezone_info") != "UTC")
+      FAIL("the zone was not read from the deep settings answer");
+    if (stored("recording_pre_offset_minutes") != "1")
+      FAIL("the padding was not read from the deep settings answer");
+    // The padding push merges into the dvr_settings value it reads and PATCHes it back whole: with a part of that
+    // answer left out, it must refuse rather than delete that part on the server.
+    set("recording_pre_offset_minutes", "7");
+    pvr->OnAddonSettingChanged("recording_pre_offset_minutes", kodi::addon::CSettingValue("7"));
+    sleep_ms(3000);
+    INFO("after a padding edit: server pre %d, %d PATCH(es)", ServerPre(), PaddingPatches());
+    if (PaddingPatches() != 0 || ServerPre() != 1)
+      FAIL("the padding was written back from an answer with a part left out (%d PATCH(es), server pre %d)",
+           PaddingPatches(), ServerPre());
   }
   else if (what == "settings_redelivery")
   {

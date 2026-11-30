@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**33 open, 489 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**31 open, 491 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -25,10 +25,10 @@ confirmed. The open ones came from:
   only, and the HEAD change is filed here as the missing 0.34 notes); its three tooling findings (the glue CI script's
   verdict, the release gate's Kodi and resources check, the CI skip's pull-request check), its four plugin findings and
   its four untested helper behaviours were fixed on 2026-11-29.
-- Six from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
+- Four from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
   0.34.1's source, every finding checked against the code before it was filed, all LOW); its plain-HTTP repository
-  URLs were refused, and its two `recording_edl` findings, the guide icon's scheme and the clear-text API key fixed, on
-  2026-11-29.
+  URLs were refused, and its two `recording_edl` findings, the guide icon's scheme, the clear-text API key, the stack
+  overflow on a deeply nested answer and the parse memory the size caps did not bound fixed, on 2026-11-30.
 - One from the 2026-11-29 documentation sweep, not a documentation finding (those were all fixed the same day): a lock
   in `timeshift_buffer` that its follow-up on Dispatcharr 0.34's workers found held across file reads. The tooling
   hazard a reviewer ran into (`gen_unicode_tables.py` rewriting on any argument) was fixed on 2026-11-29.
@@ -58,7 +58,7 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 2 |
-| Open: Fix known, not yet done | 5 |
+| Open: Fix known, not yet done | 3 |
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 1 |
 | Open: Release, CI and manual testing | 2 |
@@ -66,7 +66,7 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 13 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 433 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 435 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -156,24 +156,6 @@ since the glue fake does not implement the limit. Fix: treat 429 on the `X-API-K
 existing in-call budget; after a 401 whose key recovery failed, do not send the same key again for a short cooldown;
 record the limit in `API_NOTES.md`.
 
-#### A deeply nested core-settings or current-user answer overflows the stack again
-
-**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable, plus a glue scenario.** The closed entry "Deeply nested
-`custom_properties` could overflow the stack on Android" (2026-10-19) removed every deep copy of a server subtree,
-because nlohmann parses and destroys any depth iteratively but its copy constructor recurses once per level. It left
-only the copy of a settings row's `value`, which only a Dispatcharr admin can write. `GetReusableAnswer()`, added when
-the core settings and the current user were first read once at startup, deep-copies the whole parsed answer into its
-`ReusableJson` memo and copies it out again on reuse, so the copy is back for `FindCoreSettingsRow()` and the three
-`/api/accounts/users/me/` readers, and for any nesting, not just a value Dispatcharr can store. A server or a MITM on a
-plain-HTTP setup that answers either endpoint with `[[[[...]]]]` crashes Kodi on every connect until the addon is
-disabled. Reproduced in a scratch glue scenario with a hostile fake: depth 200,000 gave an AddressSanitizer
-stack-overflow in nlohmann's copy constructor for both endpoints, and a plain -O1 build crashed at depth 20,000 on a
-1 MiB stack (about 40 KB of body), while the same body on the channel and recording lists ran clean. The 2026-10-19
-regression tests do not reach `GetReusableAnswer()`. Fix: move the parsed answer into the `shared_ptr` and give callers
-the pointer or a const reference, and bound the depth at parse time in `ParseJsonResponseBody()` with nlohmann's parser
-callback, discarding only a too-deep subtree (so one deep value does not empty a whole list, the 2026-10-19 entry's
-objection to a cap), since the DVR settings PATCH still copies and dumps a row's value. Test with `RunOnSmallStack`.
-
 #### `recording_edl`'s scrub compares scan roots by path, so a bind mount of the recordings root under another name is walked
 
 **Opened 2026-11-29, from the review of the scrub's descriptor walk; LOW; pre-existing; unit-testable only in part.**
@@ -184,18 +166,6 @@ top-level folders there. Dot directories are still skipped at descent, so Dispat
 `.timeshift` stay safe. It needs an admin's own template to point there (a bind mount cannot be made by someone who
 only writes to the library). Fix: compare `(st_dev, st_ino)` of the opened root and of each of its ancestors with
 `/data/recordings`'s, and refuse a match.
-
-#### The response size caps bound the bytes read, not the memory the parse builds
-
-**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable.** `kMaxJsonResponseBytes` (128 MiB on 64-bit) and
-`kMaxXmlTvResponseBytes` (512 MiB) were sized against body size only. Measured in a scratch build: a 32 MiB JSON body of
-empty arrays parses to 548 MiB resident (17 times), and a 64 MiB guide of minimal entries peaks at 612 MiB (about 10
-times, pugixml's nodes plus a 352-byte `EpgEntry` each). At the caps that extrapolates to about 2.2 GiB and 4.8 GiB, more
-than many Kodi boxes have, repeatable at every refresh. `std::bad_alloc` is caught on both paths, but on 64-bit Linux and
-Android with overcommit the out-of-memory killer is likely to act first (not run). It needs the server or a MITM on a
-plain-HTTP setup to send the full bytes, since compressed answers are not accepted. Fix: cap what is built, not only
-what is read: stop the XMLTV loop at an entry count, and/or lower the 64-bit caps to a small multiple of the largest
-real answer measured; for JSON the depth callback above can also count elements.
 
 #### A Streamer-role account is reported as connected and shows an empty channel list with no explanation
 
