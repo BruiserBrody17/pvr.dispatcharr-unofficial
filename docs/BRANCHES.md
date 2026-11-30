@@ -97,7 +97,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`1e8f2c8`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`9f57404`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -328,6 +328,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `5e5f73b` | not ported: it is the port of `Omega`'s `c0a5047` ("Ported from Omega" above) | The 32-bit CoreELEC repository note |
 | `0befcac` | `f0e2030` (`git cherry-pick -x`; `OPEN_ITEMS.md` by hand with `Omega`'s own counts; fast-forwarded) | `SECURITY.md` and the plugin docs: the file server's port and the recordings library in scope, the plain-HTTP token, the plugins' saved values readable by Standard accounts |
 | `1e8f2c8` | `f6a1fd6` (`git cherry-pick -x`; `OPEN_ITEMS.md` and the doc-reference baseline by hand with `Omega`'s own counts; unit tests and the glue scenarios passed against Kodi 21's headers; fast-forwarded) | Dead and duplicated code removed after earlier changes |
+| `9f57404` | `7736ab4` (`git cherry-pick -x`; `CHANGELOG.md` and `OPEN_ITEMS.md` by hand with `Omega`'s own layout and counts; the plugin is byte-identical to `Piers`'s, so the live check made on it holds; fast-forwarded) | `recording_edl` 0.2.5: the scrub keeps out of the recordings root and `/data` under other names |
 
 ## Dependencies that differ by Kodi release
 
