@@ -5,6 +5,7 @@
 #include "CatchUpUtil.h"
 #include "CatchupSessionCache.h"
 #include "CatchupSessionRequest.h"
+#include "ChannelAccess.h"
 #include "ChannelParser.h"
 #include "CurlCallbacks.h"
 #include "DateTimeFormat.h"
@@ -907,11 +908,14 @@ bool DispatcharrClient::GetAccessToken(std::string& tokenOut, std::string& error
 }
 
 const json* DispatcharrClient::FetchList(const char* path, const std::string& what, json& responseOut,
-                                         std::string& error, std::initializer_list<const char*> keys)
+                                         std::string& error, std::initializer_list<const char*> keys,
+                                         long* httpStatusOut)
 {
+  if (httpStatusOut)
+    *httpStatusOut = 0;
   if (!EnsureAuthenticated(error))
     return nullptr;
-  if (!Request("GET", path, json(), responseOut, error))
+  if (!Request("GET", path, json(), responseOut, error, true, 1, httpStatusOut))
     return nullptr;
   // Django REST Framework's default pagination wraps results in {count, next, previous, results:[...]}; a bare array
   // is accepted too, for an endpoint with pagination disabled. A page with a non-null "next" fails loudly rather than
@@ -921,10 +925,10 @@ const json* DispatcharrClient::FetchList(const char* path, const std::string& wh
   return CheckedListResponse(responseOut, what, error, keys);
 }
 
-bool DispatcharrClient::GetChannels(std::vector<Channel>& out, std::string& error)
+bool DispatcharrClient::GetChannels(std::vector<Channel>& out, std::string& error, long* httpStatusOut)
 {
   json response;
-  const json* list = FetchList(kChannelsPath, "/api/channels/channels/", response, error);
+  const json* list = FetchList(kChannelsPath, "/api/channels/channels/", response, error, {"results"}, httpStatusOut);
   if (!list)
     return false;
 
@@ -2330,6 +2334,17 @@ bool DispatcharrClient::GetSupportedTimezones(std::vector<std::string>& timezone
     if (item.is_string())
       timezonesOut.push_back(item.get<std::string>());
   }
+  return true;
+}
+
+bool DispatcharrClient::IsCurrentUserStreamer(bool& streamerOut, std::string& error)
+{
+  if (!EnsureAuthenticated(error))
+    return false;
+  const auto answer = GetReusableAnswer(kCurrentUserPath, m_currentUserAnswer, error);
+  if (!answer)
+    return false;
+  streamerOut = dispatcharr::IsStreamerAccount(answer->value);
   return true;
 }
 

@@ -6,6 +6,60 @@
 
 ### Fixed
 
+#### A Streamer-role account is reported as connected and shows an empty channel list with no explanation
+
+**Opened 2026-11-29, from a live check of a disposable Streamer-role account against Dispatcharr 0.34.1; LOW; the
+classification is unit-testable, the user-facing result needs a live check.** On 0.34.1 a Streamer (`user_level` 0)
+logs in normally (`/api/accounts/token/` answers 200 with tokens), but every list the addon needs is refused: channels,
+channel groups and core settings need `IsStandardUser` (`apps/accounts/permissions.py`, `permission_classes_by_action`,
+level 1 or above) whichever credential is sent, and the recordings list answers 403 too; only `users/me`, `api-keys` and
+`version` answer. The addon reads the login as success, generates an API key for the account (it has none, and the
+Streamer may create one), tells Kodi the connection is connected, and logs `failed to load channels: Dispatcharr returned
+HTTP 403` (plus 403s for recordings, DVR padding, the system time zone and the catch-up switch) on every one-minute
+retry. Kodi shows no channels, no recordings and no notice, so the user cannot tell an unusable account from an empty
+server. Seen on the Kodi 21 build (0.13.5); `Piers` has the same path: `PVR_CONNECTION_STATE_ACCESS_DENIED` is reported
+only for a refused login or token refresh (`ReportForAuthFailure()`, `src/ConnectionReport.cpp`), never for a 403 on a
+data endpoint after a good login. Fix: treat a 403 on the channel list after a successful login (or `users/me`'s
+`user_level` 0, read at startup already for the admin check) as access denied, report `ACCESS_DENIED` to Kodi, queue
+one notification saying the account's role cannot read channels and to use a regular or admin account, and skip the API
+key generation for such an account. README's account paragraph says the same in user terms since this check.
+
+**Fixed 2026-11-30, as proposed.** A 403 on the channel list (`IsChannelListRefused()`, `ChannelAccess.h`) marks the
+account as unable to read channels: Kodi is told access is denied, and `ReportWhileChannelListRefused()` keeps it so
+over any later proof that the login works (an authenticated 2xx such as `users/me`, which a Streamer gets), until a
+channel list loads again, which tells Kodi it is connected. One notification per instance says why
+(`DescribeChannelListRefused()`), naming the Streamer role when `users/me` reports `user_level` below 1
+(`IsStreamerAccount()`); the decision itself rests on the 403, not on the level, so a server that lets level 0 read
+channels is not affected. The generic notice names the account's allowed networks too: `Authenticated` also checks a
+user's own `allowed_networks.UI`, which the login does not, so an account restricted to another network is refused the
+same way. While the list is refused the background thread keeps the one-minute retry (it fell back to ten minutes once
+channels had ever loaded, which kept "access denied" up that long after access came back). The constructor no longer
+looks up or generates an API key for a Streamer account that holds none; a stored key that belongs to another account
+is still replaced, and a recording open still obtains one on demand. A "connected" recorded on another thread just as
+the refusal is noted is followed by "access denied" again, so the latch cannot end on it. At startup Kodi is still told
+"connected" first, by the login, about 0.1 s before "access denied" (Kodi shows no notice for the first state).
+Tests: four Catch2 cases (`tests/test_channel_access.cpp`); the glue scenario `streamer_account` (in CI, about two
+minutes, with the fake refusing what 0.34.1 refuses a Streamer, `streamer=1`): on the old code Kodi stayed "connected"
+with no notice and the key was looked up at startup; with the fix Kodi is told denied about 0.1 s after start, one notice
+names the role, no key is looked up; through the next background cycle, with core settings now answering 200
+(`streamer_settings=1`, an authenticated success while the list is still refused) and a second refused channel load, no
+"connected" is reported and there is still one notice (with the masking in `OnConnectionObserved()` removed the
+scenario fails there, reporting `connected,denied,connected,denied`); and once the account is given a role that reads
+channels the next channel retry loads them and tells Kodi connected. Not run live again: the live check that found this
+was on Kodi 21 with a disposable Streamer account. Four of these follow from the branch's review: the retry interval,
+the networks wording, the key replacement and the re-check, and the scenario's masking check.
+
+Live on `Piers` (Kodi 22 RC2, Linux, that branch's CI build of `f5ae033`; the `Omega` port, the same change to the same
+code, was not run live on Kodi 21) against a real Dispatcharr 0.34.1, 2026-11-30, with a throwaway account created with the Streamer role and no API key (deleted afterwards). At startup the addon logged that
+it was not obtaining a key for a Streamer account, and the account still had none on the server; the channel list
+answered 403, the addon told Kodi access is denied 38 ms after the login's "connected", and Kodi's event log showed
+"Connection established" then "Access denied". The addon's error toast ("This Dispatcharr account has the Streamer
+role, which can't read the channel list. Use a Standard or Admin account ...") showed once, queued behind the existing
+notice that Server-side mode needs an admin account. The channel list was retried and refused once a minute with no
+further notice or report. After the account was raised to Standard from an admin account, the next retry loaded the
+channels and the addon told Kodi it was connected, 49 s after the change; Kodi's thumbnail loader then opened one of
+the recordings the account could now see, and that open generated the account's API key on demand, as designed.
+
 #### A 429 from Dispatcharr's failed-API-key limit ends a recording read, and a refused key can trip the limit
 
 **Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; the classification is unit-testable, the pacing

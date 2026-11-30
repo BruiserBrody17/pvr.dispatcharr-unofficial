@@ -115,6 +115,7 @@ docs/CLOSED_ITEMS.md|setting|escaped_exception_ctor
 docs/CLOSED_ITEMS.md|setting|m_instances
 docs/CLOSED_ITEMS.md|setting|m_lowspeedtime
 docs/CLOSED_ITEMS.md|setting|new_client_behind_seconds
+docs/CLOSED_ITEMS.md|setting|permission_classes_by_action
 docs/CLOSED_ITEMS.md|setting|redis_chunk_ttl
 docs/CLOSED_ITEMS.md|setting|system_settings
 docs/CLOSED_ITEMS.md|setting|timeshift_buffer
@@ -132,7 +133,6 @@ docs/OPEN_ITEMS.md|function|_ghost_timeout_for_client
 docs/OPEN_ITEMS.md|function|recordings_queryset_for_user
 docs/OPEN_ITEMS.md|setting|epg_default_days
 docs/OPEN_ITEMS.md|setting|epg_default_prev_days
-docs/OPEN_ITEMS.md|setting|permission_classes_by_action
 docs/PVR_HTS_COMPARISON.md|function|SendSubscribe
 docs/PVR_HTS_COMPARISON.md|function|SwitchToChannel
 docs/PVR_HTS_COMPARISON.md|function|profile_chain_work

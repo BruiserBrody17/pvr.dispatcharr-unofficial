@@ -3,6 +3,7 @@
 #include "AuthBackoff.h"
 #include "CatchupSessionRequest.h"
 #include "ConnectionReport.h"
+#include "ChannelAccess.h"
 #include "ChannelGroupFilter.h"
 #include "ChannelLineupChange.h"
 #include "ChannelNumber.h"
@@ -1080,21 +1081,35 @@ void PVRDispatcharr::Initialise()
     // persists and updates m_lastAppliedConfig.apiKey correctly either
     // way, since the two will differ regardless of whether keyBefore
     // started empty or stale.)
-    std::string keyBefore = m_client.GetApiKey();
-    std::string key;
-    if (m_client.ObtainApiKey(key, error))
+    // Not for a Streamer account that holds no key: it can read neither channels nor recordings (ChannelAccess.h), so
+    // a key would only be one more credential on the server, and generating one for an account that has none is a
+    // write. A recording open still obtains one on demand if the server ever lets such an account play one. A stored
+    // key that belongs to another account is still replaced, so it does not stay on disk after a switch of account.
+    bool streamer = false;
+    std::string roleError;
+    if (!m_client.HasApiKey() && m_client.IsCurrentUserStreamer(streamer, roleError) && streamer)
     {
-      PersistApiKeyIfChanged(keyBefore);
-      // PersistApiKeyIfChanged() stops at an unchanged key, and the key is unchanged whenever only the address's form
-      // changed (a hostname for an IP address on the same server): without this the stamps kept the old address, and
-      // every later start found the same mismatch and looked the key up again (docs/CLOSED_ITEMS.md, "The owner
-      // stamps are not rewritten when the address changes but the key does not").
-      WriteApiKeyOwnerStampsIfChanged();
-      m_apiKeyOwnershipVerified = true;
+      kodi::Log(ADDON_LOG_INFO, "pvr.dispatcharr-unofficial: the account has the Streamer role -- not obtaining an "
+                                "API key for it");
     }
     else
     {
-      kodi::Log(ADDON_LOG_ERROR, "pvr.dispatcharr-unofficial: failed to obtain an API key: %s", error.c_str());
+      std::string keyBefore = m_client.GetApiKey();
+      std::string key;
+      if (m_client.ObtainApiKey(key, error))
+      {
+        PersistApiKeyIfChanged(keyBefore);
+        // PersistApiKeyIfChanged() stops at an unchanged key, and the key is unchanged whenever only the address's form
+        // changed (a hostname for an IP address on the same server): without this the stamps kept the old address, and
+        // every later start found the same mismatch and looked the key up again (docs/CLOSED_ITEMS.md, "The owner
+        // stamps are not rewritten when the address changes but the key does not").
+        WriteApiKeyOwnerStampsIfChanged();
+        m_apiKeyOwnershipVerified = true;
+      }
+      else
+      {
+        kodi::Log(ADDON_LOG_ERROR, "pvr.dispatcharr-unofficial: failed to obtain an API key: %s", error.c_str());
+      }
     }
   }
 
@@ -1189,8 +1204,37 @@ void PVRDispatcharr::OnConnectionObserved(dispatcharr::ConnectionReport report)
   // TrackDetachedThread() would refuse the report anyway).
   if (m_shuttingDown)
     return;
+  report = dispatcharr::ReportWhileChannelListRefused(report, m_channelListRefused);
   if (m_connectionLatch.Observe(report))
     ScheduleConnectionReport();
+  // NoteChannelListRefused() on another thread may have set the flag, and recorded "access denied", between the read
+  // above and this Observe(): recording it again puts it back on top, since the latch keeps the newest.
+  if (report == dispatcharr::ConnectionReport::kConnected && m_channelListRefused &&
+      m_connectionLatch.Observe(dispatcharr::ConnectionReport::kAccessDenied))
+    ScheduleConnectionReport();
+}
+
+void PVRDispatcharr::NoteChannelListRefused()
+{
+  if (!m_channelListRefused.exchange(true))
+  {
+    bool streamer = false;
+    std::string roleError;
+    m_client.IsCurrentUserStreamer(streamer, roleError);
+    kodi::Log(ADDON_LOG_WARNING,
+              "pvr.dispatcharr-unofficial: Dispatcharr refused this account the channel list (HTTP 403)%s -- telling "
+              "Kodi access is denied",
+              streamer ? ": the account has the Streamer role, which can't read channels" : "");
+    if (!m_channelListRefusalNotified.exchange(true))
+      kodi::QueueNotification(QUEUE_ERROR, "", dispatcharr::DescribeChannelListRefused(streamer));
+  }
+  OnConnectionObserved(dispatcharr::ConnectionReport::kAccessDenied);
+}
+
+void PVRDispatcharr::NoteChannelListReadable()
+{
+  if (m_channelListRefused.exchange(false))
+    OnConnectionObserved(dispatcharr::ConnectionReport::kConnected);
 }
 
 void PVRDispatcharr::ScheduleConnectionReport()
@@ -2082,9 +2126,12 @@ void PVRDispatcharr::StartChannelEpgRefreshThread()
                   int waitMinutes = kChannelEpgRefreshCheckMinutes;
                   {
                     std::lock_guard<std::mutex> dataLock(m_dataMutex);
-                    // A guide fetch scheduled by a channel renumbering is due in minutes, not hours.
+                    // A guide fetch scheduled by a channel renumbering is due in minutes, not hours. So is the next
+                    // channel load while the list is refused (ChannelAccess.h): Kodi is told "access denied" until one
+                    // succeeds, and once channels had ever loaded the long wait kept that up to ten minutes after the
+                    // account got its access back.
                     if (dispatcharr::ShouldUseShortChannelEpgRefreshWait(m_channelsLoadedAt, m_epgLoadedAt) ||
-                        dispatcharr::IsGuideRefetchPending(m_epgRefetchDueAt))
+                        dispatcharr::IsGuideRefetchPending(m_epgRefetchDueAt) || m_channelListRefused)
                       waitMinutes = kChannelEpgFailureRetryMinutes;
                   }
                   std::unique_lock<std::mutex> lock(m_channelEpgRefreshMutex);
@@ -2645,10 +2692,13 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
   std::vector<Channel> channels;
   std::vector<ChannelGroup> groups;
   std::string error;
-  bool ok = m_client.GetChannels(channels, error);
+  long channelsStatus = 0;
+  bool ok = m_client.GetChannels(channels, error, &channelsStatus);
   if (!ok)
   {
     kodi::Log(ADDON_LOG_ERROR, "pvr.dispatcharr-unofficial: failed to load channels: %s", error.c_str());
+    if (dispatcharr::IsChannelListRefused(channelsStatus))
+      NoteChannelListRefused();
     // A fresh timestamp here, not the entry-time `now` above (fixed
     // 2026-09-27, a 46th-pass audit, fixing a real, confirmed bug found
     // via a project-wide review, not itself independently reproduced):
@@ -2667,6 +2717,8 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
     m_channelsLastFailedAt = std::chrono::steady_clock::now();
     return false;
   }
+
+  NoteChannelListReadable();
 
   // Groups are best-effort: a channel list is still useful without them.
   // A *failed* fetch must not wipe out the previously-known-good groups
