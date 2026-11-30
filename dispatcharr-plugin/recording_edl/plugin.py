@@ -483,7 +483,7 @@ def _prune_empty_directories(root, logger):
         if logger:
             logger.info("recording_edl: removed empty directory %s", path)
 
-    _walk_scan_root(root, errors, leave=leave, report_unlistable=True)
+    _walk_scan_root(root, errors, leave=leave, report_unlistable=True, logger=logger)
     return removed, errors
 
 
@@ -557,15 +557,40 @@ def _list_scan_dir(fd: int, path: Path):
     return listing
 
 
-def _walk_scan_root(root: Path, errors, visit=None, leave=None, report_unlistable=False):
+def _recordings_root_alias_refusal(fd: int, identities):
+    """Why the walk must not enter the directory open as `fd`: it is the recordings root or one of the folders above it
+    (`identities`, from _recordings_root_identities()) under another name, or it cannot be told apart from them. None
+    otherwise."""
+    recordings_root, ancestors = identities
+    if recordings_root is None:
+        return None
+    try:
+        st = os.fstat(fd)
+    except OSError as exc:
+        return f"could not be compared with the recordings root ({exc})"
+    identity = (st.st_dev, st.st_ino)
+    if identity == recordings_root:
+        return _ALIAS_OF_RECORDINGS_ROOT
+    if identity in ancestors:
+        return _ALIAS_OF_RECORDINGS_ROOT_ANCESTOR
+    return None
+
+
+def _walk_scan_root(root: Path, errors, visit=None, leave=None, report_unlistable=False, logger=None):
     """Walks `root` and every real directory under it whose name does not start with "." (_is_under_dotted_dir's rule,
     applied at descent so a staging directory is not even listed), depth-first through descriptors
     (_SCAN_DIR_OPEN_FLAGS). `visit(fd, path, file_names)` is called for each directory as soon as it is listed;
     `leave(parent_fd, name, fd, path)` after everything under it, for every directory but `root`. `root` must be
     absolute; one that does not exist is skipped silently, as is one that is not a directory. A directory that cannot
     be opened or listed is skipped, with an error in `errors` only when `report_unlistable` (the scrub's own pass
-    skipped those silently, as rglob did; the empty-directory pass reported them), as is one past the depth cap.
-    True when `root` was opened and walked."""
+    skipped those silently, as rglob did; the empty-directory pass reported them), as is one past the depth cap and
+    the recordings root or a folder above it met under another name (also logged, when `report_unlistable`, as it is
+    reported on every scrub until the template changes). True when `root` was opened and walked."""
+    # A root above the recordings root under another name (an absolute template at /mnt/nas, /data/recordings a bind
+    # mount of /mnt/nas/recordings) passes _real_scan_root(), which sees only the root's own path: the recordings
+    # root is skipped where the walk meets it, as _resolve_scan_root() keeps the scrub out of it by name. So is /data
+    # under another name, which holds Postgres's /data/db beside the recordings in the all-in-one image.
+    identities = _recordings_root_identities()
     try:
         root_fd = _open_dir_nofollow(root)
     except FileNotFoundError:
@@ -615,7 +640,12 @@ def _walk_scan_root(root: Path, errors, visit=None, leave=None, report_unlistabl
                         errors.append(f"{child_path}: {exc}")
                     continue
                 try:
-                    child_pending = enter(child_fd, child_path)
+                    refusal = _recordings_root_alias_refusal(child_fd, identities)
+                    if refusal and report_unlistable:
+                        errors.append(f"{child_path}: {refusal}; not scanned")
+                        if logger:
+                            logger.warning("recording_edl: %s: %s; not scanned", child_path, refusal)
+                    child_pending = None if refusal else enter(child_fd, child_path)
                 except BaseException:
                     os.close(child_fd)
                     raise
@@ -636,6 +666,57 @@ def _walk_scan_root(root: Path, errors, visit=None, leave=None, report_unlistabl
     return True
 
 
+_ALIAS_OF_RECORDINGS_ROOT = "the recordings root under another name (a bind mount or a second mount of it)"
+_ALIAS_OF_RECORDINGS_ROOT_ANCESTOR = "a folder holding the recordings root, such as /data, under another name"
+
+
+def _recordings_root_identities():
+    """((st_dev, st_ino) of the recordings root, the set of those of every folder above it under either its own name
+    or its real one), or (None, empty) when the recordings root cannot be read. A bind mount is the same directory
+    under another name, which no comparison of path text can see. A second mount of a network share is the same
+    directory only when the kernel gives both mounts one superblock: CIFS with different prefix paths, NFS with
+    `nosharecache` and a FUSE pool over the same disks are not, and are not caught here."""
+    try:
+        st = os.stat(_RECORDINGS_ROOT)
+    except OSError:
+        return None, frozenset()
+    ancestors = set()
+    for name in {_RECORDINGS_ROOT, Path(os.path.realpath(_RECORDINGS_ROOT))}:
+        for parent in name.parents:
+            try:
+                parent_st = os.stat(parent)
+            except OSError:
+                continue
+            ancestors.add((parent_st.st_dev, parent_st.st_ino))
+    return (st.st_dev, st.st_ino), frozenset(ancestors)
+
+
+def _recordings_root_alias_reason(real: Path):
+    """Why the symlink-free absolute `real` must not be scanned because it is the recordings root or a folder above it
+    under another name, or lies in a dot-prefixed directory of the recordings root reached under another name (the
+    refusals _real_scan_root() makes by path text), or None. A root below the recordings root under another name is
+    scanned like one below /data/recordings."""
+    recordings_root, ancestors = _recordings_root_identities()
+    if recordings_root is None:
+        return None
+    for candidate in (real, *real.parents):
+        try:
+            st = os.stat(candidate)
+        except OSError:
+            continue
+        identity = (st.st_dev, st.st_ino)
+        if candidate == real and identity in ancestors:
+            return _ALIAS_OF_RECORDINGS_ROOT_ANCESTOR
+        if identity != recordings_root:
+            continue
+        if candidate == real:
+            return _ALIAS_OF_RECORDINGS_ROOT
+        if _is_under_dotted_dir(real, candidate):
+            return "inside a dot-prefixed directory of the recordings root, reached under another name"
+        return None
+    return None
+
+
 def _real_scan_root(root: Path, errors, logger):
     """`root` itself, or None after an error (and a warning) when it is reached through a symbolic link anywhere along
     its path, or resolves to the recordings root, one of its ancestors or a dot-prefixed directory under it.
@@ -644,7 +725,10 @@ def _real_scan_root(root: Path, errors, logger):
     remove as Dispatcharr's user, which owns them in the all-in-one image) by anyone who can write to the library was
     walked (2026-11-28 security audit). Any link is refused, not only links to those places: telling a link the admin
     made from one swapped in is not possible from here, and the template can name the real folder instead. The walk
-    then opens the root with O_NOFOLLOW at every component, so a link swapped in after this check is refused there."""
+    then opens the root with O_NOFOLLOW at every component, so a link swapped in after this check is refused there.
+    For a recordings root (or /data) also mounted somewhere else, the root, the folders above it and its dot
+    directories are refused by directory identity too (_recordings_root_alias_reason()), and a root above them under
+    that other name is walked around them (_walk_scan_root())."""
     try:
         real = Path(os.path.realpath(root))
     except (OSError, ValueError) as exc:
@@ -662,7 +746,9 @@ def _real_scan_root(root: Path, errors, logger):
     elif any(r in real.parents and _is_under_dotted_dir(real, r) for r in recordings_roots):
         reason = "inside a dot-prefixed directory"
     else:
-        return real
+        reason = _recordings_root_alias_reason(real)
+        if reason is None:
+            return real
     message = f"{root}: {reason}; not scanned"
     errors.append(message)
     if logger:
@@ -1001,7 +1087,7 @@ def _delete_orphaned_dvr_hls_dirs(logger):
 
 class Plugin:
     name = "Recording EDL"
-    version = "0.2.4"
+    version = "0.2.5"
     description = (
         "Exposes a completed recording's comskip .edl (commercial break "
         "markers) over the plugin run/ API, for clients with no direct "

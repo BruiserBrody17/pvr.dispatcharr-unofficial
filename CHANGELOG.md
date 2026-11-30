@@ -30,6 +30,18 @@ compare against.
 - An account deleted on the server and created again under the same name now logs back in. Before, the addon kept
   retrying its old session until Kodi was restarted.
 
+## `recording_edl` [0.2.5] - Unreleased
+
+Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
+
+### Fixed
+
+- "Scrub Orphaned EDL/Logo Files" no longer scrubs `/data/recordings`, or `/data` around it, when the folder is also
+  mounted somewhere else (a bind mount) and a DVR path template points there under that other name. A template folder
+  that is the recordings folder, a folder above it or one of its dot-prefixed folders is skipped with an error. One
+  further up is scrubbed without going into them, and the scrub reports and logs that it skipped them each time it
+  runs. A network share mounted twice is caught only when the system reports both mounts as the same folder.
+
 ## [0.13.6] - 2026-11-29
 
 For Kodi 21; Kodi 22 users want `0.14.6` (tag `0.14.6-Piers`), which has the same changes and one Kodi 22 crash fix.

@@ -1606,6 +1606,125 @@ def test_scrub_refuses_a_root_above_the_recordings_roots_real_folder(tmp_path, m
     assert (nas / "recordings" / "stray.edl").exists() and (nas / "recordings" / "EmptyTop").is_dir()
 
 
+def _bind_mounted_recordings(tmp_path, monkeypatch, nas_is_data=False):
+    """/data/recordings and mnt/nas/recordings as one directory under two names, as a bind mount makes them: a test
+    cannot mount, so the recordings root's identity is mnt/nas/recordings' while _RECORDINGS_ROOT keeps its own name.
+    With `nas_is_data`, mnt/nas is /data under another name as well, with a stand-in for Postgres's directory beside
+    the recordings. Returns mnt/nas, with Dispatcharr's own dot directories, an orphan and an empty folder in its
+    recordings."""
+    nas = tmp_path / "mnt" / "nas"
+    recordings = nas / "recordings"
+    (recordings / ".timeshift" / "buffer" / "empty").mkdir(parents=True)
+    (recordings / "EmptyTop").mkdir()
+    (recordings / "stray.edl").write_text("x")
+    (tmp_path / "data" / "recordings").mkdir(parents=True)
+    monkeypatch.setattr(recording_edl_plugin, "_RECORDINGS_ROOT", tmp_path / "data" / "recordings")
+    st = os.stat(recordings)
+    ancestors = set()
+    if nas_is_data:
+        (nas / "db" / "pg_notify").mkdir(parents=True)
+        (nas / "db" / "PG_VERSION").write_text("16")
+        nas_st = os.stat(nas)
+        ancestors.add((nas_st.st_dev, nas_st.st_ino))
+    monkeypatch.setattr(
+        recording_edl_plugin, "_recordings_root_identities", lambda: ((st.st_dev, st.st_ino), frozenset(ancestors))
+    )
+    return nas
+
+
+def _bind_mounted_recordings_untouched(nas):
+    recordings = nas / "recordings"
+    return (
+        (recordings / ".timeshift" / "buffer" / "empty").is_dir()
+        and (recordings / "EmptyTop").is_dir()
+        and (recordings / "stray.edl").exists()
+    )
+
+
+@pytest.mark.parametrize(
+    "root_under_nas, nas_is_data, reason",
+    [
+        ("recordings", False, "the recordings root under another name"),
+        ("recordings/.timeshift", False, "dot-prefixed directory"),
+        ("", True, "a folder holding the recordings root"),
+    ],
+    ids=["recordings-root", "dot-directory", "data-folder"],
+)
+def test_scrub_refuses_the_recordings_root_reached_under_another_name(
+    tmp_path, monkeypatch, root_under_nas, nas_is_data, reason
+):
+    # An absolute template under a bind mount's other name: no symlink anywhere and no path text matching
+    # /data/recordings or /data, so only the directory's identity shows what it is (2026-11-29 review).
+    nas = _bind_mounted_recordings(tmp_path, monkeypatch, nas_is_data=nas_is_data)
+    root = nas / root_under_nas if root_under_nas else nas
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [root])
+    logger = _CollectingLogger()
+
+    removed_files, removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=logger)
+
+    assert removed_files == [] and removed_dirs == []
+    assert len(errors) == 1 and reason in errors[0] and "not scanned" in errors[0]
+    assert any("not scanned" in m for m in logger.warnings)
+    assert _bind_mounted_recordings_untouched(nas)
+    assert (nas / "db" / "pg_notify").is_dir() or not nas_is_data
+
+
+@pytest.mark.parametrize("nas_is_data", [False, True], ids=["above-recordings", "above-data"])
+def test_scrub_walks_around_the_recordings_root_under_another_name(tmp_path, monkeypatch, nas_is_data):
+    # A template rooted above the other name is a library of the admin's own: it is scrubbed, but the recordings root
+    # (or /data, and Postgres's directory in it) is not walked under that name, so its empty folders are not removed.
+    nas = _bind_mounted_recordings(tmp_path, monkeypatch, nas_is_data=nas_is_data)
+    library = nas.parent if nas_is_data else nas
+    (library / "Movies" / "Gone").mkdir(parents=True)
+    (library / "Movies" / "orphan.edl").write_text("x")
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [library])
+    logger = _CollectingLogger()
+
+    removed_files, removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=logger)
+
+    assert removed_files == [str(library / "Movies" / "orphan.edl")]
+    assert sorted(removed_dirs) == [str(library / "Movies"), str(library / "Movies" / "Gone")]
+    skipped = nas if nas_is_data else nas / "recordings"
+    assert len(errors) == 1 and errors[0].startswith(f"{skipped}: ") and errors[0].endswith("; not scanned")
+    assert logger.warnings == [f"recording_edl: {errors[0]}"]
+    assert _bind_mounted_recordings_untouched(nas)
+    assert (nas / "db" / "pg_notify").is_dir() or not nas_is_data
+
+
+def test_scrub_walks_a_library_inside_the_recordings_root_under_another_name(tmp_path, monkeypatch):
+    # Below the recordings root is where a template's library belongs, whatever name reaches it.
+    nas = _bind_mounted_recordings(tmp_path, monkeypatch, nas_is_data=True)
+    (nas / "recordings" / "TV_Shows" / "Show").mkdir(parents=True)
+    (nas / "recordings" / "TV_Shows" / "Show" / "gone.edl").write_text("x")
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [nas / "recordings" / "TV_Shows"])
+
+    removed_files, removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert errors == []
+    assert removed_files == [str(nas / "recordings" / "TV_Shows" / "Show" / "gone.edl")]
+    assert removed_dirs == [str(nas / "recordings" / "TV_Shows" / "Show")]
+    assert _bind_mounted_recordings_untouched(nas)
+
+
+def test_recordings_root_identities_cover_every_folder_above_both_names(tmp_path, monkeypatch):
+    # With /data/recordings a link, the folders above its real target hold it too.
+    (tmp_path / "real" / "recordings").mkdir(parents=True)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data" / "recordings").symlink_to(tmp_path / "real" / "recordings")
+    monkeypatch.setattr(recording_edl_plugin, "_RECORDINGS_ROOT", tmp_path / "data" / "recordings")
+
+    def ident(p):
+        st = os.stat(p)
+        return (st.st_dev, st.st_ino)
+
+    root, ancestors = recording_edl_plugin._recordings_root_identities()
+    assert root == ident(tmp_path / "real" / "recordings")
+    assert {ident(tmp_path / "data"), ident(tmp_path / "real"), ident(tmp_path), ident("/")} <= ancestors
+    assert root not in ancestors
+    monkeypatch.setattr(recording_edl_plugin, "_RECORDINGS_ROOT", tmp_path / "missing")
+    assert recording_edl_plugin._recordings_root_identities() == (None, frozenset())
+
+
 def test_walk_reports_a_link_swapped_into_an_ancestor_after_the_check(tmp_path):
     # O_PATH | O_NOFOLLOW on the link fails with ENOTDIR, which had read as "the root is missing": nothing was walked,
     # but nothing said so either.

@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**28 open, 497 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**27 open, 498 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -34,7 +34,6 @@ confirmed. The open ones came from:
 - One from the 2026-11-29 documentation sweep, not a documentation finding (those were all fixed the same day): a lock
   in `timeshift_buffer` that its follow-up on Dispatcharr 0.34's workers found held across file reads. The tooling
   hazard a reviewer ran into (`gen_unicode_tables.py` rewriting on any argument) was fixed on 2026-11-29.
-- One from the 2026-11-29 review of the `recording_edl` scrub's descriptor walk: a bind mount of the recordings root.
 - One from the 2026-11-29 review and live check of `Piers`'s settings re-delivery destroy fix: the half second a
   destroy waits before its abort reaches a request in flight.
 
@@ -59,7 +58,7 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 2 |
-| Open: Fix known, not yet done | 1 |
+| Open: Fix known, not yet done | 0 |
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 1 |
 | Open: Release, CI and manual testing | 2 |
@@ -67,7 +66,7 @@ area, 68 findings, all LOW or MEDIUM, fixed the same day), apart from the two no
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 12 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 441 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 442 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -138,16 +137,7 @@ own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparin
 
 ### Fix known, not yet done
 
-#### `recording_edl`'s scrub compares scan roots by path, so a bind mount of the recordings root under another name is walked
-
-**Opened 2026-11-29, from the review of the scrub's descriptor walk; LOW; pre-existing; unit-testable only in part.**
-`_real_scan_root()` and `_resolve_scan_root()` compare path text (after `realpath()` since 2026-11-29), never the
-directory itself. An absolute DVR template under, say, `/mnt/nas/...` where `/data/recordings` is a bind mount of
-`/mnt/nas/recordings` walks the recordings root under another name: the empty-directory pass can remove empty
-top-level folders there. Dot directories are still skipped at descent, so Dispatcharr's own `.dvr_*_hls` and
-`.timeshift` stay safe. It needs an admin's own template to point there (a bind mount cannot be made by someone who
-only writes to the library). Fix: compare `(st_dev, st_ino)` of the opened root and of each of its ancestors with
-`/data/recordings`'s, and refuse a match.
+None open.
 
 ### Architectural / concurrency
 

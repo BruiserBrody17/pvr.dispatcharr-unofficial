@@ -6,6 +6,51 @@
 
 ### Fixed
 
+#### `recording_edl`'s scrub compares scan roots by path, so a bind mount of the recordings root under another name is walked
+
+**Opened 2026-11-29, from the review of the scrub's descriptor walk; LOW; pre-existing; unit-testable only in part.**
+`_real_scan_root()` and `_resolve_scan_root()` compare path text (after `realpath()` since 2026-11-29), never the
+directory itself. An absolute DVR template under, say, `/mnt/nas/...` where `/data/recordings` is a bind mount of
+`/mnt/nas/recordings` walks the recordings root under another name: the empty-directory pass can remove empty
+top-level folders there. Dot directories are still skipped at descent, so Dispatcharr's own `.dvr_*_hls` and
+`.timeshift` stay safe. It needs an admin's own template to point there (a bind mount cannot be made by someone who
+only writes to the library). Fix: compare `(st_dev, st_ino)` of the opened root and of each of its ancestors with
+`/data/recordings`'s, and refuse a match.
+
+**Fixed 2026-11-30 in `recording_edl` 0.2.5 (unreleased), by directory identity as proposed, and for `/data` as
+well.** `_recordings_root_identities()` gives the recordings root's `(st_dev, st_ino)` and those of every folder above
+it under its own name and its real one. `_real_scan_root()` compares the root and each of its ancestors with them
+(`_recordings_root_alias_reason()`): a root that is the recordings root or a folder above it under another name is
+refused, and so is one under a dot-prefixed directory of the recordings root, while a root below it otherwise is
+scrubbed as one below `/data/recordings` is. A root *above* the other name (an absolute template at `/mnt/nas`, the bind
+mount at `/mnt/nas/recordings`) cannot be seen from the root's own path, so `_walk_scan_root()` compares every
+directory it opens with the same set (`fstat()` on the descriptor it already holds, `_recordings_root_alias_refusal()`)
+and does not enter a match, with one error from the empty-directory pass, logged as a warning too, since it comes back
+on every scrub; the rest of that library is scrubbed. The branch's review (an Opus reviewer) found that comparing with
+the recordings root alone left `/data` under a second name walked, `/data/db` included (confirmed in a scratch copy:
+the scrub removed a stand-in `pg_notify`), which is why the folders above it are in the set. It also noted that a
+network share mounted twice is the same directory only when the kernel gives both mounts one superblock; CIFS with
+different prefix paths, NFS with `nosharecache` and a FUSE pool are not, and are not caught (from the kernel's
+behaviour as known, not tried here). Tests in `tests/test_recording_edl.py` stand in for the mount by giving the
+recordings root, and optionally `/data`, the identity of other directories (a test cannot mount); they fail with the
+checks switched off (`TEST_COVERAGE.md` has the list). **Confirmed live 2026-11-30** on a throwaway Dispatcharr 0.34.1
+all-in-one container with real bind mounts (no symlinks): `/data` a host folder, also bound non-recursively at
+`/mnt/alt/data`; `/data/recordings` also bound at `/mnt/nas/recordings`; Postgres on its own volume at `/data/db`, so
+`/mnt/alt/data/db` was only its empty mountpoint; `stat` gave one device and inode for each pair. Fixtures in each run:
+a stray `.edl`, an empty top folder and `.timeshift` in the recordings root, a show folder with an orphan and a
+recording with its own sidecar, an orphan and empty folder in each outside library, and an empty stand-in `pg_notify`
+under `/data`. The scrub was run through `run/` with the DVR templates set over the API, each plugin loaded by every
+worker (container restarted after the import, `plugin.py` md5-checked). The control, 0.2.4 as on `Piers`: a template at
+`/mnt/nas` removed the recordings root's stray `.edl` and empty top folder through the other name, and one at
+`/mnt/alt` removed 14 empty folders across `/data` (`backups`, `cache`, `logos`, `m3us`, `plugins/_data`, the stand-in
+`pg_notify`, ...) and tried `db` (busy only because it was mounted elsewhere). This branch: `/mnt/nas` scrubbed its own
+orphan and empty folders and skipped the recordings root with one error and one warning in the plugin log;
+`/mnt/nas/recordings`, its `.timeshift` and `/mnt/alt/data` as roots were refused, nothing touched;
+`/mnt/nas/recordings/TV_Shows` scrubbed its orphan and kept the recording's own sidecar; `/mnt/alt` scrubbed its library
+and skipped `/mnt/alt/data` with one error and one warning, leaving all of `/data` in place. A share mounted twice was
+not tried.
+
+
 #### Dead and duplicated code left after earlier changes
 
 **Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; dead code, each checked with a grep of

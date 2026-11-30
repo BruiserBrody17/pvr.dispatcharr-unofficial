@@ -232,6 +232,19 @@ name could appear in between and lose its fresh EDL. Each directory's
 orphans are now removed as soon as it is listed. `docs/CLOSED_ITEMS.md`
 has both entries.
 
+**The recordings root under another name, 2026-11-30.** Both refusals
+still compared path text, the real path's included, and a bind mount
+(or a share mounted twice) is one directory under two names with no
+symlink to resolve. An absolute template under the other name walked the
+recordings root's top level, and one under a second name for `/data`
+walked Postgres's `/data/db` beside it. The root and its ancestors are now
+compared by `(st_dev, st_ino)` with the recordings root and every folder
+above it, and the walk does not enter any of those, so a library above
+the other name is scrubbed around them. This sees a bind mount, but a
+network share mounted twice only when the kernel gives both mounts one
+superblock (not CIFS with different prefix paths, NFS with
+`nosharecache`, or a FUSE pool over the same disks).
+
 ## `.dvr_*_hls` staging directories: diagnose first, delete only what's provably safe
 
 Deliberately kept out of `scrub_orphaned_sidecars` -- much higher stakes
