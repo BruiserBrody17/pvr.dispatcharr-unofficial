@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**31 open, 502 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**31 open, 503 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -20,10 +20,11 @@ confirmed. The open ones came from:
 - Twelve from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
   addon or plugins), all proposals; its two missing drift guards were added, and the glue harness driver's unlocked
   read closed, on 2026-11-29.
-- Two from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
+- One from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
   every finding checked against the code before it was filed, all LOW); its three tooling findings (the glue CI
   script's verdict, the release gate's Kodi and resources check, the CI skip's pull-request check), its four plugin
-  findings, its four untested helper behaviours and its settings write during a destroy were fixed on 2026-11-29.
+  findings, its four untested helper behaviours, its settings write during a destroy and its failed-API-key limit
+  finding were fixed on 2026-11-29 and 2026-11-30.
 - Four from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
   0.34.1's source, every finding checked against the code before it was filed, all LOW); its plain-HTTP repository
   URLs were refused, and its two `recording_edl` findings, the guide icon's scheme, the clear-text API key, the stack
@@ -33,6 +34,8 @@ confirmed. The open ones came from:
   hazard a reviewer ran into (`gen_unicode_tables.py` rewriting on any argument) was fixed on 2026-11-29.
 - One from the 2026-11-29 live check of a Streamer-role account: the addon reports it connected and shows nothing.
 - One from the 2026-11-29 review of the `recording_edl` scrub's descriptor walk: a bind mount of the recordings root.
+- One from the 2026-11-30 live check of the failed-API-key limit fix: a deleted account's token refresh answered with
+  500, which keeps a recreated account from logging in.
 - One from the 2026-11-29 review and live check of the settings re-delivery's destroy fix: the half second a destroy
   waits before its abort reaches a request in flight.
 
@@ -63,7 +66,7 @@ two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding'
 | Open: Known gaps, deliberately deferred | 2 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 13 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 445 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 446 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 47 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -130,7 +133,7 @@ entry "Kodi 22: the first attempt to play a channel nobody is watching failed in
 0.33; the fake is stricter than the server here, so no scenario passes that would fail live. Also, `API_NOTES.md` has
 sections for 0.32.0 and 0.33.0 but none for 0.34, though the README says the addon is verified against 0.34.1. To do:
 capture a cold first play on Kodi 22 against 0.34.1, then correct the comment and the fake (HEAD 200 `video/mp2t`), and
-add a 0.34 section to `API_NOTES.md`. Material for that section, read in 0.34.1's source during the 2026-11-29
+move the rest of this material into `API_NOTES.md`'s 0.34.1 section (started 2026-11-30 with the failed-key limit). Material for that section, read in 0.34.1's source during the 2026-11-29
 documentation sweep: list and retrieve on channels, channel groups and core settings need `IsStandardUser`
 (`user_level >= 1`, `apps/accounts/permissions.py`), so a Streamer account gets nothing with any credential; the XMLTV
 export's past-days cap and defaults are a server policy (`epg_settings.epg_history_max_days`, `epg_default_prev_days`,
@@ -138,29 +141,9 @@ export's past-days cap and defaults are a server policy (`epg_settings.epg_histo
 `dispatcharr/consumers.py`) from non-admins, none of them the recording or refresh events the addon follows;
 recordings list and retrieve need `IsDVRViewer` and are scoped to the channels the user may reach
 (`recordings_queryset_for_user()`, `apps/channels/dvr_access.py`); `/swagger/` is a permanent redirect to
-`/api/swagger/`; and, from the other 2026-11-28 entries, HEAD 200 on the live proxy, the `api_key_auth` failed-key
-throttle, and plugin actions running as Celery tasks with a 500 for a plugin's own error.
+`/api/swagger/`; and, from the other 2026-11-28 entries, HEAD 200 on the live proxy and plugin actions running as Celery tasks with a 500 for a plugin's own error.
 
 ### Fix known, not yet done
-
-#### A 429 from Dispatcharr's failed-API-key limit ends a recording read, and a refused key can trip the limit
-
-**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; the classification is unit-testable, the pacing
-needs a glue scenario.** Since 0.33.0 Dispatcharr counts each refused `X-API-Key` against the client IP
-(`apps/accounts/authentication.py` and `throttling.py`, `api_key_auth` at 10/minute, read in the 0.34.1 source). Once
-ten are on record within a minute, every request from that IP that carries an `X-API-Key` answers 429 until the window
-clears, a valid key included, since the limit is checked before the key is looked up; the failure that trips the limit
-writes one `login_failed` system event and an admin notice. The addon does not know about it. (a) `IsTransientReadFailure()` does not count 429, and
-`ClassifyRecordingReadResponse()`/`ClassifyInProgressSegmentResponse()` class it as permanent, so a recording or
-in-progress read from an affected IP ends with "This recording can't be read from Dispatcharr any more" after about 3 s,
-though the limit lifts within a minute. (b) When the stored key is refused and `ObtainApiKey()` cannot recover it
-because the account's login is refused too (the account deactivated, or the password and key changed together), each
-read sends the stale key once, gets 401 and answers -1, and Kodi retries at once (about 7.8 a second, measured live
-earlier): ten failures in under 2 s, locking out every API-key client behind the same source IP, such as other Kodi
-boxes behind one router. A scratch glue scenario sent 74 refused requests in 3 s; the lockout itself is from the source,
-since the glue fake does not implement the limit. Fix: treat 429 on the `X-API-Key` paths as transient within the
-existing in-call budget; after a 401 whose key recovery failed, do not send the same key again for a short cooldown;
-record the limit in `API_NOTES.md`.
 
 #### `recording_edl`'s scrub compares scan roots by path, so a bind mount of the recordings root under another name is walked
 
@@ -190,6 +173,22 @@ data endpoint after a good login. Fix: treat a 403 on the channel list after a s
 `user_level` 0, read at startup already for the admin check) as access denied, report `ACCESS_DENIED` to Kodi, queue
 one notification saying the account's role cannot read channels and to use a regular or admin account, and skip the API
 key generation for such an account. README's account paragraph says the same in user terms since this check.
+
+#### A token refresh answered with 500 for a deleted account is retried as an outage, so a recreated account is never logged in again
+
+**Opened 2026-11-30, from the live check of the failed-API-key limit fix (`CLOSED_ITEMS.md`, "A 429 from Dispatcharr's
+failed-API-key limit ends a recording read, and a refused key can trip the limit"); LOW; pre-existing; the
+classification is unit-testable, the rest is glue.** Confirmed against a real Dispatcharr 0.34.1 with a throwaway
+account: once the account is deleted, its access token answers 401 on the API, but `POST /api/accounts/token/refresh/`
+with its refresh token answers an HTML 500, not the 401 a dead refresh token gets. The addon's 401 handling refreshes
+first, and `ClassifyRefreshTokenFailure()` (`AuthBackoff.h`) counts a 5xx as an outage (`kTransient`): the short
+cooldown, then the next refresh, never a full login. So an account deleted and recreated with the same name and
+password (an admin cleaning up users, or a server restored from an older backup) never gets logged in again: live, the
+addon kept refreshing every few seconds with the old token, and every lookup of the account's key failed, until the
+refresh token's lifetime (a day by default) or a Kodi restart. The released code behaves the same. Fix: when the
+refresh that answered 5xx was made because the same server had just answered a 401 (it is reachable, so this is not an
+outage), fall back to one full login, and keep `kTransient` for a refresh that is the first sign of trouble; and worth
+reporting to Dispatcharr (`TokenRefreshView` should answer 401 when the token's user is gone).
 
 ### Architectural / concurrency
 

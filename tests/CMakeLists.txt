@@ -120,6 +120,7 @@ add_executable(pvr_dispatcharr_tests
   test_channel_renumbering.cpp
   test_channel_lineup_change.cpp
   test_api_key_recovery.cpp
+  test_api_key_refusal.cpp
   test_in_progress_segment_cache.cpp
   test_recorded_stream_registry.cpp
   test_stream_warm_up.cpp

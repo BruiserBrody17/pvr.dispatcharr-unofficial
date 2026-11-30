@@ -15,6 +15,7 @@
 // truncated-page guard in FetchList() is defence in depth.
 
 #include "ApiKeyRecovery.h"
+#include "ApiKeyRefusal.h"
 #include "CatchUpUtil.h"
 #include "CatchupSessionCache.h"
 #include "ConnectionReport.h"
@@ -1145,6 +1146,20 @@ private:
   // using them. Mutable so the several const read sites (GetApiKey()) can
   // still lock it.
   mutable std::mutex m_apiKeyMutex;
+  // The key whose refusal recovery could not get past (ApiKeyRefusal.h), under m_apiKeyMutex.
+  mutable dispatcharr::RefusedApiKeyCooldown<> m_refusedApiKey;
+  // The key to send on a request made on behalf of `heldKey`: empty while that key is in its refusal cooldown.
+  std::string ApiKeyToSend(const std::string& heldKey) const;
+  // After a 401 to a request that sent `sentKey` on behalf of `heldKey`: runs ObtainApiKey() and answers whether
+  // there is now another key to retry with (ShouldRetryWithRecoveredApiKey()); if not, starts the cooldown for the key
+  // that was sent, so the next reads stop adding refusals to Dispatcharr's failed-key limit.
+  bool RecoverFromRefusedApiKey(const std::string& sentKey, const std::string& heldKey);
+  // After a request sent without `heldKey` because it is withheld was refused (IsWithheldKeyRefusal()): looks the
+  // account's key up again, at most every kWithheldApiKeyRecoveryInterval, and answers whether there is now another key
+  // to retry with.
+  bool RecoverWithheldApiKey(const std::string& sentKey, const std::string& heldKey, long httpCode);
+  // A request that carried `sentKey` and has no recovery of its own (a HEAD) was refused: starts that key's cooldown.
+  void NoteApiKeyRefused(const std::string& sentKey) const;
   // Serializes ObtainApiKey() end to end (unlike m_apiKeyMutex, which only
   // guards the string itself and is never held across network I/O): the
   // in-progress-recording manifest refresh and the read thread can each hit

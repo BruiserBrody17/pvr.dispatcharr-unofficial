@@ -77,6 +77,26 @@ current Dispatcharr for a non-admin account -- worth a live check
 against a real non-admin, profile-assigned account before relying on
 either claim as still fully accurate.
 
+## Dispatcharr 0.34.1 (2026-11-30, started)
+
+Read in the `v0.34.1` source; the rest of what changed in 0.34 is listed in `OPEN_ITEMS.md`'s entry on the live proxy
+answering HEAD with 200, until it is moved here.
+
+- **Failed-API-key limit** (since 0.33.0; `apps/accounts/authentication.py`, `apps/accounts/throttling.py`, rate
+  `api_key_auth: 10/minute` in `dispatcharr/settings.py`). Each refused `X-API-Key` (no user has it, or the user is
+  inactive) is recorded against the client IP (`get_client_ip()`, which honours the trusted-proxy rules). Once ten are on
+  record within the minute, every request that carries an `X-API-Key` answers 429 (`Throttled`, "Too many API key
+  attempts. Try again later.", with `Retry-After`) until the oldest ages out, a valid key included, since the check runs
+  before the key is looked up. A request turned away by the limit records nothing, and one with no key is not counted. The
+limit lifts a minute after the refusals stop, so a client that keeps sending a bad key keeps it in force. The recording
+`file` and `hls` views take a request with no credentials at all (`AllowAny`) and answer it 403 from
+`_playable_recording()`, not the 401 a bad key gets.
+  The failure that crosses the limit writes one `login_failed` system event and an admin notice. Consequences for the
+  addon: a 429 on a recording read is transient (`IsTransientReadFailure()`), and a key refused with no other key to be
+  had is not sent again for the limit's window (`ApiKeyRefusal.h`), since other API-key clients behind the same address
+  (other Kodi boxes behind one router) share the limit. Reproduced against the glue fake, which implements the same
+  limit (`api_key_limit=1`): the old code reached it within about a second of failed reads.
+
 ## Dispatcharr 0.33.0 (2026-10-24)
 
 Checked by reading the 0.33.0 changelog and the `v0.33.0` source against every endpoint and field this addon and its two

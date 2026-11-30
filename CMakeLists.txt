@@ -156,6 +156,7 @@ set(DISPATCHARR_HEADERS
     src/RecordingParser.h
     src/PluginRunResult.h
     src/ApiKeyRecovery.h
+    src/ApiKeyRefusal.h
     src/RealtimeUpdateParser.h
     src/JsonResponse.h
     src/BoundedParallel.h

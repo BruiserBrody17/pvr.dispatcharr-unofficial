@@ -89,6 +89,10 @@ inline std::string DescribeRecordingOpenFailure(long httpCode)
            "its file was removed.";
   case 403:
     return "Dispatcharr refused access to this recording.";
+  case 429:
+    // Dispatcharr's failed-API-key limit, tripped by a client at this address (ApiKeyRefusal.h).
+    return "Dispatcharr is refusing API keys from this address for a while after too many failed attempts. Try again "
+           "in a minute.";
   default:
     return std::string();
   }

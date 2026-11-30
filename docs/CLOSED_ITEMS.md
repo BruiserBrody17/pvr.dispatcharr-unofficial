@@ -6,6 +6,70 @@
 
 ### Fixed
 
+#### A 429 from Dispatcharr's failed-API-key limit ends a recording read, and a refused key can trip the limit
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; the classification is unit-testable, the pacing
+needs a glue scenario.** Since 0.33.0 Dispatcharr counts each refused `X-API-Key` against the client IP
+(`apps/accounts/authentication.py` and `throttling.py`, `api_key_auth` at 10/minute, read in the 0.34.1 source). Once
+ten are on record within a minute, every request from that IP that carries an `X-API-Key` answers 429 until the window
+clears, a valid key included, since the limit is checked before the key is looked up; the failure that trips the limit
+writes one `login_failed` system event and an admin notice. The addon does not know about it. (a) `IsTransientReadFailure()` does not count 429, and
+`ClassifyRecordingReadResponse()`/`ClassifyInProgressSegmentResponse()` class it as permanent, so a recording or
+in-progress read from an affected IP ends with "This recording can't be read from Dispatcharr any more" after about 3 s,
+though the limit lifts within a minute. (b) When the stored key is refused and `ObtainApiKey()` cannot recover it
+because the account's login is refused too (the account deactivated, or the password and key changed together), each
+read sends the stale key once, gets 401 and answers -1, and Kodi retries at once (about 7.8 a second, measured live
+earlier): ten failures in under 2 s, locking out every API-key client behind the same source IP, such as other Kodi
+boxes behind one router. A scratch glue scenario sent 74 refused requests in 3 s; the lockout itself is from the source,
+since the glue fake does not implement the limit. Fix: treat 429 on the `X-API-Key` paths as transient within the
+existing in-call budget; after a 401 whose key recovery failed, do not send the same key again for a short cooldown;
+record the limit in `API_NOTES.md`.
+
+**Fixed 2026-11-30, as proposed.** (a) `IsTransientReadFailure()` counts 429, so a completed or in-progress recording
+read rides out the limit inside the existing 20 s in-call budget instead of ending; a throttled request records nothing,
+so the retries add nothing to the limit. (b) `RefusedApiKeyCooldown` (`ApiKeyRefusal.h`): when a 401 to a request that
+carried a key cannot be recovered into a different key, that key is not sent again for 60 s, the limit's window, and
+every key-carrying request (the four recovery sites, the segment size probe, the viewer keep-alive HEAD) goes out
+without an `X-API-Key` header meanwhile, which the limit does not count; a different key (recovered, or entered by the
+user) is sent at once, and a keyless request's refusal does not restart the cooldown. Recovery that comes back with the
+key that was just refused (`ShouldRetryWithRecoveredApiKey()`) no longer earns a retry, which was a second refusal per
+read. So one box with a dead key adds at most one refusal a minute, where Dispatcharr's limit is ten. The limit is
+recorded in `API_NOTES.md`'s new 0.34.1 section. Tests: four Catch2 cases for the cooldown and the retry decision, 429
+added to the transient-status cases of `IsTransientReadFailure()` and both read classifiers; the glue fake implements
+the limit (`api_key_limit=1`) and a forced 429 (`key_throttle_left=N`), and two stream scenarios are in CI.
+`rec_refused_key` (the account still reporting the refused key, Kodi-style back-to-back reads for 3 s): on the old code
+10 refusals and 65 requests answered 429 (the limit tripped within about a second); with the fix one refusal and none
+answered 429, under ASan and TSan. `rec_key_throttled` (four 429s in a row on a valid key): the old read failed at the
+first; the fixed one returned data after about 3.8 s. Not checked live: tripping the real server's limit would lock out
+every API-key client at the test client's address for a minute.
+
+Four follow-ups from the branch's review, the same day. (1) The recording file and HLS views answer a request with no
+credentials 403, not 401 (`AllowAny`, then `_playable_recording()`), so while a key was withheld nothing looked for
+another one, and a key regenerated in the web interface or an account reactivated stayed unusable for the whole minute.
+A withheld-key refusal (`IsWithheldKeyRefusal()`, a keyless 401 or 403) now looks the account's key up again at most
+every 5 s (`kWithheldApiKeyRecoveryInterval`, through the login token, which the limit does not count) and retries with a
+different key. The glue fake had answered keyless requests 401 and hid this; it now answers 403, and `rec_refused_key`
+goes on to report a new key: the recording opened again 2 s after (5 s after the refusal), where the branch's first
+version still failed it 15 s later. (2) A 401 to the segment size probe or the in-progress keep-alive HEAD, which have no
+recovery of their own, restarts the cooldown too, so a paused viewer's keep-alive cannot add refusals every 2 s once a
+cooldown has run out. (3) A 429 when opening a recording has its own message (`DescribeRecordingOpenFailure()`) instead
+of Kodi's generic error; the open itself is not retried. (4) The limit lifts a minute after the refusals stop; while
+another client keeps sending bad keys it does not, and a recording read then waits out its whole 20 s budget, so a Stop
+can wait that long, as during an outage.
+
+Live on Kodi 22 RC2 (Linux, the branch's CI build of `af20951`) against a real Dispatcharr 0.34.1, 2026-11-30, with a
+throwaway admin-level account (created for the check and deleted after; 0.34.1's API cannot deactivate a user, so the
+account was deleted mid-play instead, which refuses its key, its token and its login together). Kodi played a recording
+as that account, with a key the addon generated for it; the account was deleted. The addon logged one refusal and the
+cooldown, once; Kodi's reads and reopens then ran keyless, and for the next 100 s every request from the same address
+with the lab account's own valid key (34, one every 3 s) answered 206, so the address was never locked out. Keyless
+requests answered 403 and a wrong key 401, as read in the source. The withheld-key recovery ran at each reopen, about
+7 s apart; after the account was recreated with the same password it could not get in, for a reason outside this
+change: Dispatcharr answers a deleted user's token refresh with 500, which the addon treats as an outage and never
+falls back to a login (`OPEN_ITEMS.md`, "A token refresh answered with 500 for a deleted account is retried as an
+outage, so a recreated account is never logged in again"). The deactivated-account case, where the token is refused
+with 401, could not be run.
+
 #### A deeply nested core-settings or current-user answer overflows the stack again
 
 **Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; unit-testable, plus a glue scenario.** The closed entry "Deeply nested

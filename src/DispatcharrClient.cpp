@@ -1856,6 +1856,49 @@ bool DispatcharrClient::ObtainApiKey(std::string& keyOut, std::string& error)
   return false;
 }
 
+std::string DispatcharrClient::ApiKeyToSend(const std::string& heldKey) const
+{
+  std::lock_guard<std::mutex> lock(m_apiKeyMutex);
+  return m_refusedApiKey.KeyToSend(heldKey, std::chrono::steady_clock::now());
+}
+
+bool DispatcharrClient::RecoverFromRefusedApiKey(const std::string& sentKey, const std::string& heldKey)
+{
+  std::string recoveredKey, error;
+  const bool recovered = ObtainApiKey(recoveredKey, error);
+  if (dispatcharr::ShouldRetryWithRecoveredApiKey(recovered, heldKey, recoveredKey))
+    return true;
+  if (!sentKey.empty())
+    kodi::Log(ADDON_LOG_WARNING,
+              "pvr.dispatcharr-unofficial: Dispatcharr refused the API key and no other key could be had -- not "
+              "sending it again for %lld s, so it cannot trip Dispatcharr's failed-key limit for every client at "
+              "this address",
+              static_cast<long long>(dispatcharr::kRefusedApiKeyCooldown.count()));
+  std::lock_guard<std::mutex> lock(m_apiKeyMutex);
+  m_refusedApiKey.NoteRefused(sentKey, std::chrono::steady_clock::now());
+  return false;
+}
+
+bool DispatcharrClient::RecoverWithheldApiKey(const std::string& sentKey, const std::string& heldKey, long httpCode)
+{
+  if (!dispatcharr::IsWithheldKeyRefusal(sentKey, heldKey, httpCode))
+    return false;
+  {
+    std::lock_guard<std::mutex> lock(m_apiKeyMutex);
+    if (!m_refusedApiKey.TakeRecoveryTurn(heldKey, std::chrono::steady_clock::now()))
+      return false;
+  }
+  std::string recoveredKey, error;
+  const bool recovered = ObtainApiKey(recoveredKey, error);
+  return dispatcharr::ShouldRetryWithRecoveredApiKey(recovered, heldKey, recoveredKey);
+}
+
+void DispatcharrClient::NoteApiKeyRefused(const std::string& sentKey) const
+{
+  std::lock_guard<std::mutex> lock(m_apiKeyMutex);
+  m_refusedApiKey.NoteRefused(sentKey, std::chrono::steady_clock::now());
+}
+
 bool DispatcharrClient::DeleteRecording(int recordingId, std::string& error)
 {
   if (!EnsureAuthenticated(error))
@@ -2615,7 +2658,9 @@ bool DispatcharrClient::FetchRawInProgressPlaylist(const std::string& playlistUr
       return false;
     }
 
-    struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, GetApiKey()));
+    const std::string heldKey = GetApiKey();
+    const std::string sentKey = ApiKeyToSend(heldKey);
+    struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, sentKey));
 
     playlistText.clear();
     BoundedStringSink playlistSink{&playlistText, kMaxPlaylistResponseBytes};
@@ -2645,12 +2690,9 @@ bool DispatcharrClient::FetchRawInProgressPlaylist(const std::string& playlistUr
     if (httpStatusOut)
       *httpStatusOut = httpCode;
 
-    if (httpCode == 401 && attempt == 0)
-    {
-      std::string regenKey, regenError;
-      if (ObtainApiKey(regenKey, regenError))
-        continue;
-    }
+    if ((httpCode == 401 && attempt == 0 && RecoverFromRefusedApiKey(sentKey, heldKey)) ||
+        RecoverWithheldApiKey(sentKey, heldKey, httpCode))
+      continue;
 
     if (httpCode < 200 || httpCode >= 300)
     {
@@ -2758,7 +2800,8 @@ int64_t DispatcharrClient::ProbeSegmentByteSize(const std::string& segmentUrl, l
   if (!curl)
     return -1;
 
-  struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, GetApiKey()));
+  const std::string sentKey = ApiKeyToSend(GetApiKey());
+  struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, sentKey));
 
   int64_t totalLength = -1;
   curl_easy_setopt(curl, CURLOPT_URL, segmentUrl.c_str());
@@ -2780,6 +2823,8 @@ int64_t DispatcharrClient::ProbeSegmentByteSize(const std::string& segmentUrl, l
   curl_slist_free_all(headers);
   curl_easy_cleanup(curl);
 
+  if (httpCode == 401)
+    NoteApiKeyRefused(sentKey); // no recovery of its own; see MaybeSendInProgressHlsKeepAlive()'s same check
   if (res != CURLE_OK || httpCode != 200)
     return -1;
   // Clamped, not just left to the caller's own `probedSizes[k] <= 0` failed-probe
@@ -2826,11 +2871,16 @@ void DispatcharrClient::MaybeSendInProgressHlsKeepAlive(InProgressRecordingStrea
   // see HlsViewerKeepAlive.h for why that's enough to refresh the
   // server's viewer key without downloading a segment.
   // The stream has segments (checked above), so this is steady state: see ShortRequestTimeoutMs().
-  const HeadResult head = Head(segmentUrl, ShortRequestTimeoutMs(), GetApiKey());
+  const std::string sentKey = ApiKeyToSend(GetApiKey());
+  const HeadResult head = Head(segmentUrl, ShortRequestTimeoutMs(), sentKey);
   if (!head.started)
     return;
   const CURLcode res = static_cast<CURLcode>(head.curlCode);
   const long httpCode = head.httpCode;
+  // No recovery of its own: a refusal here starts the key's cooldown, so a paused viewer's keep-alive cannot keep
+  // adding refusals to Dispatcharr's failed-key limit once a cooldown has run out.
+  if (httpCode == 401)
+    NoteApiKeyRefused(sentKey);
 
   HlsKeepAliveOutcome outcome = ClassifyHlsKeepAliveResponse(res == CURLE_OK, httpCode);
   // Scheduled from when the request finished, not from `now` above -- the
@@ -3669,7 +3719,9 @@ int DispatcharrClient::ReadInProgressRecordingStreamImpl(InProgressRecordingStre
         st.curl = curl;
       }
 
-      struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, GetApiKey()));
+      const std::string heldKey = GetApiKey();
+      const std::string sentKey = ApiKeyToSend(heldKey);
+      struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, sentKey));
 
       // Bounded to segByteSize via FixedBufferSink, not a plain unbounded
       // WriteCallback into a std::string (fixed 2026-09-27, a 55th-pass
@@ -3775,13 +3827,22 @@ int DispatcharrClient::ReadInProgressRecordingStreamImpl(InProgressRecordingStre
                 segUrl.c_str());
 
       // The order of the checks is dispatcharr::ClassifyInProgressSegmentResponse()'s (RecordingHttpUtil.h, tested).
+      if (dispatcharr::IsWithheldKeyRefusal(sentKey, heldKey, httpCode))
+      {
+        stateLock.unlock();
+        const bool recovered = RecoverWithheldApiKey(sentKey, heldKey, httpCode);
+        stateLock.lock();
+        if (!stillSameStream())
+          return -1;
+        if (recovered)
+          continue;
+      }
       InProgressSegmentOutcome outcome =
           ClassifyInProgressSegmentResponse(res == CURLE_OK, httpCode, /*apiKeyAlreadyRefreshed=*/attempt > 0);
       if (outcome == InProgressSegmentOutcome::kRefreshApiKeyAndRetry)
       {
-        std::string regenKey, regenError;
         stateLock.unlock();
-        const bool regenerated = ObtainApiKey(regenKey, regenError);
+        const bool regenerated = RecoverFromRefusedApiKey(sentKey, heldKey);
         stateLock.lock();
         if (!stillSameStream())
           return -1;
@@ -4041,7 +4102,9 @@ bool DispatcharrClient::OpenRecordingStream(int recordingId, int64_t& streamIdOu
       return false;
     }
 
-    struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, GetApiKey()));
+    const std::string heldKey = GetApiKey();
+    const std::string sentKey = ApiKeyToSend(heldKey);
+    struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, sentKey));
 
     // A tiny ranged GET rather than a HEAD request: confirmed the "in
     // progress -> redirect to HLS" behaviour on this endpoint, and it's
@@ -4115,12 +4178,13 @@ bool DispatcharrClient::OpenRecordingStream(int recordingId, int64_t& streamIdOu
     curl_easy_cleanup(curl);
 
     // The order of the checks is dispatcharr::ClassifyRecordingOpenResponse()'s (RecordingHttpUtil.h, tested).
+    if (RecoverWithheldApiKey(sentKey, heldKey, httpCode))
+      continue;
     RecordingOpenOutcome outcome = ClassifyRecordingOpenResponse(
         res == CURLE_OK, sizeLimitExceeded, httpCode, /*apiKeyAlreadyRefreshed=*/attempt > 0, contentType, resolvedUrl);
     if (outcome == RecordingOpenOutcome::kRefreshApiKeyAndRetry)
     {
-      std::string regenKey, regenError;
-      if (ObtainApiKey(regenKey, regenError))
+      if (RecoverFromRefusedApiKey(sentKey, heldKey))
         continue;
       outcome = ClassifyRecordingOpenResponse(res == CURLE_OK, sizeLimitExceeded, httpCode,
                                               /*apiKeyAlreadyRefreshed=*/true, contentType, resolvedUrl);
@@ -4212,7 +4276,9 @@ int DispatcharrClient::ReadRecordingStreamImpl(RecordingStreamState& st, uint8_t
       st.curl = curl;
     }
 
-    struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, GetApiKey()));
+    const std::string heldKey = GetApiKey();
+    const std::string sentKey = ApiKeyToSend(heldKey);
+    struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, sentKey));
 
     FixedBufferSink sink{buffer, size, 0, /*truncated=*/false, /*abortWhenFull=*/true};
     int64_t serverReportedTotal = -1;
@@ -4234,12 +4300,13 @@ int DispatcharrClient::ReadRecordingStreamImpl(RecordingStreamState& st, uint8_t
       res = CURLE_OK;
 
     // The order of the checks is dispatcharr::ClassifyRecordingReadResponse()'s (RecordingHttpUtil.h, tested).
+    if (RecoverWithheldApiKey(sentKey, heldKey, httpCode))
+      continue;
     RecordingReadOutcome outcome = ClassifyRecordingReadResponse(
         res == CURLE_OK, httpCode, /*apiKeyAlreadyRefreshed=*/attempt > 0, st.position, st.length, serverReportedTotal);
     if (outcome == RecordingReadOutcome::kRefreshApiKeyAndRetry)
     {
-      std::string regenKey, regenError;
-      if (ObtainApiKey(regenKey, regenError))
+      if (RecoverFromRefusedApiKey(sentKey, heldKey))
       {
         ++attempt;
         continue;

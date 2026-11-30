@@ -2158,6 +2158,114 @@ static void rec_range_dropped(DispatcharrClient& cl)
   expect_all_closed(cl);
 }
 
+// The fake's count of `name` in /__stats.
+static int fake_count(const std::string& name)
+{
+  const std::string stats = http("/__stats");
+  const std::string needle = "\"" + name + "\": ";
+  const size_t at = stats.find(needle);
+  return at == std::string::npos ? 0 : atoi(stats.c_str() + at + needle.size());
+}
+
+// A recording whose key Dispatcharr refuses, and which recovery cannot replace: the account still reports the refused
+// key (a deactivated account; api_keys_answer). Kodi retries a failed read at once, and each read sent the key twice
+// (the read, then its retry with the "recovered" same key), so ten refusals, Dispatcharr's failed-key limit for the
+// whole address, came within a second (docs/CLOSED_ITEMS.md, "A 429 from Dispatcharr's failed-API-key limit ends a
+// recording read, and a refused key can trip the limit"). The fake keeps the same limit (api_key_limit=1).
+static void rec_refused_key(DispatcharrClient& cl)
+{
+  ctl("api_key_limit=1");
+  std::string err;
+  int64_t sid = 0;
+  if (!cl.OpenRecordingStream(5, sid, err))
+  {
+    FAIL("rec open: %s", err.c_str());
+    return;
+  }
+  std::vector<uint8_t> buf(65536);
+  if (cl.ReadRecordedStream(sid, buf.data(), (unsigned)buf.size()) <= 0)
+    FAIL("the first read failed with the key still accepted");
+  ctl("require_key=K2&api_keys_answer=K1");
+  int reads = 0, failed = 0, ended = 0;
+  const long t0 = ms();
+  while (ms() - t0 < 4000)
+  {
+    const int n = cl.ReadRecordedStream(sid, buf.data(), (unsigned)buf.size());
+    ++reads;
+    failed += n < 0;
+    if (n == 0)
+    {
+      ended = 1;
+      break;
+    }
+  }
+  const int refused = fake_count("refused key");
+  const int throttled = fake_count("api key 429");
+  const int lookups = fake_count("GET /api/accounts/api-keys/");
+  INFO("%d read(s) in %ld ms (%d failed, ended=%d): %d refused key(s) on record, %d answered 429, %d key lookup(s)",
+       reads, ms() - t0, failed, ended, refused, throttled, lookups);
+  if (refused > 2)
+    FAIL("the refused key was sent %d times", refused);
+  if (throttled > 0)
+    FAIL("the address tripped the failed-key limit (%d requests answered 429)", throttled);
+  // The key is withheld, so each read is a keyless request (403); the account's key is looked up every few seconds,
+  // not on every read.
+  if (lookups > 3)
+    FAIL("the account's key was looked up %d times in %ld ms", lookups, ms() - t0);
+  cl.CloseRecordedStream(sid);
+
+  // The key regenerated in the web interface (or the account reactivated): the account now reports the key the server
+  // takes. A recording must open again within seconds, not when the minute's cooldown ends; the keyless requests the
+  // cooldown sends get 403, which by itself never asks for another key.
+  ctl("api_keys_answer=K2");
+  const long r0 = ms();
+  bool opened = false;
+  while (!opened && ms() - r0 < 15000)
+  {
+    opened = cl.OpenRecordingStream(5, sid, err);
+    if (!opened)
+      sleep_ms(250);
+  }
+  INFO("after the new key: opened=%d in %ld ms", opened, ms() - r0);
+  if (!opened)
+    FAIL("the recording did not open with the account's new key within 15 s: %s", err.c_str());
+  else if (ms() - r0 > 8000)
+    FAIL("the new key took %ld ms to be picked up", ms() - r0);
+  if (opened)
+  {
+    if (cl.ReadRecordedStream(sid, buf.data(), (unsigned)buf.size()) <= 0)
+      FAIL("the read with the new key failed");
+    cl.CloseRecordedStream(sid);
+  }
+  expect_all_closed(cl);
+}
+
+// Dispatcharr's failed-key limit, tripped by another client at the same address, answers 429 to every request that
+// carries a key, a valid one included, and lifts within a minute: a read must ride it out, not end the recording.
+static void rec_key_throttled(DispatcharrClient& cl)
+{
+  std::string err;
+  int64_t sid = 0;
+  if (!cl.OpenRecordingStream(5, sid, err))
+  {
+    FAIL("rec open: %s", err.c_str());
+    return;
+  }
+  std::vector<uint8_t> buf(65536);
+  if (cl.ReadRecordedStream(sid, buf.data(), (unsigned)buf.size()) <= 0)
+    FAIL("the first read failed");
+  ctl("key_throttle_left=4");
+  const long t0 = ms();
+  const int n = cl.ReadRecordedStream(sid, buf.data(), (unsigned)buf.size());
+  INFO("read through four 429s: ret=%d in %ld ms, %d answered 429", n, ms() - t0, fake_count("api key 429"));
+  if (n <= 0)
+    FAIL("the read did not ride out the limit (ret %d)", n);
+  if (fake_count("api key 429") != 4)
+    FAIL("the read did not go through the four 429s (%d)", fake_count("api key 429"));
+  cl.CloseRecordedStream(sid);
+  expect_all_closed(cl);
+}
+
 // Stop while a reader waits at the tail of an in-progress recording and the server stops answering altogether: Kodi
 // closes a stream only once its read thread has left Read(), so the longest a single Read() can block after that is
 // how long a Stop takes. Every request of the read's refresh used to take the full timeout (140 s at the 30 s
@@ -3082,6 +3190,10 @@ int main(int argc, char** argv)
       live_blackhole(*cl, true);
     else if (what == "rec_open_missing")
       rec_open_missing(*cl);
+    else if (what == "rec_refused_key")
+      rec_refused_key(*cl);
+    else if (what == "rec_key_throttled")
+      rec_key_throttled(*cl);
     else if (what == "rec_range_dropped")
       rec_range_dropped(*cl);
     else if (what == "ip_blackhole_close")
