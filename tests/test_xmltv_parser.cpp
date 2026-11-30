@@ -773,3 +773,30 @@ TEST_CASE("Keeps a programme icon only when it is an http(s) address", "[XmlTvPa
     CHECK(out.at("1")[0].iconPath == expected);
   }
 }
+
+// The 2026-11-28 security sweep: a minimal programme costs a 352-byte EpgEntry for about 78 bytes of guide, so a guide
+// of them at the byte ceiling built about 4.8 GiB (docs/CLOSED_ITEMS.md, "The response size caps bound the bytes read,
+// not the memory the parse builds").
+TEST_CASE("Fails a guide with more programmes than the bound, leaving nothing parsed", "[XmlTvParser]")
+{
+  auto guide = [](int programmes, int skipped)
+  {
+    std::string doc = "<tv>";
+    for (int i = 0; i < skipped; ++i)
+      doc += R"(<programme channel="1" start="not-a-time" stop="20260101130000 +0000"/>)";
+    for (int i = 0; i < programmes; ++i)
+      doc += R"(<programme channel=")" + std::to_string(1 + i % 2) +
+             R"(" start="20260101120000 +0000" stop="20260101130000 +0000"><title>A</title></programme>)";
+    return doc + "</tv>";
+  };
+  std::unordered_map<std::string, std::vector<EpgEntry>> out;
+  std::string error;
+  // Skipped programmes build nothing and do not count.
+  REQUIRE(XmlTvParser::Parse(guide(3, 5), out, error, 3));
+  CHECK(out.at("1").size() + out.at("2").size() == 3);
+  CHECK_FALSE(XmlTvParser::Parse(guide(4, 0), out, error, 3));
+  CHECK(error == "XMLTV document holds more than 3 programmes");
+  CHECK(out.empty());
+  // The default bound follows the byte ceiling at one programme per 128 bytes, the smallest real programme measured.
+  CHECK(kMaxXmlTvProgrammes == kMaxXmlTvResponseBytes / 128);
+}

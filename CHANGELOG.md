@@ -17,6 +17,11 @@ compare against.
 - Kodi 22: a settings save made while the addon was starting up could make the addon change a setting while Kodi was
   shutting it down (Kodi exiting, or the addon being disabled or updated). That is the same kind of write that crashed
   Kodi 22 on a change of server address. The addon now leaves it alone once it is being shut down.
+- A server answer nested very deeply, from a misbehaving server or anything sitting between Kodi and a plain-HTTP
+  server, no longer crashes Kodi when the addon connects. The too-deep part is left out, and the addon then refuses to
+  write the DVR padding back over a server setting it could not read whole.
+- A server answer or TV guide made of a huge number of tiny entries is refused before it can use up the device's memory.
+  Real answers and guides up to the existing size limits still load.
 
 ## [0.14.6] - 2026-11-29
 

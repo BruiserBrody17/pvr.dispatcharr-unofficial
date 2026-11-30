@@ -404,7 +404,7 @@ int DispatcharrClient::PerformWithSafeRedirects(void* curlPtr, const std::string
 
 bool DispatcharrClient::Request(const std::string& method, const std::string& path, const json& body, json& responseOut,
                                 std::string& error, bool withAuth, int retryOnAuthFailure, long* httpStatusOut,
-                                long timeoutMsOverride, json* errorBodyOut)
+                                long timeoutMsOverride, json* errorBodyOut, bool* droppedTooDeepOut)
 {
   // Serialized before curl_easy_init(), and through TrySerializeJsonBody()
   // rather than a plain body.dump() -- see that function's own comment
@@ -564,7 +564,17 @@ bool DispatcharrClient::Request(const std::string& method, const std::string& pa
     return true;
   }
 
-  return dispatcharr::ParseJsonResponseBody(responseBody, responseOut, error);
+  bool droppedTooDeep = false;
+  if (!dispatcharr::ParseJsonResponseBody(responseBody, responseOut, error, &droppedTooDeep))
+    return false;
+  if (droppedTooDeep)
+    kodi::Log(ADDON_LOG_WARNING,
+              "pvr.dispatcharr-unofficial: Dispatcharr's answer to %s nests deeper than %zu levels; the deeper part "
+              "was left out",
+              path.c_str(), dispatcharr::kMaxJsonNestingDepth);
+  if (droppedTooDeepOut)
+    *droppedTooDeepOut = droppedTooDeep;
+  return true;
 }
 
 bool DispatcharrClient::RequestPluginRun(const char* path, const json& body, json& responseOut, std::string& error,
@@ -2227,38 +2237,47 @@ bool DispatcharrClient::ExtendRecurringRuleEndDate(int ruleId, time_t newEndDate
   return Request("PATCH", std::string(kRecurringRulesPath) + std::to_string(ruleId) + "/", body, response, error);
 }
 
-bool DispatcharrClient::GetReusableAnswer(const char* path, ReusableJson& memo, json& responseOut, std::string& error,
-                                          bool reuseRecentAnswer)
+struct DispatcharrClient::ReusedJsonAnswer
+{
+  json value;
+  bool droppedTooDeep = false;
+};
+
+std::shared_ptr<const DispatcharrClient::ReusedJsonAnswer>
+DispatcharrClient::GetReusableAnswer(const char* path, ReusableJson& memo, std::string& error, bool reuseRecentAnswer)
 {
   std::uint64_t ticket = 0;
   {
     std::lock_guard<std::mutex> lock(m_reusableAnswersMutex);
     if (reuseRecentAnswer)
     {
-      if (const auto recent = memo.Get(std::chrono::steady_clock::now()))
-      {
-        responseOut = **recent;
-        return true;
-      }
+      if (auto recent = memo.Get(std::chrono::steady_clock::now()))
+        return std::move(*recent);
     }
     ticket = memo.Ticket();
   }
-  if (!Request("GET", path, json(), responseOut, error))
-    return false;
+  auto answer = std::make_shared<ReusedJsonAnswer>();
+  if (!Request("GET", path, json(), answer->value, error, true, 1, nullptr, 0, nullptr, &answer->droppedTooDeep))
+    return nullptr;
+  std::shared_ptr<const ReusedJsonAnswer> shared = std::move(answer);
   std::lock_guard<std::mutex> lock(m_reusableAnswersMutex);
-  memo.Store(std::make_shared<const json>(responseOut), std::chrono::steady_clock::now(), ticket);
-  return true;
+  memo.Store(shared, std::chrono::steady_clock::now(), ticket);
+  return shared;
 }
 
 bool DispatcharrClient::FindCoreSettingsRow(const std::string& key, int& idOut, json& valueOut, std::string& error,
-                                            bool* valueWasObjectOut, bool reuseRecentAnswer)
+                                            bool* valueWasObjectOut, bool reuseRecentAnswer,
+                                            bool* answerDroppedTooDeepOut)
 {
   if (!EnsureAuthenticated(error))
     return false;
 
-  json response;
-  if (!GetReusableAnswer(kCoreSettingsPath, m_coreSettingsAnswer, response, error, reuseRecentAnswer))
+  const auto answer = GetReusableAnswer(kCoreSettingsPath, m_coreSettingsAnswer, error, reuseRecentAnswer);
+  if (!answer)
     return false;
+  if (answerDroppedTooDeepOut)
+    *answerDroppedTooDeepOut = answer->droppedTooDeep;
+  const json& response = answer->value;
 
   // Confirmed against a live instance: a bare array. The same check as FetchList()'s (which this cannot use: the answer
   // may be a reused one, see GetReusableAnswer()); the truncation guard is harmless here in practice.
@@ -2341,8 +2360,16 @@ bool DispatcharrClient::SetDvrOffsetMinutesLocked(const int* preMinutes, const i
   int id = 0;
   json value;
   bool valueWasObject = false;
-  if (!FindCoreSettingsRow(kDvrSettingsKey, id, value, error, &valueWasObject, false))
+  bool answerDroppedTooDeep = false;
+  if (!FindCoreSettingsRow(kDvrSettingsKey, id, value, error, &valueWasObject, false, &answerDroppedTooDeep))
     return false;
+  // The parse left out a part of the settings list nested too deep to copy safely (ParseJsonResponseBody()); if it was
+  // in this row, the merge below would PATCH the value back without it, and a PATCH replaces the whole value.
+  if (answerDroppedTooDeep)
+  {
+    error = "Dispatcharr's settings list nests deeper than the addon reads -- refusing to overwrite dvr_settings";
+    return false;
+  }
   // Fix for a real, confirmed gap: a dvr_settings row whose real "value"
   // wasn't a JSON object (however that happened server-side) used to be
   // silently treated as an empty {} here, which the merge below would
@@ -2446,9 +2473,10 @@ bool DispatcharrClient::IsCurrentUserAdmin(bool& isAdminOut, std::string& error)
 {
   if (!EnsureAuthenticated(error))
     return false;
-  json response;
-  if (!GetReusableAnswer(kCurrentUserPath, m_currentUserAnswer, response, error))
+  const auto answer = GetReusableAnswer(kCurrentUserPath, m_currentUserAnswer, error);
+  if (!answer)
     return false;
+  const json& response = answer->value;
   if (!response.contains("user_level"))
   {
     error = "user/me response has no user_level value";
@@ -2462,9 +2490,10 @@ bool DispatcharrClient::GetCurrentUserDvrAccess(DvrAccess& accessOut, bool& leve
 {
   if (!EnsureAuthenticated(error))
     return false;
-  json response;
-  if (!GetReusableAnswer(kCurrentUserPath, m_currentUserAnswer, response, error))
+  const auto answer = GetReusableAnswer(kCurrentUserPath, m_currentUserAnswer, error);
+  if (!answer)
     return false;
+  const json& response = answer->value;
   accessOut = DvrAccessFromAnsweredUserJson(response, levelKnownOut);
   return true;
 }
@@ -2483,9 +2512,10 @@ bool DispatcharrClient::IsCatchupEnabledForCurrentUser(bool& enabledOut, std::st
 {
   if (!EnsureAuthenticated(error))
     return false;
-  json response;
-  if (!GetReusableAnswer(kCurrentUserPath, m_currentUserAnswer, response, error))
+  const auto answer = GetReusableAnswer(kCurrentUserPath, m_currentUserAnswer, error);
+  if (!answer)
     return false;
+  const json& response = answer->value;
   const json& customProperties = FieldRefOrNull(response, "custom_properties");
   enabledOut = FieldOr(customProperties, "catchup_enabled", true);
   return true;

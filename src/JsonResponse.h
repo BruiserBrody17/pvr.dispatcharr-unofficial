@@ -1,5 +1,7 @@
 #pragma once
 
+#include "CurlCallbacks.h"
+
 #include <nlohmann/json_fwd.hpp>
 
 #include <cstddef>
@@ -16,7 +18,21 @@ namespace dispatcharr
 // and, on the recording-refresh thread, ended in std::terminate for every Kodi client of the server on
 // each start while that row existed. std::bad_alloc on a body too big for a constrained address space
 // takes the same path, so any std::exception is a failed parse here, not just the JSON library's own.
-bool ParseJsonResponseBody(const std::string& body, nlohmann::json& out, std::string& error);
+//
+// Also bounded, since 2026-11-30 (docs/CLOSED_ITEMS.md, "A deeply nested core-settings or current-user answer overflows
+// the stack again", and "The response size caps bound the bytes read, not the memory the parse builds"):
+//  - a container opened more than `maxDepth` levels deep is left out with everything in it (an object's key with it),
+//    and `droppedTooDeepOut` says so. nlohmann parses and destroys any depth without recursing, but its copy
+//    constructor and dump() recurse once per level, so a deep value overflowed a 1 MiB thread stack wherever one was
+//    copied; leaving out only the deep part keeps one hostile recording from emptying the whole list. A caller that
+//    writes a value it read back to the server must refuse when anything was left out, or it would delete that part.
+//  - more than `maxValues` values (keys and containers included) fails the parse: see kMaxJsonResponseValues.
+// Built with a SAX handler, not nlohmann's parser callback: that callback's parser rescans the whole parent container
+// each time an object closes, which made 1 MiB of `[{},{},...]` take 152 s.
+constexpr std::size_t kMaxJsonNestingDepth = 64;
+bool ParseJsonResponseBody(const std::string& body, nlohmann::json& out, std::string& error,
+                           bool* droppedTooDeepOut = nullptr, std::size_t maxDepth = kMaxJsonNestingDepth,
+                           std::size_t maxValues = kMaxJsonResponseValues);
 
 // json::parse(text, nullptr, false) and json::dump(), compiled once here rather than in each module that reads or
 // writes one small document: each call instantiates nlohmann's whole parser or serializer in its own translation unit
