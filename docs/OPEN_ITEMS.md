@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**16 open, 521 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**15 open, 522 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -24,13 +24,6 @@ confirmed. The open ones came from:
   fixed, the guide's spare vector capacity given back, an unchanged live manifest left unparsed, the live open's
   file-server probe skipped after the manifest route answered, its small leftovers done and the curl holders used at
   the six one-shot requests, on 2026-11-30.
-- One from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
-  0.34.1's source, every finding checked against the code before it was filed, all LOW); its plain-HTTP repository
-  URLs were refused, and its two `recording_edl` findings, the guide icon's scheme, the clear-text API key, the stack
-  overflow on a deeply nested answer and the parse memory the size caps did not bound fixed, on 2026-11-30;
-  its documentation finding (`SECURITY.md` and the plugin docs) on 2026-11-30; its Kodi repository finding closed
-  on 2026-12-01 with the index paths checked and the per-zip hashes left off on purpose, and the forge's handling of
-  the workflow's read-only `permissions:` block checked the same day (honoured).
 - One from the 2026-11-29 review and live check of the settings re-delivery's destroy fix: the half second a destroy
   waits before its abort reaches a request in flight.
 
@@ -54,21 +47,25 @@ the 2026-11-28 bug and hardening sweep either (six read-only reviews by area aga
 LOW: its tooling, plugin, helper-test, destroy and failed-key findings fixed on 2026-11-29 and 2026-11-30, and its last, the Kodi 22
 warm-up against 0.34's HEAD 200, closed after a live check on 2026-12-01). The one item the
 2026-11-30 live check of the bind-mount scrub fix filed (a DVR template inside `/data/db` or another Dispatcharr
-folder) was fixed the same day.
+folder) was fixed the same day. Nothing is left from the 2026-11-28 security audit sweep
+either (five read-only reviews by attack surface against Dispatcharr 0.34.1's source, all LOW): its findings were
+fixed between 2026-11-29 and 2026-12-01, except two closed without a change on 2026-12-01, the forge's handling of
+the workflow's `permissions:` block (checked, honoured) and the file server's token in the query string (kept
+there by decision).
 
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 1 |
 | Open: Fix known, not yet done | 0 |
 | Open: Architectural / concurrency | 1 |
-| Open: Design decision needed | 1 |
+| Open: Design decision needed | 0 |
 | Open: Release, CI and manual testing | 1 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 4 |
 | Closed (in CLOSED_ITEMS.md): Fixed | 463 |
-| Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 48 |
+| Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
 ## Open
@@ -146,16 +143,7 @@ latency is shown to matter, for example on a slow box where Kodi's exit is alrea
 
 ### Design decision needed
 
-#### The file server's access token travels in the query string
-
-**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; design trade-off; the change would be on the untested side.** `timeshift_buffer`'s
-per-buffer token is strong (`secrets.token_urlsafe(24)`, compared with `secrets.compare_digest()`) and the plugin writes
-`token=REDACTED` in its own logs, but it rides as `?token=` on every request (`_check_access_token()`), and the addon's
-leg to the file server is always plain HTTP, even with HTTPS on (`docs/TIMESHIFT.md`). A reverse proxy's access log in
-front of the port, or a MITM on the LAN, therefore sees it, which gives read-only access to that one channel's segments
-for the life of the buffer; there is no path escape and buffer A's token does not open buffer B. Confirmed from the code
-and a scratch run of the server. Decide whether to move the token to a request header (the addon controls both ends, so
-it is a coordinated plugin and addon change, verified live) or keep the query string and say so in the README.
+None open.
 
 ### Release, CI and manual testing
 

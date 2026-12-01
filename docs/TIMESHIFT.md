@@ -2002,9 +2002,9 @@ HTTPS option says, so the token rides in clear in every request's query
 string, where a reverse proxy's access log in front of the port or a MITM
 on the LAN can see it. That gives read-only access to one channel's
 segments for the life of that buffer; there is no path escape, and one
-buffer's token does not open another's. Whether to move it to a request
-header is an open design question (`OPEN_ITEMS.md`, "The file server's
-access token travels in the query string"); the plugin's README now says
+buffer's token does not open another's. It stays there by decision rather than moving to a
+request header (`CLOSED_ITEMS.md`, "The file server's access token
+travels in the query string"); the plugin's README now says
 to keep the port off the internet. Separately, the plugin's *saved values*
 are not admin-only: on Dispatcharr 0.34.1 any Standard (non-admin) account
 can read every plugin's saved values through `GET /api/plugins/plugins/`
