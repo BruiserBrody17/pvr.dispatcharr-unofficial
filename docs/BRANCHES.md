@@ -97,7 +97,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`e4a6c1c`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`fac48e3`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -340,6 +340,11 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `c019a47` | `c849d95` (`git cherry-pick -x`, `OPEN_ITEMS.md`/`CLOSED_ITEMS.md` resolved by hand for `Omega`'s counts) | Kodi repository tool refuses non-plain index paths; per-zip hashes left off on purpose. |
 | `7cabafe` | `59b53af` (by hand: the same docs edit with `Omega`'s counts, its emptied release and CI section marked none open; committed straight to `Omega`, docs only) | The forge honours the workflow's read-only `permissions:` block (throwaway-branch probe). |
 | `e4a6c1c` | `e7b339b` (by hand: the same docs edit with `Omega`'s counts; committed straight to `Omega`, docs only) | The file server's token stays in the query string, by decision. |
+| `40260fe`, `de9870a` | not ported: no such scenario on `Omega` | The glue scenario `ip_finished_reopen`'s stall limit and its open item; `Omega`'s glue harness has no reopen of a finished recording to fix. |
+| `be449f1` | `422e377` (`git cherry-pick -x`, without `[skip ci]`; the code clean; `OPEN_ITEMS.md`/`CLOSED_ITEMS.md` by hand with `Omega`'s counts, `Piers`'s `ip_finished_reopen` entry left out; fast-forwarded) | The per-kind timer methods answer `bool`, and the series-rule delete and edit ladders are `TimerIdentity.h` functions with Catch2 tables |
+| `aebe8d0` | `37f7501` (`git cherry-pick -x`, without `[skip ci]`; by hand: `GetStreamTimes()` keeps `Omega`'s in-progress-recording branch after the one live call, two `DispatcharrClient.h` comments re-pointed, `RECORDINGS.md`'s historical mention of the removed duration call baselined, `OPEN_ITEMS.md`'s counts; fast-forwarded) | The live buffer's stream times read in one locked call; Kodi 21 live check also played an in-progress recording with Server-side mode set |
+| `bc27eda` | `fe92937` (`git cherry-pick -x`, without `[skip ci]`; by hand: one `tests/glue/README.md` line in `Omega`'s wording and `OPEN_ITEMS.md`'s counts; fast-forwarded) | `EpgEntry` 352 to 192 bytes |
+| `fac48e3` | `e7eb347` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md`'s counts by hand; the plugin is byte-identical to `Piers`'s; fast-forwarded, with `7ceebde` recording the Kodi 21 live check of all four) | `timeshift_buffer` 0.8.21: an unchanged live manifest answered with a 304, and the addon's `If-None-Match` |
 
 ## Dependencies that differ by Kodi release
 
