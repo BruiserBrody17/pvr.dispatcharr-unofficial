@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**13 open, 525 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**12 open, 526 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -18,13 +18,13 @@ confirmed. The open ones came from:
 - One user report from 2026-11-24 (GitHub issue #3): the repository offering nothing to 32-bit CoreELEC on Kodi 21.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Two from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
-  addon or plugins), all proposals; its two missing drift guards were added, and the glue harness driver's unlocked
+- One from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
+  addon or plugins), a proposal; its two missing drift guards were added, and the glue harness driver's unlocked
   read closed, on 2026-11-29; its dead code was removed, the manifest's two unread fields and per-poll encoding
   fixed, the guide's spare vector capacity given back, an unchanged live manifest left unparsed, the live open's
   file-server probe skipped after the manifest route answered, its small leftovers done and the curl holders used at
-  the six one-shot requests, on 2026-11-30; the per-kind timer methods were tidied and the live buffer's stream times
-  read in one locked call on 2026-12-01.
+  the six one-shot requests, on 2026-11-30; the per-kind timer methods were tidied, the live buffer's stream times
+  read in one locked call and `EpgEntry` slimmed on 2026-12-01.
 - One from the 2026-11-29 review and live check of the settings re-delivery's destroy fix: the half second a destroy
   waits before its abort reaches a request in flight.
 
@@ -64,8 +64,8 @@ there by decision).
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 2 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 466 |
+| Open: Refactoring and optimization | 1 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 467 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -338,15 +338,3 @@ sequence (the client must then read that field, not compute it from a filtered l
 Harmless on a wired LAN; it matters for a client on Wi-Fi or a WAN with a long buffer. Both sides and both branches
 change, with live checks; the addon's parse skip (`CLOSED_ITEMS.md`, "The addon re-parses an unchanged live manifest
 on every poll", fixed 2026-11-30) already took most of its CPU share.
-
-#### `EpgEntry` is 352 bytes, most of it inline strings few programmes use
-
-**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; memory, measured; optional.** After the
-spare-capacity fix (`CLOSED_ITEMS.md`, "The XMLTV parse leaves each channel's programme vector with spare capacity",
-fixed 2026-11-30) the structs are about half of a large guide's memory. Step 1: drop `channelXmltvId`, which duplicates the
-map key (rejected on 2026-11-22 without a number: 10 MB at 327k entries, 1.4 MB at 45k), 352 to 320 bytes. Step 2:
-move `iconPath`, `cast`, `director` and `writer` to a side struct allocated only when one is set, 320 to 200 bytes.
-327k entries: 210 to 200 to 176 MB. Data-dependent: the synthetic guide had icons on 30% of entries and no
-credits, so a guide with credits on most would gain little. Touches the parser, one consumer block in
-`PVRDispatcharr.cpp` (untested side) and about 50 test references; worth it only for large guides on memory-constrained
-devices.

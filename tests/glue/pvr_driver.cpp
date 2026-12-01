@@ -726,6 +726,7 @@ int main(int argc, char** argv)
       {
         e.epg.clear();
         e.epgTitles.clear();
+        e.epgExtras.clear();
         err = A()->GetEPGForChannel(I(), (PVR_HANDLE)&e, (int)ch.iUniqueId, time(nullptr) - 86400,
                                     time(nullptr) + 2 * 86400);
         if (err != PVR_ERROR_NO_ERROR)
@@ -745,6 +746,35 @@ int main(int argc, char** argv)
         FAIL("channel %u has no guide entries", ch.iUniqueId);
       if (dup)
         FAIL("channel %u lists %d guide entries with a duplicate id", ch.iUniqueId, dup);
+      // The icon and credits the fake gives by the title's last digit (fake_dispatcharr.py's xmltv()) reach Kodi, and
+      // only on those programmes: EpgEntry keeps them in a side struct allocated only when one is set.
+      {
+        int seen[5] = {};
+        for (size_t i = 0; i < e.epgTitles.size() && i < e.epgExtras.size(); i++)
+        {
+          const std::string& title = e.epgTitles[i];
+          const Collected::EpgExtras& x = e.epgExtras[i];
+          const size_t dash = title.rfind('-');
+          if (title.rfind("Show ", 0) != 0 || dash == std::string::npos || dash + 2 != title.size() ||
+              title[dash + 1] < '0' || title[dash + 1] > '4')
+          {
+            FAIL("channel %u: unexpected guide title '%s'", ch.iUniqueId, title.c_str());
+            continue;
+          }
+          const int kind = title[dash + 1] - '0';
+          seen[kind]++;
+          const std::string icon = kind == 0 ? "https://example.invalid/art/" + title.substr(5) + ".png" : "";
+          const bool credits = kind == 1;
+          if (x.icon != icon || x.director != (credits ? "Dee Director" : "") ||
+              x.writer != (credits ? "Wes Writer,Al Adapter" : "") ||
+              x.cast != (credits ? "Ann Actor,Pat Presenter" : ""))
+            FAIL("channel %u '%s': icon='%s' cast='%s' director='%s' writer='%s'", ch.iUniqueId, title.c_str(),
+                 x.icon.c_str(), x.cast.c_str(), x.director.c_str(), x.writer.c_str());
+        }
+        if (!e.epg.empty() && (!seen[0] || !seen[1] || !seen[2] || !seen[3]))
+          FAIL("channel %u: the guide lacks a programme of each extras kind (%d %d %d %d)", ch.iUniqueId, seen[0],
+               seen[1], seen[2], seen[3]);
+      }
       {
         std::lock_guard<std::mutex> g(c.mu);
         for (size_t i = 0; i < e.epg.size(); i++)

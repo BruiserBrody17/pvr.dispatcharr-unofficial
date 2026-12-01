@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <ctime>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -11,31 +12,105 @@
 namespace dispatcharr
 {
 
+// The per-programme fields most guides leave empty, kept out of EpgEntry so an entry without them costs one null
+// pointer instead of four inline strings (docs/CLOSED_ITEMS.md, "`EpgEntry` is 352 bytes, most of it inline strings few
+// programmes use").
+struct EpgEntryExtras
+{
+  std::string iconPath; // xmltv <icon src="..."> -- per-programme
+                        // poster/artwork, distinct from the
+                        // channel's own logo; http(s) only
+  std::string cast;     // joined actor/presenter/guest/producer/commentator/
+                        // composer/editor credits, comma-separated
+                        // (EPG_STRING_TOKEN_SEPARATOR)
+  std::string director; // joined <credits><director>, comma-separated
+  std::string writer;   // joined <credits><writer>/<adapter>, comma-separated
+
+  bool IsEmpty() const
+  {
+    return iconPath.empty() && cast.empty() && director.empty() && writer.empty();
+  }
+};
+
+// Owns an EpgEntryExtras only when a programme has one; copying copies it, so EpgEntry stays an ordinary value type.
+class EpgEntryExtrasHolder
+{
+public:
+  EpgEntryExtrasHolder() = default;
+  EpgEntryExtrasHolder(const EpgEntryExtrasHolder& other)
+      : m_extras(other.m_extras ? std::make_unique<EpgEntryExtras>(*other.m_extras) : nullptr)
+  {
+  }
+  EpgEntryExtrasHolder(EpgEntryExtrasHolder&&) noexcept = default;
+  EpgEntryExtrasHolder& operator=(const EpgEntryExtrasHolder& other)
+  {
+    if (this != &other)
+      m_extras = other.m_extras ? std::make_unique<EpgEntryExtras>(*other.m_extras) : nullptr;
+    return *this;
+  }
+  EpgEntryExtrasHolder& operator=(EpgEntryExtrasHolder&&) noexcept = default;
+
+  // Keeps nothing for an all-empty value, so a programme without any of the four fields allocates nothing.
+  void Set(EpgEntryExtras&& extras)
+  {
+    if (extras.IsEmpty())
+      m_extras.reset();
+    else
+      m_extras = std::make_unique<EpgEntryExtras>(std::move(extras));
+  }
+  const EpgEntryExtras* Get() const
+  {
+    return m_extras.get();
+  }
+
+private:
+  std::unique_ptr<EpgEntryExtras> m_extras;
+};
+
+// The programme's channel is the key of the map Parse() fills, not a field here. Members are ordered largest first so
+// the struct has no padding inside it; tests/test_xmltv_parser.cpp pins the size.
 struct EpgEntry
 {
-  std::string channelXmltvId;
   std::string title;
   std::string subtitle; // xmltv <sub-title> -- episode title, not a plot summary
   std::string description;
-  std::vector<std::string> categories; // xmltv <category>, 0+ (can repeat)
-  std::string iconPath;                // xmltv <icon src="..."> -- per-programme
-                                       // poster/artwork, distinct from the
-                                       // channel's own logo
-  std::string cast;                    // joined actor/presenter/guest/producer/commentator/
-                                       // composer/editor credits, comma-separated
-                                       // (EPG_STRING_TOKEN_SEPARATOR)
-  std::string director;                // joined <credits><director>, comma-separated
-  std::string writer;                  // joined <credits><writer>/<adapter>, comma-separated
-  int year = 0;                        // parsed from <date>'s leading YYYY; 0 = unknown
   std::string firstAired;              // <date> normalized via NormalizeXmlTvDateToW3C()
                                        // below (YYYY-MM-DD or just YYYY), empty = unknown
-  bool isNew = false;                  // <new/> present
-  bool isPremiere = false;             // <premiere/> present
-  bool isLive = false;                 // <live/> present
+  std::vector<std::string> categories; // xmltv <category>, 0+ (can repeat)
+  EpgEntryExtrasHolder extras;         // icon and credits; read through the accessors below
   time_t startTime = 0;
   time_t endTime = 0;
-  int seasonNumber = -1;  // -1 = unknown; xmltv_ns is 0-indexed, we store as
-  int episodeNumber = -1; // human-readable (1-indexed) once parsed
+  int year = 0;            // parsed from <date>'s leading YYYY; 0 = unknown
+  int seasonNumber = -1;   // -1 = unknown; xmltv_ns is 0-indexed, we store as
+  int episodeNumber = -1;  // human-readable (1-indexed) once parsed
+  bool isNew = false;      // <new/> present
+  bool isPremiere = false; // <premiere/> present
+  bool isLive = false;     // <live/> present
+
+  const std::string& IconPath() const
+  {
+    return ExtraOrEmpty(&EpgEntryExtras::iconPath);
+  }
+  const std::string& Cast() const
+  {
+    return ExtraOrEmpty(&EpgEntryExtras::cast);
+  }
+  const std::string& Director() const
+  {
+    return ExtraOrEmpty(&EpgEntryExtras::director);
+  }
+  const std::string& Writer() const
+  {
+    return ExtraOrEmpty(&EpgEntryExtras::writer);
+  }
+
+private:
+  const std::string& ExtraOrEmpty(std::string EpgEntryExtras::*field) const
+  {
+    static const std::string kEmpty;
+    const EpgEntryExtras* extrasValue = extras.Get();
+    return extrasValue ? extrasValue->*field : kEmpty;
+  }
 };
 
 // Normalizes an XMLTV <date> value into the "YYYY-MM-DD"/"YYYY-MM" shape

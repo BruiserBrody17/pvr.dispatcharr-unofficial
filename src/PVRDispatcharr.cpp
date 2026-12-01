@@ -4093,14 +4093,17 @@ try
     tag.SetPlot(entry.description);
     tag.SetStartTime(entry.startTime);
     tag.SetEndTime(entry.endTime);
-    if (!entry.iconPath.empty())
-      tag.SetIconPath(entry.iconPath);
-    if (!entry.cast.empty())
-      tag.SetCast(entry.cast);
-    if (!entry.director.empty())
-      tag.SetDirector(entry.director);
-    if (!entry.writer.empty())
-      tag.SetWriter(entry.writer);
+    if (const dispatcharr::EpgEntryExtras* extras = entry.extras.Get())
+    {
+      if (!extras->iconPath.empty())
+        tag.SetIconPath(extras->iconPath);
+      if (!extras->cast.empty())
+        tag.SetCast(extras->cast);
+      if (!extras->director.empty())
+        tag.SetDirector(extras->director);
+      if (!extras->writer.empty())
+        tag.SetWriter(extras->writer);
+    }
     // See ShouldIncludeEpisodeDates()'s own doc comment in EpgTagUtil.h for
     // why Year/FirstAired are only passed through with a real episode
     // identity -- both derive from the same XMLTV <date> element, which a
