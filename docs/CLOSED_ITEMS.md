@@ -71,6 +71,12 @@ under a new tag, after which playback ended and `stop_buffer` followed. On the y
 `If-None-Match` in 403 polls, and the previous addon against 0.8.21 got 200s only. Kodi 21 is checked with the `Omega`
 port.
 
+**Checked live on Kodi 21 2026-12-01** (Kodi 21.3, Linux, the `Omega` port's CI build) with `timeshift_buffer` 0.8.21,
+through a logging forwarder: most polls at the live edge answered 304, each sending the tag of the previous full
+answer; a pause past the idle timeout kept its viewer; each reopen's first poll sent no tag; compatible both ways (with
+0.8.20 no tags were sent; the previous addon with 0.8.21 got only full answers); about 91% fewer manifest bytes on a
+young buffer.
+
 #### `EpgEntry` is 352 bytes, most of it inline strings few programmes use
 
 **Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; memory, measured; optional.** After the
@@ -115,6 +121,10 @@ field to the previous build's, with the guide database cleared before each build
 guide, measured with glibc's heap counters, was 18% less than before this change and 35% less than 0.14.6's. Decimal
 channel numbers were not checked live.
 
+**Checked live on Kodi 21 2026-12-01** (Kodi 21.3, Linux, the `Omega` port's CI build) on the lab's real guide: every
+field of every programme both dumps shared, across 16 channels, identical to the previous build's; Kodi's whole-process
+resident memory on an idle fresh launch about 3% lower (one sample).
+
 #### `GetStreamTimes()` builds the live buffer's times from four separately locked calls
 
 **Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; consistency; untested side; low value.**
@@ -146,6 +156,12 @@ position while the end grew, -30 s and to-live seeks landed where the content di
 stop gave 4 `start_buffer` and 5 stop calls and no `GetStreamTimes` errors in `kodi.log`. The buffer's roll-off with a
 short `buffer_minutes` was not run (it needs the lab server's plugin settings changed). With this change the addon
 polled the manifest about 1.6 to 1.75 times a second, against 2.6 for the build before it.
+
+**Checked live on Kodi 21 2026-12-01** (Kodi 21.3, Linux, the `Omega` port's CI build, where `GetStreamTimes()` keeps
+its in-progress-recording branch after the one live call): a Server-side seek bar with a fixed start and a growing end,
+30 s and 75 s pauses, seeks back 30 s and to live, and five fast switches with no `GetStreamTimes` errors. A disposable
+in-progress recording played with Server-side mode still set took the recording branch on every call, its duration
+growing, so the live branch did not shadow it; a live channel afterwards took the live branch again.
 
 #### PVRDispatcharr: the per-kind timer methods keep an early-return shape most cannot use
 
@@ -187,6 +203,13 @@ notification and no DELETE; a disposable recurring rule was saved unchanged (no 
 PATCHes), had its First Day moved (one PATCH) and was deleted (rule and occurrences 404). Not run live: a manual
 one-time timer with a typed name, the sibling-rule refusal, re-keying a description-only rule and moving First Day past
 the end date; the Catch2 tables and the glue `functional` scenario cover those orders and refusals.
+
+**Checked live on Kodi 21 2026-12-01** (Kodi 21.3, Linux, the `Omega` port's CI build) against Dispatcharr 0.34.1,
+through a logging forwarder: an EPG one-time timer added and deleted; a disposable series rule saved in place (one
+upsert, no DELETE), re-keyed by its search text (a POST and a DELETE), moved to another channel (its tvg_id from that
+channel's effective EPG row) and deleted; a description-only rule's delete refused with its notification and no DELETE;
+a disposable recurring rule saved unchanged (no PATCH), disabled and re-enabled (two PATCHes), its First Day moved (one
+PATCH) and deleted (rule and occurrences 404).
 
 #### The Kodi repository checks nothing per zip, so its index alone decides what Kodi installs
 
