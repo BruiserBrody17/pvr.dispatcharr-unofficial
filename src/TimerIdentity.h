@@ -382,6 +382,69 @@ inline bool IsSeriesRuleSafeToDeleteFromKodi(const std::string& title)
   return !title.empty();
 }
 
+// What PVRDispatcharr::DeleteSeriesTimer() does, the refusals in the order they are checked; each has its own log
+// line, notification and error text there. `ambiguous` is FindSeriesRuleIndexByClientIndex() answering
+// kAmbiguousSeriesRuleIndex (below), `foundInCache` that it found the rule, and `deleteTakesSibling`
+// SeriesRuleDeleteTakesSibling() for the cached rule. A rule not in the cache is never deleted by an identity guessed
+// from Kodi's copy: that delete sent no EPG source and removed every source's rule with that title and tvg_id.
+enum class SeriesRuleDeleteAction
+{
+  kRefuseAmbiguous,
+  kRefuseNotInCache,
+  kRefuseNoTitle,
+  kRefuseTakesSibling,
+  kDelete,
+};
+
+inline SeriesRuleDeleteAction DecideSeriesRuleDelete(bool ambiguous, bool foundInCache, const std::string& title,
+                                                     bool deleteTakesSibling)
+{
+  if (ambiguous)
+    return SeriesRuleDeleteAction::kRefuseAmbiguous;
+  if (!foundInCache)
+    return SeriesRuleDeleteAction::kRefuseNotInCache;
+  if (!IsSeriesRuleSafeToDeleteFromKodi(title))
+    return SeriesRuleDeleteAction::kRefuseNoTitle;
+  if (deleteTakesSibling)
+    return SeriesRuleDeleteAction::kRefuseTakesSibling;
+  return SeriesRuleDeleteAction::kDelete;
+}
+
+// What PVRDispatcharr::UpdateSeriesTimer() does with an edit, before its create. `ambiguous` and `foundOldRule` are
+// FindSeriesRuleIndexByClientIndex()'s answer, the old fields the cached rule's, the new ones what the edit sends.
+// An edit that changes the identity of a rule with no title is refused before the create, not after: the create
+// would make the replacement and the original would then have to be deleted, and that delete removes every upcoming
+// recording on the channel (IsSeriesRuleSafeToDeleteFromKodi()). An edit that keeps the identity is an in-place
+// upsert and goes through. `replacesOldRule` (kSave only) is ShouldReplaceSeriesRuleOnEdit(): once the create
+// succeeds, the old rule is deleted, unless SeriesRuleDeleteTakesSibling() says that delete would take another rule,
+// which needs the whole rule cache and stays with the caller.
+enum class SeriesRuleEditAction
+{
+  kRefuseAmbiguous,
+  kRefuseRekeyWithoutTitle,
+  kSave,
+};
+
+struct SeriesRuleEditPlan
+{
+  SeriesRuleEditAction action = SeriesRuleEditAction::kSave;
+  bool replacesOldRule = false;
+};
+
+inline SeriesRuleEditPlan PlanSeriesRuleEdit(bool ambiguous, bool foundOldRule, const std::string& oldTitle,
+                                             const std::string& oldTvgId, int oldEpgSourceId,
+                                             const std::string& newTitle, const std::string& newTvgId,
+                                             int newEpgSourceId)
+{
+  if (ambiguous)
+    return {SeriesRuleEditAction::kRefuseAmbiguous, false};
+  const bool replaces = foundOldRule && ShouldReplaceSeriesRuleOnEdit(oldTitle, oldTvgId, oldEpgSourceId, newTitle,
+                                                                      newTvgId, newEpgSourceId);
+  if (replaces && !IsSeriesRuleSafeToDeleteFromKodi(oldTitle))
+    return {SeriesRuleEditAction::kRefuseRekeyWithoutTitle, false};
+  return {SeriesRuleEditAction::kSave, replaces};
+}
+
 // Fix for a real, confirmed bug: PVRDispatcharr::UpdateTimer()/DeleteTimer()'s
 // own series-rule branches used to re-derive tvgId from the channel's
 // own *current* state (ResolveSeriesRuleTvgId(ch->epgDataId, ch->tvgId))
