@@ -405,6 +405,16 @@ def test_an_asset_path_leaving_the_art_directory_is_refused(tmp_path):
             repo.build_index(tmp_path / "site", "22", TAG, [z])
 
 
+@pytest.mark.parametrize("path", ["../x.zip", "a/../../x.zip", "/x.zip", "a//x.zip", "a\\x.zip", "x.zip?", "", None])
+def test_an_index_path_that_is_not_plain_is_refused(tmp_path, path):
+    entry = ET.fromstring(_addon_xml())
+    if path is not None:
+        ET.SubElement(repo.metadata_element(entry), "path").text = path
+    with pytest.raises(repo.RepoError, match="not a plain relative path"):
+        repo.write_index(tmp_path, [entry])
+    assert not (tmp_path / "addons.xml").exists()
+
+
 def test_rebuilding_drops_art_of_the_previous_release(tmp_path):
     site = tmp_path / "site"
     art = {"files": {"resources/icon.png": b"PNG"}, "assets": ["resources/icon.png"]}
@@ -445,6 +455,19 @@ def test_repository_indexes_itself_at_the_zip_it_wrote(tmp_path):
     assert _meta(entry).findtext("path") == name
     assert (site / name).is_file()
     assert (site / ".nojekyll").is_file()
+
+
+def test_a_repository_version_that_would_leave_the_site_is_refused(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    template = (repo.REPOSITORY_SOURCE / "addon.xml.in").read_text(encoding="utf-8")
+    bad = re.sub(r'(<addon id="repository[^>]*version=")[^"]*', r"\g<1>0.1.0/../../evil", template, count=1)
+    assert bad != template
+    (source / "addon.xml.in").write_text(bad, encoding="utf-8")
+    monkeypatch.setattr(repo, "REPOSITORY_SOURCE", source)
+    with pytest.raises(repo.RepoError, match="not a plain relative path"):
+        _build_repository(tmp_path / "site")
+    assert not (tmp_path / "site").exists()
 
 
 def test_an_older_repository_zip_is_removed(tmp_path):

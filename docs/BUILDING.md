@@ -1074,7 +1074,9 @@ the build itself and installs new releases automatically (README.md's "Installin
 The addon zips are not copied to the site. Each index entry names its zip under
 `https://github.com/BruiserBrody17/pvr.dispatcharr-unofficial/releases/download/` with a `<path>` (`<tag>/<asset>`),
 so Kodi downloads the release assets that passed the gate, following GitHub's redirect. There are no per-zip hashes
-(Kodi's `<hashes>` would need a `.sha256` next to every zip, extra release assets); the zips come over HTTPS.
+(Kodi's `<hashes>` would need a `.sha256` next to every zip, extra release assets in the same release, so they
+would not catch a swapped zip; `docs/CLOSED_ITEMS.md`, "The Kodi repository checks nothing per zip"); the zips come
+over HTTPS. The tool refuses to write an index `<path>` that is not plain names joined by `/`.
 
 **Updating it, after a release is published** (step 5 of "Release assets" above; never before, or the index names
 zips that are not there yet). Rewrite only the line that released, from the same eight gated zips (the plugin zips

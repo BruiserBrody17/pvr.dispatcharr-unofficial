@@ -200,7 +200,18 @@ def addons_xml(entries):
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<addons>\n' + body + "</addons>\n"
 
 
+def check_index_path(text):
+    """A <path> Kodi joins to the datadir: plain names only. Kodi's one containment check is a string prefix against
+    the datadir (URIUtils::PathHasParent in CRepository::ResolvePathAndHash), which a `..` gets past once libcurl
+    collapses it, so the index sent to Kodi must not hold one even when a mistake upstream of here put it there."""
+    segments = (text or "").split("/")
+    if not all(re.fullmatch(r"[A-Za-z0-9._-]+", s) and s not in (".", "..") for s in segments):
+        raise RepoError("index path %r is not a plain relative path" % text)
+
+
 def write_index(directory, entries):
+    for entry in entries:
+        check_index_path(metadata_element(entry).findtext("path"))
     text = addons_xml(entries).encode("utf-8")
     (directory / "addons.xml").write_bytes(text)
     (directory / "addons.xml.sha256").write_text(hashlib.sha256(text).hexdigest() + "  addons.xml\n")
@@ -348,6 +359,7 @@ def build_repository(site, site_url, download_url, stamp, allow_http=False):
         if f.is_file() and rel != "addon.xml.in":
             members[REPOSITORY_ID + "/" + rel] = f.read_bytes()
     zip_name = "%s-%s.zip" % (REPOSITORY_ID, version)
+    check_index_path(zip_name)  # it is a file name here too, so before anything is written
     site.mkdir(parents=True, exist_ok=True)
     for old in site.glob(REPOSITORY_ID + "-*.zip"):
         if old.name != zip_name:

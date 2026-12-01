@@ -6,6 +6,43 @@
 
 ### Fixed
 
+#### The Kodi repository checks nothing per zip, so its index alone decides what Kodi installs
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; the tool side is unit-testable, Kodi's behaviour is live-only.** All three `<dir>`
+entries in the repository addon's `addon.xml.in` set `<hashes>false</hashes>`, and the index's `.sha256` comes from the
+same site as the index, so it catches corruption, not tampering. Read in the Kodi 22 source (`addons/Repository.cpp`,
+`AddonInstaller.cpp`, `AddonInfoBuilder.cpp`): with hashes off a downloaded zip gets no digest check, a zip's URL is the
+datadir joined with the index's `<path>`, and the only containment check is a string prefix against the datadir, which
+a `..` in the path gets past once libcurl collapses it. So whoever can push the `gh-pages` branch, or serve the
+`github.io` name after an account rename, can publish a higher version whose path points at any zip, including a new
+repository addon, and Kodi's default auto-update installs it; and a swapped release asset alone goes unnoticed because
+no hash is published. Today `gh-pages` write and release write are the same GitHub permission, so this adds no new
+attacker. The `..` step is from reading the source, not run. Fix (hardening): `<hashes>sha256</hashes>` with a
+`.sha256` per zip written by `build_kodi_repo.py` (catches a swapped asset, not a `gh-pages` writer), refuse `..` in any
+path it writes, and protect `gh-pages` on GitHub (no force-push, restricted pushers).
+
+**Closed 2026-12-01: the index paths are checked; the per-zip hashes stay off on purpose; `gh-pages` protection is the
+maintainer's GitHub setting.** `build_kodi_repo.py` now refuses to write an index whose `<path>` is anything but plain
+names joined by `/` (`check_index_path`, applied to every entry `write_index` writes), and checks the repository
+addon's own zip name before writing anything, since its version names a file in the site too. The release index's
+paths could not hold a `..` before either (the tag and the asset name are both matched against fixed patterns), so this
+guards the tool against a mistake upstream of it, not against a `gh-pages` writer, who does not run it.
+`test_build_kodi_repo.py`: eight bad paths and a repository version of `0.1.0/../../evil` are refused with nothing
+written; all nine tests fail on the previous tool.
+
+Hashes were left off after reading `CRepository::ResolvePathAndHash` and `CAddonInstallJob::DoWork` (Kodi 21.3 and
+22.0 RC1 read the same). With `<hashes>sha256</hashes>` Kodi takes the digest from a `Content-SHA256` header, which
+GitHub's release downloads do not send, or else from `<zip URL>.sha256`, so each release would need six more assets
+beside its addon zips. Those sit in the same release as the zips they vouch for: whoever can replace a zip can replace
+its `.sha256`, so the check would catch corruption (already unlikely over HTTPS), not a swapped asset as the entry
+above expected. It would also change how Kodi downloads: to read that header Kodi opens the zip's URL with
+`redirect-limit=0` and then downloads from the redirect's target, here GitHub's signed asset URL, whose last path part
+is not the zip's name (Kodi drops the query when it names the local package). Whether every platform's installer copes
+with that would take a live install and update on each, and a release missing one `.sha256` would fail that
+platform's installs and updates. For the repository addon's own `<dir>`, served from `gh-pages`, a hash file would come from the same branch as the
+index, so it adds nothing there either. Revisit if the zips ever come from somewhere other than the release whose
+writers also hold `gh-pages`.
+
 #### Kodi 22's first-play probe is gone on Dispatcharr 0.34 and on Kodi 22.0-RC2
 
 **Opened 2026-11-28 as "Dispatcharr 0.34 answers HEAD on a live stream with 200, and the Kodi 22 warm-up was designed
