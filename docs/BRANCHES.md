@@ -97,7 +97,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`c019a47`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`7cabafe`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -338,6 +338,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `29bde71` | `3461ed9` (`git cherry-pick -x`, without `[skip ci]`; `DispatcharrClient.cpp`/`.h` by hand: no warm hold here, so five one-shot sites and three privatised methods, the completed-recording read's header list converted by hand; `OPEN_ITEMS.md` and the `CLOSED_ITEMS.md` entry in `Omega`'s own wording; the live check was made on this `Omega` build; fast-forwarded) | The curl holders at the one-shot requests with `reset()` at the old cleanup points, `DescribeBoundedFetchFailure()`, and the class-only methods made private |
 | `892ae2c` | `fd0a45d` (by hand: only the `API_NOTES.md` 0.34.1 section, with the HEAD bullet worded for Kodi 21, and `Omega`'s own item, "`API_NOTES.md` has no section for Dispatcharr 0.34", closed with its counts; committed straight to `Omega`, docs only) | Kodi 22's first-play probe gone on Dispatcharr 0.34 and on Kodi 22.0-RC2, and the 0.34.1 notes. Not ported: the `StreamWarmUp.h` comment, the glue fake's HEAD 200 and the warm-up's docs, since `Omega` has no warm-up (Kodi 21 sends one GET). |
 | `c019a47` | `c849d95` (`git cherry-pick -x`, `OPEN_ITEMS.md`/`CLOSED_ITEMS.md` resolved by hand for `Omega`'s counts) | Kodi repository tool refuses non-plain index paths; per-zip hashes left off on purpose. |
+| `7cabafe` | `59b53af` (by hand: the same docs edit with `Omega`'s counts, its emptied release and CI section marked none open; committed straight to `Omega`, docs only) | The forge honours the workflow's read-only `permissions:` block (throwaway-branch probe). |
 
 ## Dependencies that differ by Kodi release
 
