@@ -6,6 +6,18 @@
 
 ### Fixed
 
+#### `API_NOTES.md` has no section for Dispatcharr 0.34
+
+**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW, documentation.** `API_NOTES.md` had sections for
+0.32.0 and 0.33.0 but only the start of one for 0.34 (the failed-API-key limit, 2026-11-30), though the README says the
+addon is verified against 0.34.1. The sweep found one change that belongs there, the live proxy answering HEAD with 200
+since 0.34.0, and the 2026-11-29 documentation sweep collected more from 0.34.1's source. **Fixed 2026-12-01:** the
+0.34.1 section has the HEAD answer, the Standard-user and DVR-viewer permissions, the XMLTV export's server-side
+limits, the admin-only socket messages, plugin actions in Celery and the `/swagger/` redirect. The HEAD answer was
+confirmed live the same day on `Piers` (Kodi 22 RC1 and RC2 against the lab's 0.34.1 through a logging proxy: 200 and
+`video/mp2t` in about 20 ms, nothing started on the channel); Kodi 21 sends one GET and no HEAD, so it is not affected
+here. The rest is read from the source, not run.
+
 #### DispatcharrClient: finish the curl RAII conversion and narrow its public surface
 
 **Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; structural; untested side.**

@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**19 open, 507 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**18 open, 508 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -24,11 +24,6 @@ confirmed. The open ones came from:
   fixed, the guide's spare vector capacity given back, an unchanged live manifest left unparsed, the live open's
   file-server probe skipped after the manifest route answered, its small leftovers done and the curl holders used at
   the five one-shot requests, on 2026-11-30.
-- One from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
-  every finding checked against the code before it was filed, all LOW; its PVR and Kodi 22 warm-up findings are `Piers`
-  only, and the HEAD change is filed here as the missing 0.34 notes); its three tooling findings (the glue CI script's
-  verdict, the release gate's Kodi and resources check, the CI skip's pull-request check), its four plugin findings,
-  its four untested helper behaviours and its failed-API-key limit finding were fixed on 2026-11-29 and 2026-11-30.
 - Three from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
   0.34.1's source, every finding checked against the code before it was filed, all LOW); its plain-HTTP repository
   URLs were refused, and its two `recording_edl` findings, the guide icon's scheme, the clear-text API key, the stack
@@ -54,7 +49,10 @@ findings, the three `timeshift_buffer` findings, the EDL fetch's timeout, the se
 2026-11-23, the two DVR padding findings on 2026-11-24). The CI speed sweeps of 2026-11-27 and 2026-11-28 left nothing open
 either, nor did the 2026-11-29 documentation sweep, made on `Piers` and checked against `Omega`'s docs (six read-only reviews by
 area, 68 findings, all LOW or MEDIUM, fixed the same day; of its two non-documentation items, the tooling hazard was
-fixed on 2026-11-29 and the `timeshift_buffer` manifest lock on 2026-11-30). The one item the 2026-11-30 live check
+fixed on 2026-11-29 and the `timeshift_buffer` manifest lock on 2026-11-30). Nothing is left from the 2026-11-28 bug and hardening sweep
+either (six read-only reviews by area against Dispatcharr 0.34.1's source, all LOW; its PVR and Kodi 22 warm-up findings
+are `Piers` only): its tooling, plugin, helper-test and failed-key findings were fixed on 2026-11-29 and 2026-11-30, and its last, the
+missing 0.34 notes, on 2026-12-01. The one item the 2026-11-30 live check
 of the bind-mount scrub fix filed (a DVR template inside `/data/db` or another Dispatcharr folder) was fixed the same
 day.
 
@@ -65,11 +63,11 @@ day.
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 1 |
 | Open: Release, CI and manual testing | 2 |
-| Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
+| Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 4 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 451 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 452 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -298,24 +296,6 @@ same in 0.33.0; 0.34.0 gave it its own HDHR Default Output Format, MPEG-TS unles
 `CLOSED_ITEMS.md`'s "Pin the live proxy's output format to MPEG-TS". Worth reporting to Dispatcharr (the DVR half) once seen: on a
 server nobody else uses (the setting is server-wide), set Default Output Format to HLS, record a
 short programme, and check the file.
-
-#### `API_NOTES.md` has no section for Dispatcharr 0.34
-
-**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW, documentation.** `API_NOTES.md` has sections for
-0.32.0 and 0.33.0 but none for 0.34, though the README says the addon is verified against 0.34.1. One change found by
-the sweep belongs there: since 0.34.0 the live proxy answers HEAD with 200 and the output container's Content-Type,
-without registering a client or opening upstream (`stream_ts()` in `apps/proxy/live_proxy/views.py` in 0.34.1; it used
-to answer 405). Kodi 21 sends one GET and is not affected; on `Piers` it decides whether Kodi 22's first-play warm-up is
-still needed (filed there). The section was started on 2026-11-30 with the failed-API-key limit. More material,
-read in 0.34.1's source during the 2026-11-29 documentation sweep: list and retrieve on channels, channel groups and
-core settings need `IsStandardUser` (`user_level >= 1`, `apps/accounts/permissions.py`), so a Streamer account gets
-nothing with any credential; the XMLTV export's past-days cap and defaults are a server policy
-(`epg_settings.epg_history_max_days`, `epg_default_prev_days`, `epg_default_days`); the `updates` socket withholds
-`ADMIN_ONLY_UPDATE_TYPES` (stats and plugin-task messages, `dispatcharr/consumers.py`) from non-admins, none of them
-the recording or refresh events the addon follows; recordings list and retrieve need `IsDVRViewer` and are scoped to
-the channels the user may reach (`recordings_queryset_for_user()`, `apps/channels/dvr_access.py`); `/swagger/` is a
-permanent redirect to `/api/swagger/`; and plugin actions run as Celery tasks, with a 500 for a plugin's own error.
-Fix: add the rest to the section.
 
 ### Known gaps, deliberately deferred
 
