@@ -4237,3 +4237,9 @@ the full reasoning and what's still open on both sides. Verification of
 everything else stays manual: smoke-testing against a real Dispatcharr
 instance and real/emulated Kodi installs (Windows, macOS, Linux via Kodi
 Flatpak, CoreELEC on an ODROID N2+), driven via Kodi's JSON-RPC webserver.
+
+2026-12-01: `test_build_kodi_repo.py` checks that every `<path>` the repository tool writes into an index is plain names
+joined by `/`: `..`, `.`, a leading or doubled `/`, a backslash, a `?`, an empty path and no path at all are refused
+with no `addons.xml` written, and a repository addon version of `0.1.0/../../evil` is refused before the site is
+created (it names the repository zip's file too). Kodi's one containment check on a zip's URL is a string prefix that a
+`..` gets past (`docs/CLOSED_ITEMS.md`, "The Kodi repository checks nothing per zip"). All nine fail on the previous tool.

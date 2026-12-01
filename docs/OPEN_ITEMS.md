@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**18 open, 508 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**17 open, 509 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -24,11 +24,12 @@ confirmed. The open ones came from:
   fixed, the guide's spare vector capacity given back, an unchanged live manifest left unparsed, the live open's
   file-server probe skipped after the manifest route answered, its small leftovers done and the curl holders used at
   the five one-shot requests, on 2026-11-30.
-- Three from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
+- Two from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
   0.34.1's source, every finding checked against the code before it was filed, all LOW); its plain-HTTP repository
   URLs were refused, and its two `recording_edl` findings, the guide icon's scheme, the clear-text API key, the stack
   overflow on a deeply nested answer and the parse memory the size caps did not bound fixed, on 2026-11-30;
-  its documentation finding (`SECURITY.md` and the plugin docs) on 2026-11-30.
+  its documentation finding (`SECURITY.md` and the plugin docs) on 2026-11-30; and its Kodi repository finding closed
+  on 2026-12-01 with the index paths checked and the per-zip hashes left off on purpose.
 - One from the 2026-11-29 review and live check of `Piers`'s settings re-delivery destroy fix: the half second a
   destroy waits before its abort reaches a request in flight.
 
@@ -62,12 +63,12 @@ day.
 | Open: Fix known, not yet done | 0 |
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 1 |
-| Open: Release, CI and manual testing | 2 |
+| Open: Release, CI and manual testing | 1 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 4 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 452 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 453 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -174,21 +175,6 @@ and a scratch run of the server. Decide whether to move the token to a request h
 it is a coordinated plugin and addon change, verified live) or keep the query string and say so in the README.
 
 ### Release, CI and manual testing
-
-#### The Kodi repository checks nothing per zip, so its index alone decides what Kodi installs
-
-**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; the tool side is unit-testable, Kodi's behaviour is live-only.** All three `<dir>`
-entries in the repository addon's `addon.xml.in` set `<hashes>false</hashes>`, and the index's `.sha256` comes from the
-same site as the index, so it catches corruption, not tampering. Read in the Kodi 22 source (`addons/Repository.cpp`,
-`AddonInstaller.cpp`, `AddonInfoBuilder.cpp`): with hashes off a downloaded zip gets no digest check, a zip's URL is the
-datadir joined with the index's `<path>`, and the only containment check is a string prefix against the datadir, which
-a `..` in the path gets past once libcurl collapses it. So whoever can push the `gh-pages` branch, or serve the
-`github.io` name after an account rename, can publish a higher version whose path points at any zip, including a new
-repository addon, and Kodi's default auto-update installs it; and a swapped release asset alone goes unnoticed because
-no hash is published. Today `gh-pages` write and release write are the same GitHub permission, so this adds no new
-attacker. The `..` step is from reading the source, not run. Fix (hardening): `<hashes>sha256</hashes>` with a
-`.sha256` per zip written by `build_kodi_repo.py` (catches a swapped asset, not a `gh-pages` writer), refuse `..` in any
-path it writes, and protect `gh-pages` on GitHub (no force-push, restricted pushers).
 
 #### Unchecked: whether the forge honours the workflow's read-only `permissions:` block
 
