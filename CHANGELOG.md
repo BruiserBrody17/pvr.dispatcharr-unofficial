@@ -10,7 +10,12 @@ Versions before `0.2.0` aren't itemized here -- that was this project's
 initial scaffold and buildout, before it had any tagged releases to
 compare against.
 
-## [Unreleased] -- addon
+## [0.14.7] - 2026-12-01
+
+For Kodi 22 only, and still built against Kodi 22.0 RC1, so it is a pre-release like `0.14.6`; it also runs on Kodi
+22.0 RC2. Kodi 21 users want `0.13.7` (tag `0.13.7-Omega`), which has the same changes apart from the Kodi 22
+shutdown fix below. It bundles `timeshift_buffer` `0.8.21` and `recording_edl` `0.2.5` (below), which both need
+redeploying to Dispatcharr. It carries the same eight downloads as `0.14.6`.
 
 ### Fixed
 
@@ -47,7 +52,7 @@ compare against.
   (default settings) takes about 0.6 Mbit/s per viewer this way, against about 6.4 with the plugin's previous release,
   0.8.20. That matters most on Wi-Fi or over a slow link.
 
-## `recording_edl` [0.2.5] - Unreleased
+## `recording_edl` [0.2.5] - 2026-12-01
 
 Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
 
@@ -65,7 +70,7 @@ Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
   error; one further up is scrubbed without going into them, and the scrub reports and logs that it skipped them each
   time it runs.
 
-## `timeshift_buffer` [0.8.21] - Unreleased
+## `timeshift_buffer` [0.8.21] - 2026-12-01
 
 Plugin only. **Requires redeploying the updated plugin to Dispatcharr.** Works with every addon release.
 
@@ -77,8 +82,8 @@ Plugin only. **Requires redeploying the updated plugin to Dispatcharr.** Works w
 - With several channels buffering at once on slow storage, one channel starting or catching up no longer holds up the
   others' manifests.
 - When the manifest has not changed since a client last fetched it, the plugin now answers with a short "unchanged"
-  reply instead of sending it again, for an addon that asks that way (the next addon release). Older addons get the
-  whole manifest as before.
+  reply instead of sending it again, for an addon that asks that way (`0.14.7` and `0.13.7` or later). Older addons get
+  the whole manifest as before.
 
 ## [0.14.6] - 2026-11-29
 
