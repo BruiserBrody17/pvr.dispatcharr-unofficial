@@ -77,6 +77,22 @@ bool ReadStartAnswerManifestRoute(const nlohmann::json& result, std::string& rou
 // apart.
 bool WrapManifestRouteAnswer(bool transferOk, long httpStatus, const std::string& body, nlohmann::json& envelopeOut);
 
+// What one GET of the manifest route came to (FetchLiveManifestRoute()). From timeshift_buffer 0.8.21 a manifest
+// answer carries an ETag, and a poll that names the last applied one in If-None-Match gets a 304 with no body while
+// nothing has changed: about five polls in six at the live edge with 2 s segments (docs/CLOSED_ITEMS.md, "An unchanged
+// live manifest is still sent in full"). A 304 is NotModified only when the request asked with an ETag (`sentEtag` not
+// empty) and the 304 names that same tag (`answeredEtag`, compared without a W/ prefix) or none at all; a 304 to a
+// request without one, or naming another tag, did not come from the plugin's answer to this poll, and is Failed like
+// any other status but 200.
+enum class ManifestRouteOutcome
+{
+  Answered,
+  NotModified,
+  Failed,
+};
+ManifestRouteOutcome ClassifyManifestRouteResponse(bool transferOk, long httpStatus, const std::string& sentEtag,
+                                                   const std::string& answeredEtag);
+
 // Whether a manifest route answer is byte for byte the last one RefreshLiveManifest() applied, so it can be skipped
 // without parsing. Applying the same answer twice changes nothing: MergeLiveManifestSegments() below appends only
 // sequences above the newest one held, every valid entry of an applied answer is at or below it, and the newest entry

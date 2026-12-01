@@ -80,7 +80,9 @@ run "live (stream times while Close lands mid-poll)" TMO=30 T=60 -- live_times_c
 run "live (stream times while Close and a new Open land mid-poll)" TMO=30 T=60 -- live_times_close reopen
 # timeshift_buffer 0.8.19's manifest route: polled instead of the action, and the action again while it fails.
 run "live (manifest from the file server)" TMO=30 T=120 -- live_manifest_route
+run "live (manifest route with ETags, 304 while unchanged)" TMO=30 T=120 -- live_manifest_route_etag
 run "live (buffer dies at the tail, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_fatal_ends tail
+run "live (buffer dies at the tail, manifest route with ETags)" TMO=30 T=120 CTL="manifest_route=1&route_etag=1" -- live_fatal_ends tail
 run "live (buffer dies behind the tail, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_fatal_ends behind
 run "live (paused viewer whose buffer was replaced, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_paused_replaced
 run "live (buffer dies behind the tail, manifest route, 0.34 error replies)" TMO=30 T=120 CTL="manifest_route=1&plugin_v034_errors=1" -- live_fatal_ends behind
@@ -92,6 +94,7 @@ run "live (file server unreachable, manifest route)" TMO=30 T=120 CTL="manifest_
 # 2 s segments, as by default: most polls bring the same manifest back, which is not parsed again.
 run "live (manifest route, 2 s segments)" TMO=30 T=120 CTL="manifest_route=1&seg_ms=2000" -- live
 run "live (chaos seeker, manifest route, 2 s segments)" TMO=30 T=120 CTL="manifest_route=1&seg_ms=2000" -- live_chaos
+run "live (chaos seeker, manifest route with ETags, 2 s segments)" TMO=30 T=120 CTL="manifest_route=1&route_etag=1&seg_ms=2000" -- live_chaos
 run "live (6 s API latency)"     TMO=30 T=300 -- live_slow_open
 run "live (recycled segment, then 404s)" TMO=30 T=120 -- live_segment_recycled
 run "live (a read in a gap)"     TMO=30 T=60 -- live_read_gap

@@ -1015,6 +1015,60 @@ def test_the_manifest_route_sends_a_built_segment_list_with_its_kept_json(served
     assert segments.encoded == json.dumps(list(segments), separators=(",", ":")).encode("utf-8")
 
 
+def _manifest_poll_answer(entries=((3, "a.ts", 100, 2000), (4, "b.ts", 50, 2000))):
+    segments, total_bytes, total_ms = plugin._manifest_segments(list(entries))
+    return {"status": "ok", "http_port": 9192, "segments": segments, "total_bytes": total_bytes, "ended": False}
+
+
+def test_the_manifest_route_answers_304_without_a_body_to_the_etag_of_an_unchanged_answer(served, polls, monkeypatch):
+    answer = _manifest_poll_answer()
+    calls = []
+    monkeypatch.setattr(
+        plugin.Plugin, "_answer_live_manifest_poll", staticmethod(lambda *a, **k: calls.append(a) or answer)
+    )
+    path = f"/{_UUID}/manifest.json?token={_TOKEN}&viewer_id=v1"
+    status, headers, body = _request(served, "GET", path)
+    assert status == 200 and json.loads(body)["total_bytes"] == 150
+    etag = headers["ETag"]
+
+    status, headers, body = _request(served, "GET", path, headers={"If-None-Match": etag})
+    assert status == 304
+    assert body == b""
+    assert headers["ETag"] == etag
+    assert headers["Cache-Control"] == "no-store"
+    # The poll still ran, with everything it does (the viewer refresh, a stream-switch follow): only the body is left
+    # out.
+    assert len(calls) == 2
+
+
+def test_the_manifest_route_answers_200_when_the_answer_has_changed_since_the_etag(served, polls, monkeypatch):
+    answers = [_manifest_poll_answer(), _manifest_poll_answer([(3, "a.ts", 100, 2000), (4, "b.ts", 51, 2000)])]
+    monkeypatch.setattr(plugin.Plugin, "_answer_live_manifest_poll", staticmethod(lambda *a, **k: answers.pop(0)))
+    path = f"/{_UUID}/manifest.json?token={_TOKEN}"
+    _, first, _ = _request(served, "GET", path)
+    status, headers, body = _request(served, "GET", path, headers={"If-None-Match": first["ETag"]})
+    assert status == 200
+    assert json.loads(body)["total_bytes"] == 151
+    assert headers["ETag"] != first["ETag"]
+
+
+def test_the_manifest_route_never_answers_an_error_with_304(served, polls, monkeypatch):
+    # "not ready" or fatal has no segment list and so no ETag: an If-None-Match left over from a manifest, or "*", must
+    # still get the error itself.
+    monkeypatch.setattr(
+        plugin.Plugin,
+        "_answer_live_manifest_poll",
+        staticmethod(lambda *a, **k: {"status": "error", "fatal": True, "message": "ffmpeg exited"}),
+    )
+    for if_none_match in ('"00000000000000000000000000000000"', "*"):
+        status, headers, body = _request(
+            served, "GET", f"/{_UUID}/manifest.json?token={_TOKEN}", headers={"If-None-Match": if_none_match}
+        )
+        assert status == 200
+        assert "ETag" not in headers
+        assert json.loads(body)["fatal"] is True
+
+
 def test_the_manifest_route_passes_an_error_answer_through_as_200(served, polls, monkeypatch):
     # "not ready" and "fatal" are the plugin's answers, not the transport's: the addon reads them as it reads the
     # action's.

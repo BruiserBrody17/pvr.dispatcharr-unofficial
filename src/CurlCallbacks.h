@@ -62,6 +62,17 @@ size_t RecordingHeaderCallback(char* buffer, size_t size, size_t nitems, void* u
 // carries either way).
 size_t ContentLengthHeaderCallback(char* buffer, size_t size, size_t nitems, void* userdata);
 
+// Captures a response's "ETag:" header into the std::string at `userdata`, for the manifest route's If-None-Match
+// (timeshift_buffer 0.8.21, DispatcharrClient::FetchLiveManifestRoute()). The value goes back to the server in a
+// request header, so only a well-formed entity tag is kept: optionally W/, then a quoted run of printable ASCII other
+// than '"', at most kMaxEntityTagBytes in all. Anything else (a stray CR or LF included) leaves the output empty, and
+// the poll then simply asks without one. A status line ("HTTP/...") clears it, so a header of an earlier response in
+// the same transfer is not taken for the last one's.
+size_t EtagHeaderCallback(char* buffer, size_t size, size_t nitems, void* userdata);
+constexpr size_t kMaxEntityTagBytes = 128;
+// Whether `value` is an entity tag EtagHeaderCallback() keeps. Pure.
+bool IsUsableEntityTag(const std::string& value);
+
 // The sink for a response body read in full into a string, with a ceiling. The
 // unbounded sink every caller used before (WriteCallback) appended without limit,
 // so a server (or a proxy in front of one) that answered with a response far

@@ -4572,7 +4572,7 @@ bool DispatcharrClient::RefreshLiveManifest(bool force, std::string& error, bool
     return true;
 
   uint64_t session = 0;
-  std::string channelUuid, viewerId, accessToken, routeUrl, routeLogUrl, routeBaseUrl;
+  std::string channelUuid, viewerId, accessToken, routeUrl, routeLogUrl, routeBaseUrl, routeIfNoneMatch;
   auto now = std::chrono::steady_clock::now();
   {
     std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
@@ -4608,14 +4608,17 @@ bool DispatcharrClient::RefreshLiveManifest(bool force, std::string& error, bool
       routeLogUrl = BuildTimeshiftSegmentUrl(m_liveTimeshiftStream.segmentBaseUrl,
                                              m_liveTimeshiftStream.manifestRouteName, accessToken, viewerId, true);
       routeBaseUrl = m_liveTimeshiftStream.segmentBaseUrl;
+      routeIfNoneMatch = m_liveTimeshiftStream.lastAppliedRouteEtag;
     }
   }
 
   json response;
   // The manifest route first, when start_buffer's answer or a manifest has named one: the same answer, from the file
   // server, without a plugin action (TimeshiftFileServerKeepAlive.h, kManifestRouteRetryDelay, for why).
-  std::string routeBody;
-  const bool routeAnswered = !routeUrl.empty() && FetchLiveManifestRoute(routeUrl, routeLogUrl, routeBody);
+  std::string routeBody, routeEtag;
+  bool routeNotModified = false;
+  const bool routeAnswered = !routeUrl.empty() && FetchLiveManifestRoute(routeUrl, routeLogUrl, routeIfNoneMatch,
+                                                                         routeBody, routeEtag, routeNotModified);
   bool routeUnchanged = false;
   if (routeAnswered)
   {
@@ -4624,11 +4627,19 @@ bool DispatcharrClient::RefreshLiveManifest(bool force, std::string& error, bool
     // lock for the scans (docs/CLOSED_ITEMS.md, "The addon re-parses an unchanged live manifest on every poll").
     // Applying the same answer again changes nothing (IsUnchangedManifestRouteAnswer(), LiveManifestParser.h, for
     // why), so it is not parsed. The compare is under the lock because the last applied answer lives in the state.
+    // A 304 (timeshift_buffer 0.8.21) says the same without the body: it answers the ETag of the last applied answer,
+    // read above under m_liveRefreshMutex, which no other refresh can have replaced since.
     std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
-    routeUnchanged = m_liveTimeshiftStream.open && m_liveSession == session &&
-                     IsUnchangedManifestRouteAnswer(routeBody, m_liveTimeshiftStream.lastAppliedRouteBody);
+    routeUnchanged =
+        m_liveTimeshiftStream.open && m_liveSession == session &&
+        (routeNotModified || IsUnchangedManifestRouteAnswer(routeBody, m_liveTimeshiftStream.lastAppliedRouteBody));
     if (routeUnchanged)
       ++m_liveTimeshiftStream.unchangedManifestPolls;
+  }
+  if (routeNotModified && !routeUnchanged)
+  {
+    error = "the live timeshift stream was closed while its manifest was being fetched";
+    return false;
   }
   const bool fromRoute = routeUnchanged || (routeAnswered && WrapManifestRouteAnswer(true, 200, routeBody, response));
   if (routeAnswered && !fromRoute)
@@ -4728,9 +4739,15 @@ bool DispatcharrClient::RefreshLiveManifest(bool force, std::string& error, bool
   // Kept only once applied, so an answer that failed above (an error, a missing field) is parsed every time it comes.
   // An answer from the action is not the route's body, so the next route answer is parsed whatever it holds.
   if (fromRoute)
+  {
     m_liveTimeshiftStream.lastAppliedRouteBody = std::move(routeBody);
+    m_liveTimeshiftStream.lastAppliedRouteEtag = std::move(routeEtag);
+  }
   else
+  {
     m_liveTimeshiftStream.lastAppliedRouteBody.clear();
+    m_liveTimeshiftStream.lastAppliedRouteEtag.clear();
+  }
   return true;
 }
 
@@ -4761,18 +4778,31 @@ bool DispatcharrClient::RequestLiveManifestAction(const std::string& channelUuid
   return RequestPluginRun(kTimeshiftPluginRunPath, body, responseOut, error, httpStatusOut, requestTimeoutMs);
 }
 
-bool DispatcharrClient::FetchLiveManifestRoute(const std::string& url, const std::string& logUrl, std::string& bodyOut)
+bool DispatcharrClient::FetchLiveManifestRoute(const std::string& url, const std::string& logUrl,
+                                               const std::string& ifNoneMatch, std::string& bodyOut,
+                                               std::string& etagOut, bool& notModifiedOut)
 {
+  notModifiedOut = false;
   CurlEasyHandle curlHandle;
   CURL* curl = curlHandle.get();
   if (!curl)
     return false;
-  std::string body;
+  std::string body, etag;
   BoundedStringSink sink{&body, kMaxJsonResponseBytes};
   curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, BoundedWriteCallback);
   curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
+  curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, EtagHeaderCallback);
+  curl_easy_setopt(curl, CURLOPT_HEADERDATA, &etag);
   ApplyStandardCurlOptions(curl, GetCurlShare());
+  // Only an ETag EtagHeaderCallback() kept (IsUsableEntityTag()) is ever stored, so this header cannot carry a line
+  // break into the request.
+  CurlHeaderList headers;
+  if (!ifNoneMatch.empty())
+  {
+    headers.Append(("If-None-Match: " + ifNoneMatch).c_str());
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.get());
+  }
   // Its own bound, no longer than the short one (kManifestRouteTimeout): the action after a failed attempt gets its
   // full bound on top.
   const long timeoutMs = std::min<long>(
@@ -4783,10 +4813,17 @@ bool DispatcharrClient::FetchLiveManifestRoute(const std::string& url, const std
   const CURLcode res = curl_easy_perform(curl);
   long httpCode = 0;
   curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
-  if (res == CURLE_OK && httpCode == 200)
+  switch (ClassifyManifestRouteResponse(res == CURLE_OK, httpCode, ifNoneMatch, etag))
   {
+  case ManifestRouteOutcome::Answered:
     bodyOut = std::move(body);
+    etagOut = std::move(etag);
     return true;
+  case ManifestRouteOutcome::NotModified:
+    notModifiedOut = true;
+    return true;
+  case ManifestRouteOutcome::Failed:
+    break;
   }
   kodi::Log(ADDON_LOG_DEBUG,
             "pvr.dispatcharr-unofficial: FetchLiveManifestRoute: %s -> curlResult=%d httpCode=%ld, asking the "

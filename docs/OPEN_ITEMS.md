@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**12 open, 526 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**11 open, 527 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -18,13 +18,6 @@ confirmed. The open ones came from:
 - One user report from 2026-11-24 (GitHub issue #3): the repository offering nothing to 32-bit CoreELEC on Kodi 21.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- One from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
-  addon or plugins), a proposal; its two missing drift guards were added, and the glue harness driver's unlocked
-  read closed, on 2026-11-29; its dead code was removed, the manifest's two unread fields and per-poll encoding
-  fixed, the guide's spare vector capacity given back, an unchanged live manifest left unparsed, the live open's
-  file-server probe skipped after the manifest route answered, its small leftovers done and the curl holders used at
-  the six one-shot requests, on 2026-11-30; the per-kind timer methods were tidied, the live buffer's stream times
-  read in one locked call and `EpgEntry` slimmed on 2026-12-01.
 - One from the 2026-11-29 review and live check of the settings re-delivery's destroy fix: the half second a destroy
   waits before its abort reaches a request in flight.
 
@@ -52,7 +45,10 @@ folder) was fixed the same day. Nothing is left from the 2026-11-28 security aud
 either (five read-only reviews by attack surface against Dispatcharr 0.34.1's source, all LOW): its findings were
 fixed between 2026-11-29 and 2026-12-01, except two closed without a change on 2026-12-01, the forge's handling of
 the workflow's `permissions:` block (checked, honoured) and the file server's token in the query string (kept
-there by decision).
+there by decision). Nothing is left from the 2026-11-28 refactoring and optimization sweep either (five read-only
+reviews by area, 14 proposals, none a bug): fixed between 2026-11-29 and 2026-12-01, the last four (the per-kind timer
+methods, the live buffer's stream times, `EpgEntry`'s size and an unchanged live manifest answered with a 304) on
+2026-12-01.
 
 | Section | Entries |
 |---|---|
@@ -64,8 +60,8 @@ there by decision).
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 1 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 467 |
+| Open: Refactoring and optimization | 0 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 468 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -319,22 +315,8 @@ risk for a gain that matters only over HTTPS or a WAN), coalescing the plugin's 
 incident history), splitting `timeshift_buffer/plugin.py` into several files (the loader allows it, but about 800 test
 monkeypatches target the one module and every Omega port would conflict) and trimming comment history wholesale.
 
-The entries below are from the 2026-11-28 refactoring and optimization sweep: five more read-only reviews over the same
+Proposals, not bugs, from the 2026-11-28 refactoring and optimization sweep: five more read-only reviews over the same
 areas (CI left out, after the two CI speed sweeps), told not to repeat the 2026-11-22 sweep, each proposal checked
-against the code before it was filed. None is a bug. Measurements are from out-of-tree builds and micro-benchmarks on
-one x86 Linux machine (g++ -O2, Python 3.12); nothing was measured on an ARM box. "Untested side" means the code is
-outside the unit-tested boundary (`CLAUDE.md`), so the change needs the reviewer, a live check and a go-ahead.
-
-#### An unchanged live manifest is still sent in full
-
-**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; design decision, computed (not
-captured).** The 2026-11-24 manifest-cache entry (`CLOSED_ITEMS.md`) left an ETag/304 answer out because both sides
-would change, without a rate. At the roughly three polls a second the 2026-11-26 capture counted at the live edge, a
-full default buffer's body is about 6.4 Mbit/s of JSON per viewer, 25.6 at the cap (3.7 and 14.9 since `timeshift_buffer` 0.8.21 dropped two
-fields per segment); the capture itself ran two minutes in, with a body of about 9 KiB. Two shapes: `If-None-Match` and a 304 with
-no body after the same side effects (heartbeat, stream-switch follow), which needs no version negotiation since an old
-peer ignores the header; or a `since=<sequence>` query answered with only newer entries plus an explicit oldest
-sequence (the client must then read that field, not compute it from a filtered list, or it prunes the whole buffer).
-Harmless on a wired LAN; it matters for a client on Wi-Fi or a WAN with a long buffer. Both sides and both branches
-change, with live checks; the addon's parse skip (`CLOSED_ITEMS.md`, "The addon re-parses an unchanged live manifest
-on every poll", fixed 2026-11-30) already took most of its CPU share.
+against the code before it was filed. None of its 14 entries is open: all were fixed between 2026-11-29 and 2026-12-01
+(`CLOSED_ITEMS.md`). Its measurements were from out-of-tree builds and micro-benchmarks on one x86 Linux machine (g++
+-O2, Python 3.12); nothing was measured on an ARM box.

@@ -6,6 +6,71 @@
 
 ### Fixed
 
+#### An unchanged live manifest is still sent in full
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; design decision, computed (not
+captured).** The 2026-11-24 manifest-cache entry (`CLOSED_ITEMS.md`) left an ETag/304 answer out because both sides
+would change, without a rate. At the roughly three polls a second the 2026-11-26 capture counted at the live edge, a
+full default buffer's body is about 6.4 Mbit/s of JSON per viewer, 25.6 at the cap (3.7 and 14.9 since `timeshift_buffer` 0.8.21 dropped two
+fields per segment); the capture itself ran two minutes in, with a body of about 9 KiB. Two shapes: `If-None-Match` and a 304 with
+no body after the same side effects (heartbeat, stream-switch follow), which needs no version negotiation since an old
+peer ignores the header; or a `since=<sequence>` query answered with only newer entries plus an explicit oldest
+sequence (the client must then read that field, not compute it from a filtered list, or it prunes the whole buffer).
+Harmless on a wired LAN; it matters for a client on Wi-Fi or a WAN with a long buffer. Both sides and both branches
+change, with live checks; the addon's parse skip (`CLOSED_ITEMS.md`, "The addon re-parses an unchanged live manifest
+on every poll", fixed 2026-11-30) already took most of its CPU share.
+
+**Fixed 2026-12-01 (addon and `timeshift_buffer` 0.8.21, both unreleased), by the first shape; checked live on Kodi
+22.** The plugin's manifest route (`_BufferRequestHandler._serve_manifest()`) now sends an `ETag` with every
+manifest answer and answers an `If-None-Match` that names it (`_if_none_match_matches()`: weak comparison, a list or
+`*`) with a 304 and no body. It decides that after the poll has run, so a 304 has had every effect a 200 has (the
+viewer refresh, a stream-switch follow, a restart or a teardown). The tag is a 128-bit BLAKE2b of the answer without
+its segment list, as encoded, together with a digest of the list's kept JSON (`_SegmentList.digest`, made once per list
+beside `encoded`, `_encode_manifest_answer()`): the body is those two parts and nothing else, so the tag
+changes with any byte of it (the message, `ended`, the totals, the port and route fields), not only with the newest
+sequence. Hashing the whole body on every poll instead was measured at 211 us for a full default buffer's 153,356
+bytes; the warm poll with the tag costs what it did without one, within the measurement's noise (18.6 against 22.6 us
+at 1,800 segments, 42.5 against 42.6 at 7,200; CPython 3.12, one x86 machine). Only an answer that carries a segment
+list gets a tag, so "not ready", `fatal` and every other error are always sent in full.
+
+The addon's `FetchLiveManifestRoute()` reads the tag (`EtagHeaderCallback()`, which keeps only a well-formed entity tag
+of printable ASCII up to 128 bytes, since it goes back in a request header), `RefreshLiveManifest()` keeps it with the
+applied body (`lastAppliedRouteEtag`, set and cleared with `lastAppliedRouteBody`) and sends it as `If-None-Match` on
+the next route poll. A 304 to it (`ClassifyManifestRouteResponse()`: a 304 to a poll sent without one, or one naming
+another tag, is a failure, as any status but 200 is; a 304 naming no tag is accepted) takes the byte-identical answer's path: the keep-alive stamps, no parse, counted in
+`UnchangedLiveManifestPolls()`. That is safe for the reason the skip is: the tag names an answer this stream applied,
+and applying it again changes nothing; refreshes are serialized (`m_liveRefreshMutex`), so the tag sent is still the
+last applied one when the 304 comes back. Either side may be older: a plugin that sends no tag never gets an
+`If-None-Match`, and keeps the byte compare; an addon that sends none gets the 200 as before.
+
+**What it saves (computed from the measured body, not captured).** A full default buffer's answer is 153,356 bytes
+(1,800 segments); a 304 is the status line and four headers. With 2 s segments about five polls in six at the live
+edge bring nothing new, so at three polls a second a viewer's manifest traffic falls from about 3.7 Mbit/s to about
+0.6, and from 14.9 to about 2.5 at the cap. In the glue harness's ETag scenario every one of 20 route polls during a
+4 s stall was answered 304 with no body.
+
+**Tests.** pytest: the tag is the same for equal bodies from different lists and from the kept JSON, changes with each
+field outside the list and with each kind of list change, and is absent for error answers; the `If-None-Match` match
+table; the route answers 304 with no body after running the poll, 200 with a new tag once the answer changed, and
+never 304 for an error, even to `*`. Catch2: `EtagHeaderCallback()` keeps a tag in any case and weak form, forgets it at
+a new status line and refuses anything that could not go back in a header (CR, LF, a space, a quote, non-ASCII,
+unquoted, over-long); `ClassifyManifestRouteResponse()`'s table. Glue: the fake's route sends a tag and answers 304
+with `route_etag=1`; the new `live_manifest_route_etag` scenario requires every route poll after the first applied
+answer to carry the tag, every poll while the buffer is stalled to come back 304 with no body and be counted as
+unchanged, and play to carry on once the buffer grows; CI also runs `live_chaos` and `live_fatal_ends tail` with
+`route_etag=1` beside their tagless route runs, which keep the byte compare covered (the path the new addon takes
+against plugin 0.8.20); `live_manifest_route` now requires that no poll sends `If-None-Match` to a route that sent no tag.
+
+**Checked live 2026-12-01** on Kodi 22.0-RC2 (Linux) against Dispatcharr 0.34.1, through a logging forwarder on the file
+server's port. With 0.8.21, 521 of 597 route polls in six minutes at the live edge were 304s with no body, every
+`If-None-Match` named the previous 200's `ETag`, and the only `run/` calls were `start_buffer` and `stop_buffer`; a 75 s
+pause (past the 30 s idle timeout) kept its one viewer with 153 of 170 polls answered 304. The first poll after a
+reopen (A to B to A) sent no `If-None-Match`, and stopping the buffer's ffmpeg arrived as a 200 with the ended state
+under a new tag, after which playback ended and `stop_buffer` followed. On the young buffer the manifest bytes fell by
+88% (382 KB in 372 s, against about 3.3 MB had every poll been a 200). The new addon against 0.8.20 sent no
+`If-None-Match` in 403 polls, and the previous addon against 0.8.21 got 200s only. Kodi 21 is checked with the `Omega`
+port.
+
 #### `EpgEntry` is 352 bytes, most of it inline strings few programmes use
 
 **Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; memory, measured; optional.** After the

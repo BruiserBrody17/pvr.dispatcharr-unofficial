@@ -124,6 +124,27 @@ bool WrapManifestRouteAnswer(bool transferOk, long httpStatus, const std::string
   return true;
 }
 
+namespace
+{
+std::string WithoutWeakPrefix(const std::string& etag)
+{
+  return etag.compare(0, 2, "W/") == 0 ? etag.substr(2) : etag;
+}
+} // namespace
+
+ManifestRouteOutcome ClassifyManifestRouteResponse(bool transferOk, long httpStatus, const std::string& sentEtag,
+                                                   const std::string& answeredEtag)
+{
+  if (!transferOk)
+    return ManifestRouteOutcome::Failed;
+  if (httpStatus == 200)
+    return ManifestRouteOutcome::Answered;
+  if (httpStatus == 304 && !sentEtag.empty() &&
+      (answeredEtag.empty() || WithoutWeakPrefix(answeredEtag) == WithoutWeakPrefix(sentEtag)))
+    return ManifestRouteOutcome::NotModified;
+  return ManifestRouteOutcome::Failed;
+}
+
 bool IsUnchangedManifestRouteAnswer(const std::string& body, const std::string& lastAppliedBody)
 {
   return !lastAppliedBody.empty() && body == lastAppliedBody;

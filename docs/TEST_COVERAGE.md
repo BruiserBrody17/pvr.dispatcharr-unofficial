@@ -595,6 +595,13 @@ server in use, and fails on the old code with the saved values.
 
 ### `CurlCallbacks` and `RedirectPolicy`
 
+2026-12-01: `EtagHeaderCallback()` and `IsUsableEntityTag()` (`tests/test_curl_callbacks.cpp`), for the manifest
+route's ETag (`docs/CLOSED_ITEMS.md`, "An unchanged live manifest is still sent in full"). The tag is read in any case,
+with or without a space, strong or weak, trailing blanks dropped; other header lines leave it alone and a new status
+line clears it. Since the addon sends it back as `If-None-Match`, a value that could not go back in a request header is
+refused and clears what was held: unquoted, a quote, a space, CR, LF (a header injection attempt), non-ASCII, a lone
+quote, empty, and one over `kMaxEntityTagBytes`; an empty tag and one exactly at the limit are kept.
+
 `CurlCallbacks` also gained `BoundedStringSink`/`BoundedWriteCallback` and the three
 per-call-site ceilings (API JSON 128 MiB, XMLTV 512 MiB, in-progress playlist 64
 MiB, each chosen from a size measured live) -- an unbounded `WriteCallback` ended a
@@ -1035,6 +1042,13 @@ malformed entries newer than the newest valid one, only malformed entries past e
 no entries, and a list after the open's trim. Each of four mutations (no empty-body guard, the first entry read as the
 newest, no pruning, the oldest sequence allowed back) fails a case.
 
+2026-12-01: `ClassifyManifestRouteResponse()` (same file), for the manifest route's 304 (`timeshift_buffer` 0.8.21;
+`docs/CLOSED_ITEMS.md`, "An unchanged live manifest is still sent in full"): a 200 is an answer with or without an ETag
+sent, a 304 is "not modified" only when the poll asked with one and the 304 names the same tag (strong or weak,
+either side) or none (a 304 naming another tag, one to a poll without a tag, or with the transfer failed, is a
+failure), and every other status, 0 and 2xx/3xx/4xx/5xx alike, is a failure. The tag check was added after the
+branch's review, as hardening.
+
 ### `M3u8SegmentParser`
 
 `M3u8SegmentParser` is the pure parsing core of
@@ -1192,6 +1206,15 @@ fails it. In the glue harness `live_manifest_route` now also requires an open se
 the file server (it fails with the probe forced back on), and a buffer that stops growing for 4 s to play on once it
 grows, with all but the first of its unchanged route answers left unparsed (`UnchangedLiveManifestPolls()`; it fails
 with the body never kept); CI also runs `live` and `live_chaos` with the route and 2 s segments.
+
+2026-12-01: the fake's manifest route sends an ETag (an MD5 of its body) and answers 304 to an `If-None-Match` naming
+it with `route_etag=1`, counting the polls that asked with a tag, the 304s and the body bytes sent. The new
+`live_manifest_route_etag` scenario requires every route poll after the first applied answer to carry the tag (23 of
+23 in a run), every poll during a 4 s stall to come back 304 with no body and be counted unchanged (20 of 20), and
+play and the length to carry on once the buffer grows; it fails with the addon sending no `If-None-Match`, and with a
+304 not handled as unchanged. CI runs `live_chaos` and `live_fatal_ends tail` with `route_etag=1` beside their tagless
+route runs (which keep the byte compare covered, the path the new addon takes against plugin 0.8.20), and `live_manifest_route` now requires no `If-None-Match` to a
+route that sent no tag.
 
 ### `PluginUrlUtil`
 
@@ -3933,6 +3956,18 @@ rebuild reading its files once (fails without the per-channel lock), a rebuild n
 replaced meanwhile and a resize not stored over a list stored meanwhile (these three fail when the store ignores
 whether the entry moved on, and fail rather than hang on 0.8.20: the tests' stand-in requests take the lock with a
 bounded wait), and a new buffer instance's rebuild replacing the old instance's entry.
+
+0.8.21 also (2026-12-01): the manifest route's ETag and 304 (`docs/CLOSED_ITEMS.md`, "An unchanged live manifest is
+still sent in full"). `_encode_manifest_answer()` now returns the body and its tag (the existing encoding tests
+take the body); the tag is quoted hex; the same for equal bodies built from different lists and for a poll answered from the kept JSON and digest; different when any field outside the list
+changes (`ended`, the message, the port, the route name, a total, the media sequence) and when the list changes (a
+newest size that settled, a new segment, one rolled off, a duration); and absent, with plain compact JSON, for an
+answer without a `_SegmentList`. `_if_none_match_matches()`: a table of exact, weak, listed, `*`, unquoted, case and
+empty headers, and never a match without a tag. Through the threaded file server (`tests/test_http_handler.py`): a 200
+carries the tag and a repeat with it gets a 304 with no body, the tag and `no-store`, after the poll ran a second
+time; a changed answer gets a 200 with a new tag; an error answer gets no tag and a 200 even to `*`. Measured with a
+standalone script, not in the suite: the warm poll costs the same with the tag (18.6 and 22.6 us at 1,800 segments,
+42.5 and 42.6 at 7,200, within the noise), against 211 us to hash a full default body per poll.
 
 0.8.20 also, two behaviour-preserving refactors from the 2026-11-22 sweep (`docs/CLOSED_ITEMS.md`,
 "Structural refactors in `timeshift_buffer`").

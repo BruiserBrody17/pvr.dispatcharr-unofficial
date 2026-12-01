@@ -2155,6 +2155,85 @@ static void live_manifest_route(DispatcharrClient& cl)
   if (bytes == 0 || grownLength <= frozenLength)
     FAIL("after the buffer grew again, %ld bytes were read and the length went from %lld to %lld", bytes,
          (long long)frozenLength, (long long)grownLength);
+  // This plugin sends no ETag, so nothing may ask with one.
+  if (stat_count("tsbuf manifest asked with an etag") != 0)
+    FAIL("%ld route poll(s) sent If-None-Match to a route that never sent an ETag",
+         stat_count("tsbuf manifest asked with an etag"));
+  cl.CloseLiveTimeshiftStream();
+}
+
+// timeshift_buffer 0.8.21 tags its manifest route's answer with an ETag and answers a poll that names the current one
+// with a 304 and no body (route_etag=1; docs/CLOSED_ITEMS.md, "An unchanged live manifest is still sent in full"). Once
+// an answer is applied, every route poll must ask with its tag; while the buffer does not grow, the polls after the
+// first must come back as 304s, counted as unchanged and not parsed; and once it grows the 200 that follows must be
+// applied and play go on.
+static void live_manifest_route_etag(DispatcharrClient& cl)
+{
+  ctl("manifest_route=1");
+  ctl("route_etag=1");
+  ctl("window=400");
+  std::string err;
+  if (!cl.OpenLiveTimeshiftStream("uuid", err))
+  {
+    FAIL("open: %s", err.c_str());
+    return;
+  }
+  std::vector<uint8_t> buf(1 << 16);
+  auto play = [&](long forMs)
+  {
+    long bytes = 0;
+    const long t0 = ms();
+    while (ms() - t0 < forMs)
+    {
+      const int n = cl.ReadLiveTimeshiftStream(buf.data(), (unsigned)buf.size());
+      if (n > 0)
+        bytes += n;
+      cl.GetLiveTimeshiftStreamLength();
+    }
+    return bytes;
+  };
+  play(3000); // up to the live edge
+
+  long routes = stat_count("GET /tsbuf/manifest");
+  long asked = stat_count("tsbuf manifest asked with an etag");
+  play(3000);
+  long dRoutes = stat_count("GET /tsbuf/manifest") - routes;
+  long dAsked = stat_count("tsbuf manifest asked with an etag") - asked;
+  INFO("etag, playing 3 s: %ld route poll(s), %ld with If-None-Match", dRoutes, dAsked);
+  if (dRoutes < 3 || dAsked != dRoutes)
+    FAIL("playing at the live edge polled the route %ld time(s), only %ld of them with the applied answer's ETag",
+         dRoutes, dAsked);
+
+  ctl("live_freeze=1");
+  play(1000); // the first poll after the freeze may still bring the last growth
+  routes = stat_count("GET /tsbuf/manifest");
+  const long notModified = stat_count("tsbuf manifest 304");
+  const long bodyBytes = stat_count("tsbuf manifest body bytes");
+  const uint64_t skippedBefore = cl.UnchangedLiveManifestPolls();
+  play(4000);
+  dRoutes = stat_count("GET /tsbuf/manifest") - routes;
+  const long dNotModified = stat_count("tsbuf manifest 304") - notModified;
+  const long dBodyBytes = stat_count("tsbuf manifest body bytes") - bodyBytes;
+  const uint64_t dSkipped = cl.UnchangedLiveManifestPolls() - skippedBefore;
+  const int64_t frozenLength = cl.GetLiveTimeshiftStreamLength();
+  INFO("etag, buffer stalled 4 s: %ld route poll(s), %ld answered 304, %llu left unparsed, %ld body bytes sent",
+       dRoutes, dNotModified, (unsigned long long)dSkipped, dBodyBytes);
+  if (dRoutes < 4)
+    FAIL("a stalled buffer's route was polled only %ld time(s) in 4 s", dRoutes);
+  if (dNotModified != dRoutes || dBodyBytes != 0)
+    FAIL("of a stalled buffer's %ld route polls only %ld were answered 304 (%ld body bytes sent)", dRoutes,
+         dNotModified, dBodyBytes);
+  if ((long)dSkipped != dRoutes)
+    FAIL("%llu of a stalled buffer's %ld 304s were counted as unchanged", (unsigned long long)dSkipped, dRoutes);
+
+  ctl("live_freeze=0");
+  const long bytes = play(4000);
+  const int64_t grownLength = cl.GetLiveTimeshiftStreamLength();
+  INFO("etag, buffer growing again: %ld bytes read, length %lld -> %lld", bytes, (long long)frozenLength,
+       (long long)grownLength);
+  if (bytes == 0 || grownLength <= frozenLength)
+    FAIL("after the buffer grew again, %ld bytes were read and the length went from %lld to %lld", bytes,
+         (long long)frozenLength, (long long)grownLength);
   cl.CloseLiveTimeshiftStream();
 }
 
@@ -3424,6 +3503,8 @@ int main(int argc, char** argv)
       live_times_close(*cl, arg && std::string(arg) == "reopen");
     else if (what == "live_manifest_route")
       live_manifest_route(*cl);
+    else if (what == "live_manifest_route_etag")
+      live_manifest_route_etag(*cl);
     else if (what == "live_route_cold_start")
       live_route_cold_start(*cl);
     else if (what == "live_slow_open")
