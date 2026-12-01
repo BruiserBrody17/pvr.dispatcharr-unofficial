@@ -4,6 +4,7 @@ CHANGELOG.md|setting|sports_extra_padding_minutes
 docs/API_NOTES.md|function|_dvr_capture_url
 docs/API_NOTES.md|function|_ghost_timeout_for_client
 docs/API_NOTES.md|function|permissions_for_action
+docs/API_NOTES.md|function|recordings_queryset_for_user
 docs/API_NOTES.md|setting|dvr_settings
 docs/API_NOTES.md|setting|is_staff
 docs/API_NOTES.md|setting|is_superuser
@@ -132,8 +133,6 @@ docs/OPEN_ITEMS.md|function|GetWindow
 docs/OPEN_ITEMS.md|function|WaitForUpdateFinish
 docs/OPEN_ITEMS.md|function|_dvr_capture_url
 docs/OPEN_ITEMS.md|function|_ghost_timeout_for_client
-docs/OPEN_ITEMS.md|function|recordings_queryset_for_user
-docs/OPEN_ITEMS.md|setting|epg_default_prev_days
 docs/PVR_HTS_COMPARISON.md|function|SendSubscribe
 docs/PVR_HTS_COMPARISON.md|function|SwitchToChannel
 docs/PVR_HTS_COMPARISON.md|function|profile_chain_work

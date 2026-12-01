@@ -1913,11 +1913,12 @@ int main(int argc, char** argv)
   }
   else if (what == "warm_up")
   {
-    // Off mode hands Kodi the proxy URL, and Kodi 22 plays it while Dispatcharr is still starting a channel nobody is
-    // watching, which the proxy answers with 503. The addon therefore starts the channel itself, in the background, and
-    // stays attached while Kodi starts (StreamWarmUp.h). It must not wait for the channel: GetChannelStreamProperties()
-    // runs on Kodi's main thread. The fake's proxy answers as measured: HEAD 405, a first GET that waits for the
-    // "provider", 503 + Retry-After while a channel comes up, and it reports the clients attached (proxy_open_now).
+    // Off mode hands Kodi the proxy URL, and Kodi 22.0-RC1 against a 0.33 server plays it while Dispatcharr is still
+    // starting a channel nobody is watching, which the proxy answers with 503. The addon therefore starts the channel
+    // itself, in the background, and stays attached while Kodi starts (StreamWarmUp.h). It must not wait for the
+    // channel: GetChannelStreamProperties() runs on Kodi's main thread. The fake's proxy answers as measured on 0.34.1:
+    // HEAD 200, a first GET that waits for the "provider", 503 + Retry-After while a channel comes up, and it reports
+    // the clients attached (proxy_open_now).
     for (int i = 0; i < 50; i++)
     {
       Collected probe;

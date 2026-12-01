@@ -8,13 +8,20 @@
 namespace dispatcharr
 {
 
-// Kodi 22 probes a plain stream URL before it plays it: a HEAD (Dispatcharr's proxy answers 405), a GET of the same URL
-// with `?mimetype=` added, and then the real GET. On a channel the proxy is not already streaming, that first GET is
-// the one that starts it, and the real GET arrives while the channel is still coming up: Dispatcharr answers it with
-// 503 and `Retry-After: 1`, Kodi does not retry, and the first attempt to play the channel fails (captured on the wire,
-// docs/OPEN_ITEMS.md). Kodi 21 sends the one GET and plays. So in the modes that hand Kodi the proxy URL, the addon
-// starts the channel itself, in the background, and stays attached while Kodi starts, so the channel is never empty
-// while Kodi's requests arrive. It cannot wait for the channel: the call that starts it runs on Kodi's main thread.
+// Kodi 22.0-RC1 stats a plain stream URL before it plays it (`CDirectoryFactory::Create()`): a HEAD with `?mimetype=`
+// added, and, because `CCurlFile::Stat()` falls back to a GET when the HEAD answers an error, a GET of the same URL
+// when Dispatcharr 0.33 or older refuses the HEAD with 405. On a channel the proxy is not already streaming, that GET
+// starts it and lets go once it has the headers, and Kodi's real GET arrives while the channel is stopping again:
+// Dispatcharr answers it with 503 and `Retry-After: 1` (or a stream that ends at once), Kodi does not retry, and the
+// first attempt to play the channel fails (captured on the wire, docs/CLOSED_ITEMS.md). Either newer half removes the
+// probe GET: Dispatcharr 0.34 answers HEAD with 200 without starting the channel, and Kodi 22.0-RC2 no longer stats an
+// internet stream. Live on 2026-12-01, cold first plays with the warm-up blocked: RC2 against 0.34.1 played 6 of 6 (one
+// GET, no HEAD), RC1 against 0.34.1 played 6 of 6, and RC1 against a 405 failed 4 of 4, which the warm-up turned into 4
+// of 4 played. So it matters only for RC1 against an older server, and is kept while that pair can still be met
+// (docs/OPEN_ITEMS.md, the Kodi 22 entry). Kodi 21 sends the one GET and plays. In the modes that hand Kodi the
+// proxy URL, the addon therefore starts the channel itself, in the background, and stays attached while Kodi starts, so
+// the channel is never empty while Kodi's requests arrive. It cannot wait for the channel: the call that starts it runs
+// on Kodi's main thread.
 //
 // Server-side timeshift has no URL (Kodi reads through the addon's own stream callbacks), so there is nothing to warm.
 inline bool ShouldWarmLiveStream(int liveTimeshiftMode, const std::string& streamUrl)

@@ -1251,14 +1251,20 @@ class H(BaseHTTPRequestHandler):
         return self.send(200, rec_bytes(0, data_len, tag), "video/mp2t", None, method == "HEAD")
 
     def proxy_stream(self, method, p):
-        """Dispatcharr's MPEG-TS proxy for a plain stream URL (what Off and Local modes hand to Kodi). GET only (HEAD
-        is 405, as measured). Knobs: proxy_init_ms (a channel's first request waits that long for its first bytes, the
+        """Dispatcharr's MPEG-TS proxy for a plain stream URL (what Off and Local modes hand to Kodi). HEAD answers 200
+        with the container's type and starts nothing, as 0.34.1 does (0.33 and older answered 405); other methods than
+        GET and HEAD are 405. Knobs: proxy_init_ms (a channel's first request waits that long for its first bytes, the
         provider connecting), proxy_503_first=N (the first N requests are refused with 503 + Retry-After: 1, a channel
         still coming up), proxy_status=N (every request answers N). proxy_reset=1 forgets the started channels. A served
         request streams until the client closes it; /__stats reports proxy_open_now, the clients attached right now."""
         uuid = p.rsplit("/", 1)[1]
+        if method == "HEAD":
+            # stream_ts() in 0.34.1 answers before it registers a client or opens upstream; measured live 2026-12-01.
+            return self.send(200, b"", "video/mp2t", None, head=True)
         if method != "GET":
-            return self.send(405, b'{"detail":"Method not allowed."}', "application/json", {"Allow": "GET, OPTIONS"})
+            return self.send(
+                405, b'{"detail":"Method not allowed."}', "application/json", {"Allow": "GET, HEAD, OPTIONS"}
+            )
         with lock:
             PROXY["n"] += 1
             n = PROXY["n"]

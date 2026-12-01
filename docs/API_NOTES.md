@@ -77,11 +77,29 @@ current Dispatcharr for a non-admin account -- worth a live check
 against a real non-admin, profile-assigned account before relying on
 either claim as still fully accurate.
 
-## Dispatcharr 0.34.1 (2026-11-30, started)
+## Dispatcharr 0.34.1 (2026-11-30)
 
-Read in the `v0.34.1` source; the rest of what changed in 0.34 is listed in `OPEN_ITEMS.md`'s entry on the live proxy
-answering HEAD with 200, until it is moved here.
+Read in the `v0.34.1` source; the HEAD answer below was also checked live, against the lab's 0.34.1 server.
 
+- **HEAD on a live stream answers 200** (since 0.34.0, whose changelog says it "previously returned 405"). `stream_ts()`
+  (`apps/proxy/live_proxy/views.py`) answers a HEAD with 200 and the output container's `Content-Type` before it
+  registers a client or opens upstream, so a HEAD starts nothing. Live on 2026-12-01: `video/mp2t` for
+  `output_format=mpegts`, in about 20 ms, on channels nobody was watching. That alone removes the probe GET behind the
+  Kodi 22.0-RC1 first-play 503 (`CLOSED_ITEMS.md`, "Kodi 22's first-play probe is gone on Dispatcharr 0.34 and on Kodi
+  22.0-RC2"); the glue fake answers HEAD the same way.
+- **Standard-user endpoints.** List and retrieve on channels, channel groups and core settings need `IsStandardUser`
+  (`user_level >= 1`, `apps/accounts/permissions.py`), so a Streamer account gets nothing with any credential; the
+  addon reports that account as access denied (`CLOSED_ITEMS.md`, "A Streamer-role account is reported as connected
+  and shows an empty channel list").
+- **Recordings** list and retrieve need `IsDVRViewer` and are scoped to the channels the user may reach
+  (`recordings_queryset_for_user()`, `apps/channels/dvr_access.py`).
+- **XMLTV export.** The past-days cap and the defaults are a server policy (`epg_settings.epg_history_max_days`,
+  `epg_default_prev_days`, `epg_default_days`), so the addon's `prev_days` is a request, not a guarantee.
+- **The `updates` WebSocket** withholds `ADMIN_ONLY_UPDATE_TYPES` (stats and plugin-task messages,
+  `dispatcharr/consumers.py`) from non-admins; none of them is a recording or refresh event the addon follows.
+- **Plugin actions** run as Celery tasks, and a plugin's own error answers 500 (`CLOSED_ITEMS.md`, "Dispatcharr 0.34
+  runs plugin actions in Celery workers"); the uwsgi workers leak Redis connections per action (`OPEN_ITEMS.md`).
+- **`/swagger/`** is a permanent redirect to `/api/swagger/`.
 - **Failed-API-key limit** (since 0.33.0; `apps/accounts/authentication.py`, `apps/accounts/throttling.py`, rate
   `api_key_auth: 10/minute` in `dispatcharr/settings.py`). Each refused `X-API-Key` (no user has it, or the user is
   inactive) is recorded against the client IP (`get_client_ip()`, which honours the trusted-proxy rules). Once ten are on
@@ -126,7 +144,7 @@ plugins use, then live against a 0.33.0 server with Kodi 21.3 and Kodi 22.0-RC1 
 - **Catch-up.** `POST /api/catchup/sessions/` is unchanged and a seek stays a run of `Range` requests in one session, so
   the new-start change (upstream #1540) is not reached (`CLOSED_ITEMS.md`, "Dispatcharr 0.33.0: catch-up seeks to a new
   start now reopen the provider").
-- **Start-up and stream switches.** The Kodi 22 first-play 503 is unchanged, the FFmpeg profile's
+- **Start-up and stream switches.** The Kodi 22 first-play 503 is unchanged (0.34 removes it, above), the FFmpeg profile's
   `-max_interleave_delta 100K` removes one cause of slow starts, and a silent stall switches streams about twice as fast
   (`CLOSED_ITEMS.md`, "Dispatcharr 0.33.0: live-proxy start-up and stream-switch changes, re-tested").
 - **Permissions.** Every endpoint the addon uses answered as before for an admin account; the tightened Standard-user

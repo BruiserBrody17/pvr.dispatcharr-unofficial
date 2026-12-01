@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**19 open, 518 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**18 open, 519 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -24,11 +24,6 @@ confirmed. The open ones came from:
   fixed, the guide's spare vector capacity given back, an unchanged live manifest left unparsed, the live open's
   file-server probe skipped after the manifest route answered, its small leftovers done and the curl holders used at
   the six one-shot requests, on 2026-11-30.
-- One from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
-  every finding checked against the code before it was filed, all LOW); its three tooling findings (the glue CI
-  script's verdict, the release gate's Kodi and resources check, the CI skip's pull-request check), its four plugin
-  findings, its four untested helper behaviours, its settings write during a destroy and its failed-API-key limit
-  finding were fixed on 2026-11-29 and 2026-11-30.
 - Three from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
   0.34.1's source, every finding checked against the code before it was filed, all LOW); its plain-HTTP repository
   URLs were refused, and its two `recording_edl` findings, the guide icon's scheme, the clear-text API key, the stack
@@ -52,13 +47,16 @@ three `timeshift_buffer` findings, the EDL fetch's timeout, the series-rule pars
 two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding's live check found was fixed on
 2026-11-24 as well, and the CI speed sweeps of 2026-11-27 and 2026-11-28 left nothing open either, and nothing is left from the 2026-11-29 documentation sweep
 (six read-only reviews by area, 68 findings, all LOW or MEDIUM, fixed the same day; of its two non-documentation items,
-the tooling hazard was fixed on 2026-11-29 and the `timeshift_buffer` manifest lock on 2026-11-30). The one item the
+the tooling hazard was fixed on 2026-11-29 and the `timeshift_buffer` manifest lock on 2026-11-30). Nothing is left from
+the 2026-11-28 bug and hardening sweep either (six read-only reviews by area against Dispatcharr 0.34.1's source, all
+LOW: its tooling, plugin, helper-test, destroy and failed-key findings fixed on 2026-11-29 and 2026-11-30, and its last, the Kodi 22
+warm-up against 0.34's HEAD 200, closed after a live check on 2026-12-01). The one item the
 2026-11-30 live check of the bind-mount scrub fix filed (a DVR template inside `/data/db` or another Dispatcharr
 folder) was fixed the same day.
 
 | Section | Entries |
 |---|---|
-| Open: Needs a live check | 2 |
+| Open: Needs a live check | 1 |
 | Open: Fix known, not yet done | 0 |
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 1 |
@@ -67,7 +65,7 @@ folder) was fixed the same day.
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 4 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 461 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 462 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 47 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -121,29 +119,6 @@ taught about HLS (it takes the 302 as a final answer), the setting hidden in Ser
 `inputstream.ffmpegdirect` (an optional import) required in Off mode. If the log shows a dropped connection, ffmpeg's
 own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparing with HLS.
 
-#### Dispatcharr 0.34 answers HEAD on a live stream with 200, and the Kodi 22 warm-up was designed around 405
-
-**Opened 2026-11-28, from the 2026-11-28 bug and hardening sweep; LOW; needs a wire capture on Kodi 22; `Piers` only.**
-The warm-up in `StreamWarmUp.h` (Off and Local modes) answers the sequence captured on 0.33: Kodi 22 sends a HEAD (405),
-then a probe GET with `?mimetype=` that starts the channel, then the real GET, which was answered 503. Since 0.34.0 the
-live proxy answers HEAD with 200 and the output container's Content-Type, without registering a client or opening
-upstream (`stream_ts()` in `apps/proxy/live_proxy/views.py` in 0.34.1; its changelog says "previously returned 405").
-Whether Kodi 22 still sends the probe GET after a 200 HEAD, and so whether the warm-up is still needed and still enough,
-is unknown. The comment in `StreamWarmUp.h`, the glue fake's `proxy_stream` (HEAD 405 "as measured") and the closed
-entry "Kodi 22: the first attempt to play a channel nobody is watching failed in Off mode (HTTP 503)" still describe
-0.33; the fake is stricter than the server here, so no scenario passes that would fail live. Also, `API_NOTES.md` has
-sections for 0.32.0 and 0.33.0 but none for 0.34, though the README says the addon is verified against 0.34.1. To do:
-capture a cold first play on Kodi 22 against 0.34.1, then correct the comment and the fake (HEAD 200 `video/mp2t`), and
-move the rest of this material into `API_NOTES.md`'s 0.34.1 section (started 2026-11-30 with the failed-key limit). Material for that section, read in 0.34.1's source during the 2026-11-29
-documentation sweep: list and retrieve on channels, channel groups and core settings need `IsStandardUser`
-(`user_level >= 1`, `apps/accounts/permissions.py`), so a Streamer account gets nothing with any credential; the XMLTV
-export's past-days cap and defaults are a server policy (`epg_settings.epg_history_max_days`, `epg_default_prev_days`,
-`epg_default_days`); the `updates` socket withholds `ADMIN_ONLY_UPDATE_TYPES` (stats and plugin-task messages,
-`dispatcharr/consumers.py`) from non-admins, none of them the recording or refresh events the addon follows;
-recordings list and retrieve need `IsDVRViewer` and are scoped to the channels the user may reach
-(`recordings_queryset_for_user()`, `apps/channels/dvr_access.py`); `/swagger/` is a permanent redirect to
-`/api/swagger/`; and, from the other 2026-11-28 entries, HEAD 200 on the live proxy and plugin actions running as Celery tasks with a 500 for a plugin's own error.
-
 ### Fix known, not yet done
 
 None open.
@@ -184,7 +159,7 @@ it is a coordinated plugin and addon change, verified live) or keep the query st
 
 #### Kodi 22 (`Piers`): the pinned Kodi commit, checks still missing, and the pre-release mark
 
-**Opened 2026-10-15, what is left of the Kodi 22 port once the addon was confirmed on Kodi 22.0-RC1** (the closed entry "Kodi 22 (Piers) refused the addon" in `CLOSED_ITEMS.md` has what was done and how it was checked, including the other platforms' builds, their device runs and the first release). (1) Raise the pinned Kodi commit (`KODI_COMMIT`) from the `22.0rc1-Piers` tag to 22.0 final when it ships, and repeat the smoke run. (2) Not checked on Kodi 22: audio passthrough, a long soak and HEVC. (3) When Kodi 22.0 final ships and (1) is done: cut the next `Piers` release from the final without the pre-release mark (`0.14.0-Piers` to `0.14.6-Piers` were cut from RC1 and all carry it) so the newest-release badge can follow Kodi 22, and decide whether the repository's default branch should move from `Omega` to `Piers` (it stays on `Omega` while most users are on Kodi 21: the badge and the front-page README should send a Kodi 21 user to a build that works).
+**Opened 2026-10-15, what is left of the Kodi 22 port once the addon was confirmed on Kodi 22.0-RC1** (the closed entry "Kodi 22 (Piers) refused the addon" in `CLOSED_ITEMS.md` has what was done and how it was checked, including the other platforms' builds, their device runs and the first release). (1) Raise the pinned Kodi commit (`KODI_COMMIT`) from the `22.0rc1-Piers` tag to 22.0 final when it ships, and repeat the smoke run. (2) Not checked on Kodi 22: audio passthrough, a long soak and HEVC. (3) When Kodi 22.0 final ships and (1) is done: cut the next `Piers` release from the final without the pre-release mark (`0.14.0-Piers` to `0.14.6-Piers` were cut from RC1 and all carry it) so the newest-release badge can follow Kodi 22, and decide whether the repository's default branch should move from `Omega` to `Piers` (it stays on `Omega` while most users are on Kodi 21: the badge and the front-page README should send a Kodi 21 user to a build that works). (4) With 22.0 final: decide whether to keep the Off and Local mode warm-up (`StreamWarmUp.h`). Since 2026-12-01 it is known to matter only for Kodi 22.0-RC1 against Dispatcharr 0.33 or older (`CLOSED_ITEMS.md`, "Kodi 22's first-play probe is gone on Dispatcharr 0.34 and on Kodi 22.0-RC2"); elsewhere it costs one extra client on a cold channel for up to 15 s. Dropping it is a behaviour change on the untested side (the thread, the glue `warm_up` scenario and `tests/test_stream_warm_up.cpp` go with it).
 
 **Kodi 22.0 RC2 (`22.0rc2-Piers`, `d686683`), read and checked live 2026-11-21: the pin stays on RC1.** Between the two
 tags the PVR instance headers are unchanged, but `kodi.binary.global.main` goes from 2.0.3 to 2.0.4 and
