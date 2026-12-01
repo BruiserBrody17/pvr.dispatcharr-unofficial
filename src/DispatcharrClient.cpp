@@ -211,6 +211,9 @@ void FreeCurlShareState(CurlShareState* state)
 }
 
 // An easy handle and a header list freed on every way out of a function, so an early return cannot leak either.
+// An easy handle keeps its own connection cache (the shared ones hold none, see the constructor), so its lifetime is
+// how long its connection stays open: a call that goes on to wait, retry or re-login after its transfer calls reset()
+// where it used to call curl_easy_cleanup(), so the connection still closes there and not at the end of the scope.
 class CurlEasyHandle
 {
 public:
@@ -231,6 +234,12 @@ public:
   explicit operator bool() const
   {
     return m_handle != nullptr;
+  }
+  void reset()
+  {
+    if (m_handle)
+      curl_easy_cleanup(m_handle);
+    m_handle = nullptr;
   }
 
 private:
@@ -415,19 +424,20 @@ bool DispatcharrClient::Request(const std::string& method, const std::string& pa
   if (!body.is_null() && !TrySerializeJsonBody(body, bodyStr, error))
     return false;
 
-  CURL* curl = curl_easy_init();
-  if (!curl)
+  CurlEasyHandle curlHandle;
+  if (!curlHandle)
   {
     error = "Failed to initialise libcurl";
     return false;
   }
+  CURL* curl = curlHandle.get();
 
   std::string url = BaseUrl() + path;
   std::string responseBody;
 
-  struct curl_slist* headers = nullptr;
-  headers = curl_slist_append(headers, "Content-Type: application/json");
-  headers = curl_slist_append(headers, "Accept: application/json");
+  CurlHeaderList headers;
+  headers.Append("Content-Type: application/json");
+  headers.Append("Accept: application/json");
   std::string authHeader;
   // The token this request is about to be sent with, kept so a 401 below can
   // tell "the token I used was rejected" from "another thread already
@@ -445,13 +455,13 @@ bool DispatcharrClient::Request(const std::string& method, const std::string& pa
     if (!usedToken.empty())
     {
       authHeader = "Authorization: Bearer " + usedToken;
-      headers = curl_slist_append(headers, authHeader.c_str());
+      headers.Append(authHeader.c_str());
     }
   }
 
   BoundedStringSink responseSink{&responseBody, kMaxJsonResponseBytes};
   curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.get());
   curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, BoundedWriteCallback);
   curl_easy_setopt(curl, CURLOPT_WRITEDATA, &responseSink);
   ApplyStandardCurlOptions(curl, GetCurlShare());
@@ -505,16 +515,12 @@ bool DispatcharrClient::Request(const std::string& method, const std::string& pa
   if (res == CURLE_OPERATION_TIMEDOUT && curl_easy_getinfo(curl, CURLINFO_CONNECT_TIME_T, &connectTimeUs) == CURLE_OK)
     connectNeverCompleted = connectTimeUs == 0;
 #endif
-  curl_slist_free_all(headers);
-  curl_easy_cleanup(curl);
+  curlHandle.reset();
   NotifyLinkAttempt(res, httpCode, withAuth, connectNeverCompleted);
 
   if (res != CURLE_OK)
   {
-    error = responseSink.allocationFailed ? "Ran out of memory receiving the API response"
-            : responseSink.exceeded ? "HTTP response exceeded the " + std::to_string(kMaxJsonResponseBytes >> 20) +
-                                          " MiB limit this addon accepts for an API response"
-                                    : std::string("HTTP request failed: ") + curl_easy_strerror(res);
+    error = DescribeBoundedFetchFailure(responseSink, kApiResponseFetchText, curl_easy_strerror(res));
     return false;
   }
 
@@ -1040,12 +1046,13 @@ bool DispatcharrClient::GetXmlTvGuide(std::string& xmlOut, std::string& error, l
   //
   // /output/epg returns raw XML, not JSON -- issue Request() manually via
   // a small local curl call instead of the JSON-oriented Request() helper.
-  CURL* curl = curl_easy_init();
-  if (!curl)
+  CurlEasyHandle curlHandle;
+  if (!curlHandle)
   {
     error = "Failed to initialise libcurl";
     return false;
   }
+  CURL* curl = curlHandle.get();
   std::string url = BaseUrl() + kEpgOutputPath + BuildXmlTvQuery(prevDays);
   xmlOut.clear();
   BoundedStringSink xmlSink{&xmlOut, kMaxXmlTvResponseBytes};
@@ -1074,7 +1081,7 @@ bool DispatcharrClient::GetXmlTvGuide(std::string& xmlOut, std::string& error, l
   CURLcode res = curl_easy_perform(curl);
   long httpCode = 0;
   curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
-  curl_easy_cleanup(curl);
+  curlHandle.reset();
   if (httpStatusOut && res == CURLE_OK)
     *httpStatusOut = httpCode;
 
@@ -1082,10 +1089,7 @@ bool DispatcharrClient::GetXmlTvGuide(std::string& xmlOut, std::string& error, l
   {
     if (responseUnusableOut)
       *responseUnusableOut = xmlSink.allocationFailed || xmlSink.exceeded;
-    error = xmlSink.allocationFailed ? "Ran out of memory receiving the XMLTV guide"
-            : xmlSink.exceeded       ? "The XMLTV guide exceeded the " + std::to_string(kMaxXmlTvResponseBytes >> 20) +
-                                     " MiB limit this addon accepts"
-                               : std::string("Failed to fetch XMLTV guide: ") + curl_easy_strerror(res);
+    error = DescribeBoundedFetchFailure(xmlSink, kXmlTvGuideFetchText, curl_easy_strerror(res));
     return false;
   }
   if (httpCode < 200 || httpCode >= 300)
@@ -1199,12 +1203,13 @@ void DispatcharrClient::RunWarmHold(WarmHold& hold, const std::string& url, long
     WarmUpContext ctx;
     ctx.stop = &hold.stop;
     ctx.abort = &m_abortRequests;
-    CURL* curl = curl_easy_init();
-    if (!curl)
+    CurlEasyHandle curlHandle;
+    if (!curlHandle)
     {
       lastError = "Failed to initialise libcurl";
       break;
     }
+    CURL* curl = curlHandle.get();
     ctx.curl = curl;
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WarmUpWriteCallback);
@@ -1220,7 +1225,7 @@ void DispatcharrClient::RunWarmHold(WarmHold& hold, const std::string& url, long
     const CURLcode res = curl_easy_perform(curl);
     long httpCode = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
-    curl_easy_cleanup(curl);
+    curlHandle.reset();
 
     if (ctx.gotData)
     {
@@ -2714,21 +2719,22 @@ bool DispatcharrClient::FetchRawInProgressPlaylist(const std::string& playlistUr
   // pattern as OpenRecordingStream().
   for (int attempt = 0; attempt < 2; ++attempt)
   {
-    CURL* curl = curl_easy_init();
-    if (!curl)
+    CurlEasyHandle curlHandle;
+    if (!curlHandle)
     {
       error = "Failed to initialise libcurl";
       return false;
     }
+    CURL* curl = curlHandle.get();
 
     const std::string heldKey = GetApiKey();
     const std::string sentKey = ApiKeyToSend(heldKey);
-    struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, sentKey));
+    CurlHeaderList headers(AppendApiKeyHeaderIfPresent(nullptr, sentKey));
 
     playlistText.clear();
     BoundedStringSink playlistSink{&playlistText, kMaxPlaylistResponseBytes};
     curl_easy_setopt(curl, CURLOPT_URL, playlistUrl.c_str());
-    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.get());
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, BoundedWriteCallback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &playlistSink);
     ApplyStandardCurlOptions(curl, GetCurlShare());
@@ -2738,16 +2744,11 @@ bool DispatcharrClient::FetchRawInProgressPlaylist(const std::string& playlistUr
     CURLcode res = curl_easy_perform(curl);
     long httpCode = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
-    curl_slist_free_all(headers);
-    curl_easy_cleanup(curl);
+    curlHandle.reset();
 
     if (res != CURLE_OK)
     {
-      error = playlistSink.allocationFailed ? "Ran out of memory receiving the in-progress playlist"
-              : playlistSink.exceeded
-                  ? "The in-progress playlist exceeded the " + std::to_string(kMaxPlaylistResponseBytes >> 20) +
-                        " MiB limit this addon accepts"
-                  : std::string("HTTP request failed fetching playlist: ") + curl_easy_strerror(res);
+      error = DescribeBoundedFetchFailure(playlistSink, kInProgressPlaylistFetchText, curl_easy_strerror(res));
       return false;
     }
     if (httpStatusOut)
@@ -2859,16 +2860,17 @@ int64_t DispatcharrClient::ProbeSegmentByteSize(const std::string& segmentUrl, l
               "configured server (the API key is only ever sent there)");
     return -1;
   }
-  CURL* curl = curl_easy_init();
-  if (!curl)
+  CurlEasyHandle curlHandle;
+  if (!curlHandle)
     return -1;
+  CURL* curl = curlHandle.get();
 
   const std::string sentKey = ApiKeyToSend(GetApiKey());
-  struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, sentKey));
+  CurlHeaderList headers(AppendApiKeyHeaderIfPresent(nullptr, sentKey));
 
   int64_t totalLength = -1;
   curl_easy_setopt(curl, CURLOPT_URL, segmentUrl.c_str());
-  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.get());
   curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
   curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, ContentLengthHeaderCallback);
   curl_easy_setopt(curl, CURLOPT_HEADERDATA, &totalLength);
@@ -2883,8 +2885,7 @@ int64_t DispatcharrClient::ProbeSegmentByteSize(const std::string& segmentUrl, l
   CURLcode res = curl_easy_perform(curl);
   long httpCode = 0;
   curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
-  curl_slist_free_all(headers);
-  curl_easy_cleanup(curl);
+  curlHandle.reset();
 
   if (httpCode == 401)
     NoteApiKeyRefused(sentKey); // no recovery of its own; see MaybeSendInProgressHlsKeepAlive()'s same check
@@ -3784,7 +3785,7 @@ int DispatcharrClient::ReadInProgressRecordingStreamImpl(InProgressRecordingStre
 
       const std::string heldKey = GetApiKey();
       const std::string sentKey = ApiKeyToSend(heldKey);
-      struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, sentKey));
+      CurlHeaderList headers(AppendApiKeyHeaderIfPresent(nullptr, sentKey));
 
       // Bounded to segByteSize via FixedBufferSink, not an unbounded sink appending
       // to a std::string (fixed 2026-09-27, a 55th-pass
@@ -3855,12 +3856,11 @@ int DispatcharrClient::ReadInProgressRecordingStreamImpl(InProgressRecordingStre
         kodi::Log(ADDON_LOG_ERROR,
                   "pvr.dispatcharr-unofficial: out of memory reading a %lld-byte in-progress recording segment",
                   static_cast<long long>(segByteSize));
-        curl_slist_free_all(headers);
         return 0;
       }
       FixedBufferSink sink{fetchedBytes.data(), static_cast<unsigned int>(segByteSize), 0};
       curl_easy_setopt(curl, CURLOPT_URL, segUrl.c_str());
-      curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+      curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.get());
       curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, FixedBufferWriteCallback);
       curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
       ApplyStandardCurlOptions(curl, GetCurlShare());
@@ -3869,7 +3869,6 @@ int DispatcharrClient::ReadInProgressRecordingStreamImpl(InProgressRecordingStre
       CURLcode res = curl_easy_perform(curl);
       long httpCode = 0;
       curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
-      curl_slist_free_all(headers);
       stateLock.lock();
       if (!stillSameStream())
         return -1;
@@ -4158,16 +4157,17 @@ bool DispatcharrClient::OpenRecordingStream(int recordingId, int64_t& streamIdOu
   // the result.
   for (int attempt = 0; attempt < 2; ++attempt)
   {
-    CURL* curl = curl_easy_init();
-    if (!curl)
+    CurlEasyHandle curlHandle;
+    if (!curlHandle)
     {
       error = "Failed to initialise libcurl";
       return false;
     }
+    CURL* curl = curlHandle.get();
 
     const std::string heldKey = GetApiKey();
     const std::string sentKey = ApiKeyToSend(heldKey);
-    struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, sentKey));
+    CurlHeaderList headers(AppendApiKeyHeaderIfPresent(nullptr, sentKey));
 
     // A tiny ranged GET rather than a HEAD request: confirmed the "in
     // progress -> redirect to HLS" behaviour on this endpoint, and it's
@@ -4199,7 +4199,7 @@ bool DispatcharrClient::OpenRecordingStream(int recordingId, int64_t& streamIdOu
     FixedBufferSink discardSink{discardBuffer, 1, 0};
     int64_t totalLength = -1;
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.get());
     curl_easy_setopt(curl, CURLOPT_RANGE, "0-0");
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, FixedBufferWriteCallback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &discardSink);
@@ -4237,8 +4237,7 @@ bool DispatcharrClient::OpenRecordingStream(int recordingId, int64_t& streamIdOu
     curl_easy_getinfo(curl, CURLINFO_CONTENT_TYPE, &contentTypeRaw);
     std::string resolvedUrl = effectiveUrl ? effectiveUrl : url;
     std::string contentType = contentTypeRaw ? contentTypeRaw : "";
-    curl_slist_free_all(headers);
-    curl_easy_cleanup(curl);
+    curlHandle.reset();
 
     // The order of the checks is dispatcharr::ClassifyRecordingOpenResponse()'s (RecordingHttpUtil.h, tested).
     if (RecoverWithheldApiKey(sentKey, heldKey, httpCode))
@@ -4341,12 +4340,12 @@ int DispatcharrClient::ReadRecordingStreamImpl(RecordingStreamState& st, uint8_t
 
     const std::string heldKey = GetApiKey();
     const std::string sentKey = ApiKeyToSend(heldKey);
-    struct curl_slist* headers = static_cast<struct curl_slist*>(AppendApiKeyHeaderIfPresent(nullptr, sentKey));
+    CurlHeaderList headers(AppendApiKeyHeaderIfPresent(nullptr, sentKey));
 
     FixedBufferSink sink{buffer, size, 0, /*truncated=*/false, /*abortWhenFull=*/true};
     int64_t serverReportedTotal = -1;
     curl_easy_setopt(curl, CURLOPT_URL, st.url.c_str());
-    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.get());
     curl_easy_setopt(curl, CURLOPT_RANGE, range.c_str());
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, FixedBufferWriteCallback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink);
@@ -4357,7 +4356,6 @@ int DispatcharrClient::ReadRecordingStreamImpl(RecordingStreamState& st, uint8_t
     CURLcode res = curl_easy_perform(curl);
     long httpCode = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
-    curl_slist_free_all(headers);
     // The buffer filled and the transfer was ended on purpose (see FixedBufferSink::abortWhenFull): not a failure.
     if (res == CURLE_WRITE_ERROR && sink.truncated)
       res = CURLE_OK;

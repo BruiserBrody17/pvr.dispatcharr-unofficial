@@ -614,6 +614,13 @@ All four confirmed live; see `docs/API_NOTES.md`.
 `CurlCallbacks` gained `TransferAbortResult()`: every request carries a transfer-progress callback so
 `DispatcharrClient::AbortInFlightRequests()` -- called first in `~PVRDispatcharr()` -- ends them at once, and the recording-refresh thread no longer holds its mutex across its network calls, which together took Kodi's exit with a request hung from 27.1 s to 2.1 s (live) and made the `notify_all()`-under-the-mutex fix safe. The guide fetch, the live segment fetch and the heartbeat POST had hand-built handles that missed that callback (fixed 2026-10-03), and -- the larger half, found when fixing them changed nothing live -- `GetEPGForChannel()` used to wait in `EnsureEpgLoaded()` on a guide fetch in progress (or run it) on Kodi's own PVR manager and EPG threads, which Kodi stops before it destroys the instance, so the destructor's abort flag was never reached while a guide download stalled (108.7 s to exit before, 3.7 s after). Only the background thread fetches the guide now; `GetEPGForChannel()` calls `RequestGuideFetchIfWanted()`, gated by `dispatcharr::ShouldAttemptGuideFetch()` (`Staleness.h`, unit-tested), and answers from the cache -- see `docs/CLOSED_ITEMS.md`'s "Kodi's own threads waited on the guide fetch, and two transfers could not be aborted at shutdown".
 
+2026-11-30: `DescribeBoundedFetchFailure()`, the one place a failed bounded fetch's message is built (the API
+response, the guide and the in-progress playlist each wrote it out before; `docs/CLOSED_ITEMS.md`, "DispatcharrClient:
+finish the curl RAII conversion"). One case, through the callers' own `kApiResponseFetchText`,
+`kXmlTvGuideFetchText` and `kInProgressPlaylistFetchText`, holds each form word for word (`docs/API_NOTES.md` quotes
+the API's limit message): curl's error with its prefix (and a null error), the ceiling in MiB with and without the
+API's suffix, and running out of memory winning over `exceeded`, which an allocation failure also sets.
+
 ### `DvrAccess`
 
 `DvrAccess` is `ComputeDvrAccess()`/`ParseDvrAccessFromUserJson()`/`CanManageDvr()`, mirroring the

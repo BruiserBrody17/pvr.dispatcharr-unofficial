@@ -6,6 +6,46 @@
 
 ### Fixed
 
+#### DispatcharrClient: finish the curl RAII conversion and narrow its public surface
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; structural; untested side.**
+- `CurlEasyHandle` and `CurlHeaderList` are used only by `Head()`, `SendTimeshiftHeartbeat()` and (since 2026-11-30)
+  `FetchLiveManifestRoute()`. Six one-shot sites still pair init and cleanup by hand (`Request()`, `GetXmlTvGuide()`,
+  `RunWarmHold()`, `FetchRawInProgressPlaylist()`, `ProbeSegmentByteSize()`, `OpenRecordingStream()`), and the in-progress read frees its
+  header list on two separate paths. Use the holders there and `CurlHeaderList` at the three persistent-handle reads.
+- The bounded-fetch failure text ("ran out of memory" / "exceeded the N MiB limit" / curl's error) is written out three
+  times: a pure `DescribeBoundedFetchFailure` function beside `BoundedStringSink`, with a Catch2 case. The messages must
+  stay word for word (grep `docs/`).
+- `InvalidateAccessTokenIfCurrent()`, `LiveTimeshiftAccessToken()`, `ReleaseWarmHold()` and `SendTimeshiftHeartbeat()`
+  are public with no caller outside the class(`FirstAvailableLiveByteOffset()`, which needs the
+  private `m_liveStateMutex`, was made private on 2026-11-29 with a locked accessor for the glue driver).
+
+About 25 lines fewer and no early return that can leak a handle or a list.
+
+**Fixed 2026-11-30, all three.** The six one-shot sites hold their easy handle in `CurlEasyHandle` and their header list
+in `CurlHeaderList`, and the two persistent reads that send a header list (the in-progress and completed recording
+reads) hold it in `CurlHeaderList`, so the in-progress read's out-of-memory return no longer frees it by hand. The
+handles do not simply live to the end of their scope: an easy handle keeps its own connection cache (the shared ones
+hold none), so its lifetime is how long its connection stays open, and each site calls the holder's new `reset()`
+where it used to call `curl_easy_cleanup()`, before a re-login and retry (`Request()`), a wait for the next attempt
+(the warm hold) or the classification that follows. The headers in `Request()` now go through `Append()`, which keeps
+the list when an append fails instead of losing it. The three messages are built by `DescribeBoundedFetchFailure()`
+(`CurlCallbacks`) from each caller's own words, kept as named constants the Catch2 case reads too, so a changed word
+at a call site fails it; and the four
+methods are private. Unit tests and the glue harness pass. Reviewed (`pvr-behavior-reviewer`): nothing blocking, the
+release points confirmed site by site; its three LOW findings (the test built its own copies of the callers' words, a
+comment said `docs/` quotes all three messages, the open-items summary overstated where the holders are used) fixed.
+
+**Confirmed live 2026-11-30** on Kodi 21.3 against Dispatcharr 0.34.1 with `timeshift_buffer` 0.8.20, through a
+forwarder logging each request line and each connection's open and close: a Kodi 21 build of `Omega` with the change
+against one of `Omega` without it, the same script each time (a cold start with the guide fetch, a Server-side
+channel played 25 s, a completed recording opened, seeked forward twice and back once, then stopped). The two runs
+made the same requests (one guide fetch, 162 and 166 ranged reads of the recording, the same API calls) and the same
+long-lived connections (the realtime socket, the guide download, the recording's reused read handle); the change
+added none, the median connection lasted 9 ms in both, and neither logged an addon error or warning. The seeks landed
+on the same positions. Not checked live: a 401 re-login, the warm hold (Kodi 22 only) and an in-progress recording,
+which the glue harness covers.
+
 #### Small leftovers to fold into a later change, not worth a change alone
 
 **Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; low value.**

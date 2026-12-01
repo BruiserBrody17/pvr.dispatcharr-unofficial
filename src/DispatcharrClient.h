@@ -96,10 +96,6 @@ public:
   // while the system sleeps, so a token minted just before a long sleep reads as
   // fresh long after the server's own lifetime has passed it.
   void InvalidateAccessToken();
-  // Makes EnsureAuthenticated() stop trusting the cached token, but only if it
-  // is still `rejectedToken` -- a request that was answered 401 uses this so
-  // that a token another thread has already replaced isn't invalidated again.
-  void InvalidateAccessTokenIfCurrent(const std::string& rejectedToken);
 
   // `httpStatusOut`, if non-null, receives the list request's status (0 when no request was made): a 403 is an
   // account that may not read channels (ChannelAccess.h).
@@ -149,8 +145,6 @@ public:
   // is harmless, Kodi then makes its request unwarmed as it did without this. One hold at a time: a new call stops the
   // previous channel's. Returns whether a warm-up was started.
   bool StartLiveStreamWarmUp(const std::string& streamUrl);
-  // Ends the warm-up connection, if there is one. Does not wait for its thread (joined later, or at destruction).
-  void ReleaseWarmHold();
   // logoId is a Logo object's own id (Channel::logoId), not the channel's id.
   std::string GetChannelLogoUrl(int logoId) const;
 
@@ -215,37 +209,6 @@ public:
   // when there was none): the plugin then leaves alone a buffer that replaced this viewer's (another token).
   bool StopTimeshiftBuffer(const std::string& channelUuid, const std::string& viewerId, const std::string& accessToken,
                            std::string& error);
-  // The current live buffer's access token, read under m_liveStateMutex (empty before start_buffer has answered).
-  std::string LiveTimeshiftAccessToken() const;
-  // Refreshes this specific viewer's own last-seen time on the plugin side
-  // (plugin.py's heartbeat action, viewer_id param). Segment reads refresh
-  // it too since they carry the viewer id (BuildTimeshiftSegmentUrl(),
-  // timeshift_buffer 0.8.17), so this is what keeps a viewer listed while it
-  // is still reading but fetches nothing new (waiting at the live edge), on a
-  // plugin without the manifest route: it is skipped while that route answers
-  // (ShouldSendTimeshiftHeartbeatAction()). A pause stops the read path, so a
-  // paused viewer is kept by PollLiveManifest()'s manifest poll and the
-  // file-server keep-alive instead, never by this.
-  // Needed so a viewer that later crashes without calling
-  // StopTimeshiftBuffer() can be told apart, by the plugin, from one still
-  // genuinely watching -- otherwise a stale viewer_id left behind by a
-  // crash blocks the reference count from ever reaching zero for the
-  // viewers who really do stop cleanly afterwards (see plugin.py's
-  // _stale_viewers and docs/TIMESHIFT.md). Called periodically from
-  // ReadLiveTimeshiftStreamOnce() while a stream is read, not on every read.
-  // Best-effort: a failure here is logged, not surfaced to the caller --
-  // losing one heartbeat isn't worth interrupting playback over, since the
-  // buffer-wide heartbeat from this same read's own manifest/segment
-  // fetches already keeps the buffer itself alive regardless. Bounded by
-  // design to a small, fixed worst-case duration and never touches
-  // EnsureAuthenticated()/Login()/RefreshAccessToken() -- see this
-  // method's own .cpp comment for the live-reproduced stall this fixes:
-  // riding along on ReadLiveTimeshiftStream()'s own thread means an
-  // unbounded call here is an unbounded stall of Kodi's own demuxer read.
-  // `bufferToken` is the access token start_buffer handed back, so the plugin can refuse a heartbeat for a buffer that
-  // has since been replaced; empty sends none.
-  void SendTimeshiftHeartbeat(const std::string& channelUuid, const std::string& viewerId,
-                              const std::string& bufferToken);
 
   // Bound for the requests a viewer waits on when the server is gone (Stop, steady-state refreshes, the startup
   // version check and the authentication before them, among others: RequestTimeout.h has the list); follows the
@@ -877,6 +840,47 @@ public:
   size_t OpenRecordedStreamCount() const;
 
 private:
+  // Makes EnsureAuthenticated() stop trusting the cached token, but only if it
+  // is still `rejectedToken` -- a request that was answered 401 uses this so
+  // that a token another thread has already replaced isn't invalidated again.
+  void InvalidateAccessTokenIfCurrent(const std::string& rejectedToken);
+
+  // Ends the warm-up connection, if there is one. Does not wait for its thread (joined later, or at destruction).
+  void ReleaseWarmHold();
+
+  // The current live buffer's access token, read under m_liveStateMutex (empty before start_buffer has answered).
+  std::string LiveTimeshiftAccessToken() const;
+
+  // Refreshes this specific viewer's own last-seen time on the plugin side
+  // (plugin.py's heartbeat action, viewer_id param). Segment reads refresh
+  // it too since they carry the viewer id (BuildTimeshiftSegmentUrl(),
+  // timeshift_buffer 0.8.17), so this is what keeps a viewer listed while it
+  // is still reading but fetches nothing new (waiting at the live edge), on a
+  // plugin without the manifest route: it is skipped while that route answers
+  // (ShouldSendTimeshiftHeartbeatAction()). A pause stops the read path, so a
+  // paused viewer is kept by PollLiveManifest()'s manifest poll and the
+  // file-server keep-alive instead, never by this.
+  // Needed so a viewer that later crashes without calling
+  // StopTimeshiftBuffer() can be told apart, by the plugin, from one still
+  // genuinely watching -- otherwise a stale viewer_id left behind by a
+  // crash blocks the reference count from ever reaching zero for the
+  // viewers who really do stop cleanly afterwards (see plugin.py's
+  // _stale_viewers and docs/TIMESHIFT.md). Called periodically from
+  // ReadLiveTimeshiftStreamOnce() while a stream is read, not on every read.
+  // Best-effort: a failure here is logged, not surfaced to the caller --
+  // losing one heartbeat isn't worth interrupting playback over, since the
+  // buffer-wide heartbeat from this same read's own manifest/segment
+  // fetches already keeps the buffer itself alive regardless. Bounded by
+  // design to a small, fixed worst-case duration and never touches
+  // EnsureAuthenticated()/Login()/RefreshAccessToken() -- see this
+  // method's own .cpp comment for the live-reproduced stall this fixes:
+  // riding along on ReadLiveTimeshiftStream()'s own thread means an
+  // unbounded call here is an unbounded stall of Kodi's own demuxer read.
+  // `bufferToken` is the access token start_buffer handed back, so the plugin can refuse a heartbeat for a buffer that
+  // has since been replaced; empty sends none.
+  void SendTimeshiftHeartbeat(const std::string& channelUuid, const std::string& viewerId,
+                              const std::string& bufferToken);
+
   // Byte position of the oldest segment still real server-side -- see
   // dispatcharr::FirstAvailableLiveSegmentIndex(). 0 when nothing has rolled
   // off yet. The caller must hold m_liveStateMutex.

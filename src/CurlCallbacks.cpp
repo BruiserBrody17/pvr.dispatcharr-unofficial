@@ -108,4 +108,15 @@ size_t BoundedWriteCallback(char* ptr, size_t size, size_t nmemb, void* userdata
   return totalBytes;
 }
 
+std::string DescribeBoundedFetchFailure(const BoundedStringSink& sink, const BoundedFetchFailureText& text,
+                                        const char* curlError)
+{
+  if (sink.allocationFailed)
+    return std::string("Ran out of memory receiving ") + text.what;
+  if (sink.exceeded)
+    return std::string(text.exceededSubject) + " exceeded the " + std::to_string(sink.limit >> 20) +
+           " MiB limit this addon accepts" + text.limitSuffix;
+  return std::string(text.failurePrefix) + (curlError ? curlError : "");
+}
+
 } // namespace dispatcharr
