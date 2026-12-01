@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cstddef>
 #include <utility>
 
 using namespace dispatcharr;
@@ -47,19 +48,18 @@ TEST_CASE("Parses a fully-populated programme entry", "[XmlTvParser]")
   REQUIRE(out.at("1").size() == 1);
 
   const EpgEntry& entry = out.at("1")[0];
-  CHECK(entry.channelXmltvId == "1");
   CHECK(entry.title == "Channel A News");
   CHECK(entry.subtitle == "Evening Edition");
   CHECK(entry.description == "A description of the programme.");
   REQUIRE(entry.categories.size() == 2);
   CHECK(entry.categories[0] == "News");
   CHECK(entry.categories[1] == "Talk");
-  CHECK(entry.iconPath == "https://example.invalid/icon.png");
-  CHECK(entry.director == "Alice Director");
+  CHECK(entry.IconPath() == "https://example.invalid/icon.png");
+  CHECK(entry.Director() == "Alice Director");
   // <writer> and <adapter> both fold into "writer", comma-joined in document order.
-  CHECK(entry.writer == "Bob Writer,Carol Adapter");
+  CHECK(entry.Writer() == "Bob Writer,Carol Adapter");
   // actor/presenter/guest/producer/commentator/composer/editor all fold into "cast".
-  CHECK(entry.cast == "Dave Actor,Eve Presenter");
+  CHECK(entry.Cast() == "Dave Actor,Eve Presenter");
   CHECK(entry.year == 2025);
   CHECK(entry.firstAired == "2025-12-25");
   CHECK(entry.isNew);
@@ -615,7 +615,7 @@ TEST_CASE("Empty category and actor elements add nothing", "[XmlTvParser]")
   REQUIRE(entries[0].categories.size() == 1);
   CHECK(entries[0].categories[0] == "News");
   // No stray separator from the empty elements around the one real actor.
-  CHECK(entries[0].cast == "Dave Actor");
+  CHECK(entries[0].Cast() == "Dave Actor");
 }
 
 TEST_CASE("A truncated trailing offset on a time is ignored rather than misread", "[XmlTvParser]")
@@ -682,7 +682,7 @@ TEST_CASE("Every cast-bucket credit role reaches the cast field, in document ord
       <composer>Cleo Composer</composer><editor>Ed Editor</editor><actor>Ann Actor</actor></credits>
     </programme>)");
   REQUIRE(entries.size() == 1);
-  const std::string& cast = entries[0].cast;
+  const std::string& cast = entries[0].Cast();
   for (const char* name : {"Gus Guest", "Pat Producer", "Cam Commentator", "Cleo Composer", "Ed Editor", "Ann Actor"})
     CHECK(cast.find(name) != std::string::npos);
 }
@@ -770,13 +770,13 @@ TEST_CASE("Keeps a programme icon only when it is an http(s) address", "[XmlTvPa
     INFO("src " << src);
     REQUIRE(XmlTvParser::Parse(doc, out, error));
     REQUIRE(out.at("1").size() == 1);
-    CHECK(out.at("1")[0].iconPath == expected);
+    CHECK(out.at("1")[0].IconPath() == expected);
   }
 }
 
-// The 2026-11-28 security sweep: a minimal programme costs a 352-byte EpgEntry for about 78 bytes of guide, so a guide
-// of them at the byte ceiling built about 4.8 GiB (docs/CLOSED_ITEMS.md, "The response size caps bound the bytes read,
-// not the memory the parse builds").
+// The 2026-11-28 security sweep: a minimal programme cost a 352-byte EpgEntry (192 since 2026-12-01) for about 78 bytes
+// of guide, so a guide of them at the byte ceiling built about 4.8 GiB (docs/CLOSED_ITEMS.md, "The response size caps
+// bound the bytes read, not the memory the parse builds").
 TEST_CASE("Fails a guide with more programmes than the bound, leaving nothing parsed", "[XmlTvParser]")
 {
   auto guide = [](int programmes, int skipped)
@@ -846,4 +846,135 @@ TEST_CASE("Each channel's programmes take exactly the room they need, skipped pr
   // reach grow as before, and still end up exact.
   REQUIRE(XmlTvParser::Parse(doc, out, error, 24));
   check(out);
+}
+
+// docs/CLOSED_ITEMS.md, "`EpgEntry` is 352 bytes, most of it inline strings few programmes use": the channel id lives
+// only in the map key, and the icon and credits sit behind one pointer that is null for most programmes.
+namespace
+{
+// Fails to compile when EpgEntry gains or loses a data member, including one that would fit in its tail padding (a
+// fourth bool) and so change no size below.
+[[maybe_unused]] void BindEveryEpgEntryMember(const EpgEntry& entry)
+{
+  [[maybe_unused]] const auto& [title, subtitle, description, firstAired, categories, extras, startTime, endTime, year,
+                                seasonNumber, episodeNumber, isNew, isPremiere, isLive] = entry;
+}
+} // namespace
+
+TEST_CASE("EpgEntry has no padding inside it and no field beyond the known ones", "[XmlTvParser]")
+{
+  // Adding or removing a member, or moving one so padding appears, fails one of these; update them deliberately.
+  constexpr std::size_t packed = 4 * sizeof(std::string) + sizeof(std::vector<std::string>) +
+                                 sizeof(EpgEntryExtrasHolder) + 2 * sizeof(time_t) + 3 * sizeof(int) + 3 * sizeof(bool);
+  // The last member ends exactly where the members' sizes add up to: not one byte of padding between any two.
+  static_assert(offsetof(EpgEntry, isLive) + sizeof(bool) == packed, "EpgEntry has padding between its members");
+  // And the struct is no larger than that rounded up to its alignment: the only padding is the unavoidable tail.
+  constexpr std::size_t alignment = alignof(EpgEntry);
+  static_assert(sizeof(EpgEntry) == (packed + alignment - 1) / alignment * alignment,
+                "EpgEntry is larger than its members need");
+  static_assert(sizeof(EpgEntryExtrasHolder) == sizeof(void*), "the extras holder is one pointer");
+  if (sizeof(void*) == 8 && sizeof(std::string) == 32 && sizeof(time_t) == 8)
+    CHECK(sizeof(EpgEntry) == 192);
+}
+
+TEST_CASE("A programme with no icon and no credits allocates no extras", "[XmlTvParser]")
+{
+  auto entries = ParseOne(R"(<programme channel="1" start="20260101120000 +0000" stop="20260101130000 +0000">
+      <title>Plain</title><category>News</category>
+    </programme>)");
+  REQUIRE(entries.size() == 1);
+  CHECK(entries[0].extras.Get() == nullptr);
+  CHECK(entries[0].IconPath().empty());
+  CHECK(entries[0].Cast().empty());
+  CHECK(entries[0].Director().empty());
+  CHECK(entries[0].Writer().empty());
+}
+
+TEST_CASE("A refused icon and empty credit elements allocate no extras", "[XmlTvParser]")
+{
+  auto entries = ParseOne(R"(<programme channel="1" start="20260101120000 +0000" stop="20260101130000 +0000">
+      <title>Show</title><icon src="smb://example.invalid/a.png"/>
+      <credits><actor/><director></director><writer/><adapter/></credits>
+    </programme>)");
+  REQUIRE(entries.size() == 1);
+  CHECK(entries[0].extras.Get() == nullptr);
+  CHECK(entries[0].IconPath().empty());
+}
+
+TEST_CASE("Any one of the icon and credit fields alone allocates the extras with only that field set", "[XmlTvParser]")
+{
+  const std::pair<const char*, const char*> cases[] = {
+      {R"(<icon src="https://example.invalid/a.png"/>)", "icon"},
+      {R"(<credits><actor>Ann Actor</actor></credits>)", "cast"},
+      {R"(<credits><director>Dee Director</director></credits>)", "director"},
+      {R"(<credits><adapter>Al Adapter</adapter></credits>)", "writer"},
+  };
+  for (const auto& [element, field] : cases)
+  {
+    INFO("field " << field);
+    const std::string which = field;
+    auto entries = ParseOne(std::string(R"(<programme channel="1" start="20260101120000 +0000" )") +
+                            R"(stop="20260101130000 +0000"><title>Show</title>)" + element + "</programme>");
+    REQUIRE(entries.size() == 1);
+    const EpgEntry& entry = entries[0];
+    REQUIRE(entry.extras.Get() != nullptr);
+    CHECK(entry.IconPath() == (which == "icon" ? "https://example.invalid/a.png" : ""));
+    CHECK(entry.Cast() == (which == "cast" ? "Ann Actor" : ""));
+    CHECK(entry.Director() == (which == "director" ? "Dee Director" : ""));
+    CHECK(entry.Writer() == (which == "writer" ? "Al Adapter" : ""));
+  }
+}
+
+TEST_CASE("Copying an EpgEntry copies its extras rather than sharing them", "[XmlTvParser]")
+{
+  EpgEntry original;
+  original.title = "Show";
+  EpgEntryExtras extras;
+  extras.director = "Dee Director";
+  original.extras.Set(std::move(extras));
+
+  EpgEntry copy = original;
+  REQUIRE(copy.extras.Get() != nullptr);
+  CHECK(copy.extras.Get() != original.extras.Get());
+  CHECK(copy.Director() == "Dee Director");
+
+  EpgEntry assigned;
+  assigned = original;
+  REQUIRE(assigned.extras.Get() != nullptr);
+  CHECK(assigned.extras.Get() != original.extras.Get());
+  CHECK(assigned.Director() == "Dee Director");
+
+  // Assigning an entry without extras drops the target's.
+  assigned = EpgEntry();
+  CHECK(assigned.extras.Get() == nullptr);
+  CHECK(assigned.Director().empty());
+  const EpgEntry& self = original;
+  original = self;
+  CHECK(original.Director() == "Dee Director");
+
+  const EpgEntryExtras* before = original.extras.Get();
+  EpgEntry moved = std::move(original);
+  CHECK(moved.extras.Get() == before);
+
+  // Setting an all-empty value releases what was there.
+  moved.extras.Set(EpgEntryExtras());
+  CHECK(moved.extras.Get() == nullptr);
+}
+
+TEST_CASE("Programmes are keyed by their channel attribute, in document order per channel", "[XmlTvParser]")
+{
+  const char* doc = R"(<tv>
+    <programme channel="2" start="20260101120000 +0000" stop="20260101130000 +0000"><title>B1</title></programme>
+    <programme channel="1" start="20260101120000 +0000" stop="20260101130000 +0000"><title>A1</title></programme>
+    <programme channel="2" start="20260101130000 +0000" stop="20260101140000 +0000"><title>B2</title></programme>
+  </tv>)";
+  std::unordered_map<std::string, std::vector<EpgEntry>> out;
+  std::string error;
+  REQUIRE(XmlTvParser::Parse(doc, out, error));
+  REQUIRE(out.size() == 2);
+  REQUIRE(out.at("1").size() == 1);
+  CHECK(out.at("1")[0].title == "A1");
+  REQUIRE(out.at("2").size() == 2);
+  CHECK(out.at("2")[0].title == "B1");
+  CHECK(out.at("2")[1].title == "B2");
 }

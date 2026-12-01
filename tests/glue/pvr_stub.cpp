@@ -296,6 +296,8 @@ static void t_epg(void*, const PVR_HANDLE h, const EPG_TAG* c)
   r->epg.push_back(*c);
   // the pointers inside are only valid during the call -- copy the title now (what Kodi does)
   r->epgTitles.push_back(c->strTitle ? c->strTitle : "");
+  auto str = [](const char* v) { return std::string(v ? v : ""); };
+  r->epgExtras.push_back({str(c->strIconPath), str(c->strCast), str(c->strDirector), str(c->strWriter)});
   r->epg.back().strTitle = nullptr;
   r->epg.back().strPlot = nullptr;
   r->epg.back().strPlotOutline = nullptr;

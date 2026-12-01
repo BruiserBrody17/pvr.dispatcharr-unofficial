@@ -271,10 +271,11 @@ bool XmlTvParser::Parse(std::string&& xmlContent, std::unordered_map<std::string
   std::size_t stored = 0;
   for (pugi::xml_node programme : tv.children("programme"))
   {
-    EpgEntry entry;
-    entry.channelXmltvId = programme.attribute("channel").as_string();
-    if (entry.channelXmltvId.empty())
+    std::string_view channel = programme.attribute("channel").as_string();
+    if (channel.empty())
       continue;
+
+    EpgEntry entry;
 
     entry.startTime = ParseXmlTvTime(programme.attribute("start").as_string());
     entry.endTime = ParseXmlTvTime(programme.attribute("stop").as_string());
@@ -304,27 +305,29 @@ bool XmlTvParser::Parse(std::string&& xmlContent, std::unordered_map<std::string
     // smb://, nfs://, ftp://, special:// and local paths, so a hostile or compromised guide source chose where the Kodi
     // machine connected just by showing the guide (on Windows an smb:// or UNC path can offer the logged-in user's NTLM
     // credentials; the 2026-11-28 security audit).
-    entry.iconPath = programme.child("icon").attribute("src").as_string();
-    if (entry.iconPath.rfind("http://", 0) != 0 && entry.iconPath.rfind("https://", 0) != 0)
-      entry.iconPath.clear();
+    EpgEntryExtras extras;
+    extras.iconPath = programme.child("icon").attribute("src").as_string();
+    if (extras.iconPath.rfind("http://", 0) != 0 && extras.iconPath.rfind("https://", 0) != 0)
+      extras.iconPath.clear();
 
     pugi::xml_node credits = programme.child("credits");
     if (credits)
     {
       for (pugi::xml_node director : credits.children("director"))
-        AppendCredit(entry.director, director.text().as_string());
+        AppendCredit(extras.director, director.text().as_string());
       for (pugi::xml_node writer : credits.children("writer"))
-        AppendCredit(entry.writer, writer.text().as_string());
+        AppendCredit(extras.writer, writer.text().as_string());
       for (pugi::xml_node adapter : credits.children("adapter"))
-        AppendCredit(entry.writer, adapter.text().as_string());
+        AppendCredit(extras.writer, adapter.text().as_string());
       // Everyone else visible on screen (as opposed to behind the camera)
       // goes into "cast", matching how most PVR clients bucket xmltv credits.
       for (const char* role : {"actor", "presenter", "guest", "producer", "commentator", "composer", "editor"})
       {
         for (pugi::xml_node person : credits.children(role))
-          AppendCredit(entry.cast, person.text().as_string());
+          AppendCredit(extras.cast, person.text().as_string());
       }
     }
+    entry.extras.Set(std::move(extras));
 
     std::string dateStr = programme.child("date").text().as_string();
     if (dateStr.size() >= 4)
@@ -377,7 +380,7 @@ bool XmlTvParser::Parse(std::string&& xmlContent, std::unordered_map<std::string
       error = "XMLTV document holds more than " + std::to_string(maxProgrammes) + " programmes";
       return false;
     }
-    auto [slot, inserted] = out.try_emplace(entry.channelXmltvId);
+    auto [slot, inserted] = out.try_emplace(std::string(channel));
     if (inserted)
     {
       auto count = programmesPerChannel.find(slot->first);

@@ -2707,6 +2707,17 @@ guide with skipped programmes on one channel and a channel whose programmes are 
 the default bound and with a bound the count stops short of; capacity equals size on every channel each time. It fails
 on the old code, with the reservation but no trim, and with every counted channel reserved up front.
 
+2026-12-01: `EpgEntry` lost `channelXmltvId` and keeps the icon and credits in `EpgEntryExtras` behind a pointer that
+is null without them (`CLOSED_ITEMS.md`, "`EpgEntry` is 352 bytes, most of it inline strings few programmes use").
+Six cases: compile-time checks that the last member ends at the sum of the members' sizes (no padding between two
+members), that the struct is that sum rounded up to its alignment, and, through a structured binding of all fourteen
+members, that none was added or removed (a fourth bool would change no size), plus 192 bytes on 64-bit libstdc++; no extras for a plain programme, nor for a refused icon with empty credit
+elements; each of the four fields alone allocates them with only that field set; copying an entry copies the extras
+(construction and assignment, an entry without them clearing the target's, self-assignment, a move keeping the
+pointer, `Set()` of an empty value releasing it); programmes keyed by their `channel` attribute. The consumer block in
+`GetEPGForChannel()` is checked by the glue `functional` scenario (the fake's guide carries each kind by the title's
+last digit).
+
 ### Glue and threading notes (not unit-tested)
 
 `EnsureEpgLoaded()` defers when the forced channel refresh it follows did not happen (not unit-tested -- member state --

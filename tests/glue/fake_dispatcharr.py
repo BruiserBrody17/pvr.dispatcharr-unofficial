@@ -266,10 +266,18 @@ def xmltv():
             def f(t):
                 return time.strftime("%Y%m%d%H%M%S +0000", time.gmtime(t))
 
+            # The icon and credits go by the title's last digit, which the pvr driver checks each guide tag against:
+            # 0 an icon, 1 credits, 2 an icon the addon must refuse (not http(s)), 3 and 4 neither.
+            extras = {
+                0: '<icon src="https://example.invalid/art/%s-0.png"/>' % key,
+                1: "<credits><director>Dee Director</director><writer>Wes Writer</writer><adapter>Al Adapter</adapter>"
+                "<actor>Ann Actor</actor><presenter>Pat Presenter</presenter></credits>",
+                2: '<icon src="smb://example.invalid/art/%s-2.png"/>' % key,
+            }.get(k % 5, "")
             parts.append(
-                '<programme start="%s" stop="%s" channel="%s"><title>Show %s-%d</title><desc>d</desc>'
+                '<programme start="%s" stop="%s" channel="%s"><title>Show %s-%d</title><desc>d</desc>%s'
                 '<episode-num system="xmltv_ns">0.%d.</episode-num><category>News</category></programme>'
-                % (f(st), f(st + 1800), key, key, k % 5, k % 7)
+                % (f(st), f(st + 1800), key, key, k % 5, extras, k % 7)
             )
     parts.append("</tv>")
     return "".join(parts).encode()

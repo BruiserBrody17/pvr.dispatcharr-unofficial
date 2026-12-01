@@ -6,6 +6,50 @@
 
 ### Fixed
 
+#### `EpgEntry` is 352 bytes, most of it inline strings few programmes use
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; memory, measured; optional.** After the
+spare-capacity fix ("The XMLTV parse leaves each channel's programme vector with spare capacity", below, fixed
+2026-11-30) the structs are about half of a large guide's memory. Step 1: drop `channelXmltvId`, which duplicates the
+map key (rejected on 2026-11-22 without a number: 10 MB at 327k entries, 1.4 MB at 45k), 352 to 320 bytes. Step 2:
+move `iconPath`, `cast`, `director` and `writer` to a side struct allocated only when one is set, 320 to 200 bytes.
+327k entries: 210 to 200 to 176 MB. Data-dependent: the synthetic guide had icons on 30% of entries and no
+credits, so a guide with credits on most would gain little. Touches the parser, one consumer block in
+`PVRDispatcharr.cpp` (untested side) and about 50 test references; worth it only for large guides on memory-constrained
+devices.
+
+**Fixed 2026-12-01 (addon, unreleased), both steps.** `EpgEntry` no longer has `channelXmltvId`:
+`XmlTvParser::Parse()` keys the map by the programme's `channel` attribute directly, and nothing else read the field.
+The icon and the three credit strings moved to `EpgEntryExtras`, held by `EpgEntryExtrasHolder`, a pointer that copies
+deeply (so `EpgEntry` stays an ordinary copyable value; the tests' helpers copy it) and is null when all four are
+empty, which `Set()` checks, so a programme without them allocates nothing. The accessors `IconPath()`, `Cast()`,
+`Director()` and `Writer()` read an empty string then. The members were also reordered largest first, which removed
+the struct's internal padding: 352 to 192 bytes on 64-bit (the proposal's 200 before the reorder), 252 to 136 on
+32-bit. `GetEPGForChannel()` reads the four through the holder and sets each tag field under the same non-empty
+conditions as before.
+
+Measured (64-bit, g++ -O2, glibc's mallinfo2 heap and mmapped bytes after the parse, the old and new parser on the same
+synthetic guide: 300 channels, an `https` icon on 30% of programmes, no credits, a 100-character description each):
+45,103 entries 26.7 to 21.4 MB, 327,000 entries 193.5 to 156.0 MB (19% less). Each programme with an icon or credits
+pays a 128-byte allocation plus the allocator's header, so a guide with them on most programmes saves little, as the
+entry said. Parse time was not measurable apart from noise on the loaded machine it ran on.
+
+Tests: Catch2 pins the layout at compile time: the last member ends exactly at the sum of the members' sizes (not one
+byte of padding between two members; moving the bools before the ints fails it), the struct is that sum rounded up to
+its alignment, and a structured binding names all fourteen members, so adding or removing one fails to compile even
+when it fits in the tail padding (a fourth bool); on 64-bit libstdc++ it is also 192 bytes. It also checks that no extras are allocated for a programme without an icon or credits and for a refused icon with
+empty credit elements, that each of the four fields alone allocates them with only that field set, that copying an
+entry copies the extras rather than sharing them, and that programmes are keyed by their `channel` attribute. The glue
+`functional` scenario now checks the consumer block: the fake's guide gives an icon, credits, a refused `smb://` icon
+or nothing by the title's last digit, and the driver checks every guide tag Kodi receives for exactly those values. It
+passes on the old code and the new, and fails when the consumer drops the director.
+
+**Checked live 2026-12-01** on Kodi 22.0-RC2 (Linux) with a real guide: Kodi's guide entries for 16 channels,
+programmes with and without credits and artwork, were identical in every
+field to the previous build's, with the guide database cleared before each build. The parser's retained memory on that
+guide, measured with glibc's heap counters, was 18% less than before this change and 35% less than 0.14.6's. Decimal
+channel numbers were not checked live.
+
 #### `GetStreamTimes()` builds the live buffer's times from four separately locked calls
 
 **Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; consistency; untested side; low value.**

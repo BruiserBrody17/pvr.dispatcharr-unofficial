@@ -32,8 +32,8 @@ compare against.
 
 ### Changed
 
-- The TV guide takes about a fifth less memory once loaded, and less while it loads, which matters most for a large
-  guide on a device with little memory.
+- The TV guide takes up to about a third less memory once loaded, depending on how many programmes carry artwork and
+  credits, and less while it loads, which matters most for a large guide on a device with little memory.
 - With `timeshift_buffer` 0.8.19 or later, Server-side timeshift uses less of the Kodi device's processor while a
   channel plays or is paused: the buffer's list of segments, fetched a few times a second, is no longer read again when
   it has not changed since the last time. Opening a Server-side channel also makes one request fewer to the timeshift

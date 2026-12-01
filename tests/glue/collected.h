@@ -15,6 +15,11 @@ struct Collected
   std::vector<PVR_CHANNEL_GROUP_MEMBER> members;
   std::vector<EPG_TAG> epg;
   std::vector<std::string> epgTitles;
+  struct EpgExtras
+  {
+    std::string icon, cast, director, writer;
+  };
+  std::vector<EpgExtras> epgExtras; // beside epgTitles, one per tag
   std::vector<PVR_RECORDING> recordings;
   std::vector<PVR_TIMER> timers;
 };
