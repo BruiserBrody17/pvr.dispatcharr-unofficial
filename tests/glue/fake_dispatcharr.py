@@ -1048,7 +1048,25 @@ class H(BaseHTTPRequestHandler):
                     return self.send(404, b"nf", head=method == "HEAD")  # an older plugin's file server
                 if ctl_int("route_status"):  # route_status=<n>: the route answers that, e.g. a 503 while Redis is down
                     return self.send(ctl_int("route_status"), b"x")
-                return self.J(200, live_manifest_answer()[1])
+                body = json.dumps(live_manifest_answer()[1]).encode()
+                if CTL["route_etag"] != "1":
+                    return self.send(200, body)
+                # route_etag=1: a timeshift_buffer 0.8.21, whose route tags its answer and answers an If-None-Match
+                # naming the current tag with a 304 and no body (plugin.py's _encode_manifest_answer()).
+                etag = '"%s"' % hashlib.md5(body).hexdigest()
+                inm = self.headers.get("If-None-Match")
+                with lock:
+                    counts["tsbuf manifest asked with an etag"] += inm is not None
+                    if inm == etag:
+                        counts["tsbuf manifest 304"] += 1
+                    else:
+                        counts["tsbuf manifest body bytes"] += len(body)
+                if inm == etag:
+                    self.send_response(304)
+                    self.send_header("ETag", etag)
+                    self.end_headers()
+                    return True
+                return self.send(200, body, extra={"ETag": etag})
             LAST_SEGMENT_VIEWER["v"] = q.get("viewer_id", [None])[0]
             if p.endswith("/live.m3u8"):  # only ever asked for by the keep-alive's HEAD
                 LAST_KEEPALIVE_VIEWER["v"] = q.get("viewer_id", [None])[0]

@@ -4262,6 +4262,18 @@ heartbeat action (every 10 s) while the route is known and the file server answe
 route fails, both are sent as before. Nothing refreshes the Dispatcharr login while the route answers, so the first
 action after a long stretch of it (a Stop, a fallback refresh) pays for one token refresh within its own short bound.
 
+**An unchanged answer as a 304 (`timeshift_buffer` 0.8.21; note 2026-12-01).** The route tags each manifest answer with
+an `ETag` (`_encode_manifest_answer()`: a hash of the answer without its segment list together with the
+list's kept digest, so it covers every byte of the body) and answers an `If-None-Match` naming it with a 304 and no
+body, decided after the poll has run, so a 304 refreshes the viewer and follows a stream switch exactly as a 200 does.
+Errors carry no tag and are always sent whole. The addon keeps the tag of the last route answer it applied
+(`lastAppliedRouteEtag`), sends it with the next route poll, and handles a 304 to it as it handles a byte-identical
+answer (`ClassifyManifestRouteResponse()`, `IsUnchangedManifestRouteAnswer()`). With 2 s segments about five polls in
+six at the live edge bring nothing new, so a full default buffer's 153 KB answer goes out about every two seconds
+instead of three times a second: about 0.6 Mbit/s per viewer instead of 3.7 (6.4 before 0.8.21 dropped two fields
+per segment; computed, `CLOSED_ITEMS.md`, "An unchanged live manifest is still sent in full"). An older plugin sends no
+tag and an older addon no `If-None-Match`; either way the route answers 200 as before.
+
 What is left on `run/` per viewer: `start_buffer`, `stop_buffer`, and the action while the route fails. The cold start's
 polls ("not ready" until the first segment closes, 6 to 7 of them on the lab) went to the action until `start_buffer`
 named the route as well (added before 0.8.19's release, after the live checks below): a channel start had cost about

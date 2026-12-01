@@ -75,6 +75,45 @@ size_t ContentLengthHeaderCallback(char* buffer, size_t size, size_t nitems, voi
   return len;
 }
 
+bool IsUsableEntityTag(const std::string& value)
+{
+  const size_t start = value.compare(0, 2, "W/") == 0 ? 2 : 0;
+  if (value.size() > kMaxEntityTagBytes || value.size() < start + 2 || value[start] != '"' || value.back() != '"')
+    return false;
+  for (size_t i = start + 1; i + 1 < value.size(); ++i)
+  {
+    const unsigned char c = static_cast<unsigned char>(value[i]);
+    if (c < 0x21 || c > 0x7E || c == '"')
+      return false;
+  }
+  return true;
+}
+
+size_t EtagHeaderCallback(char* buffer, size_t size, size_t nitems, void* userdata)
+{
+  auto* etagOut = static_cast<std::string*>(userdata);
+  const size_t len = size * nitems;
+  std::string line(buffer, len);
+  std::string prefix = line.substr(0, 5);
+  std::transform(prefix.begin(), prefix.end(), prefix.begin(), [](unsigned char c) { return AsciiToLower(c); });
+  if (prefix == "http/")
+  {
+    etagOut->clear();
+  }
+  else if (prefix == "etag:")
+  {
+    const size_t first = line.find_first_not_of(" \t", 5);
+    const size_t last = line.find_last_not_of(" \t\r\n");
+    std::string value =
+        first == std::string::npos || last < first ? std::string() : line.substr(first, last - first + 1);
+    if (IsUsableEntityTag(value))
+      *etagOut = std::move(value);
+    else
+      etagOut->clear();
+  }
+  return len;
+}
+
 size_t BoundedWriteCallback(char* ptr, size_t size, size_t nmemb, void* userdata)
 {
   auto* sink = static_cast<BoundedStringSink*>(userdata);

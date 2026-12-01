@@ -38,6 +38,11 @@ compare against.
   channel plays or is paused: the buffer's list of segments, fetched a few times a second, is no longer read again when
   it has not changed since the last time. Opening a Server-side channel also makes one request fewer to the timeshift
   file server.
+- With `timeshift_buffer` 0.8.21 or later, Server-side timeshift uses much less network traffic between the Kodi device
+  and the server while a channel plays or is paused: when the buffer's list of segments has not changed since the last
+  time, the server now answers with a short "unchanged" reply instead of sending the whole list again. A full buffer
+  (default settings) takes about 0.6 Mbit/s per viewer this way, against about 6.4 with the plugin's previous release,
+  0.8.20. That matters most on Wi-Fi or over a slow link.
 
 ## `recording_edl` [0.2.5] - Unreleased
 
@@ -68,6 +73,9 @@ Plugin only. **Requires redeploying the updated plugin to Dispatcharr.** Works w
   the default settings.
 - With several channels buffering at once on slow storage, one channel starting or catching up no longer holds up the
   others' manifests.
+- When the manifest has not changed since a client last fetched it, the plugin now answers with a short "unchanged"
+  reply instead of sending it again, for an addon that asks that way (the next addon release). Older addons get the
+  whole manifest as before.
 
 ## [0.13.6] - 2026-11-29
 

@@ -119,6 +119,7 @@ that motivated moving off ffmpegdirect in the first place.
 """
 
 import contextlib
+import hashlib
 import io
 import ipaddress
 import json
@@ -1330,17 +1331,27 @@ class _BufferRequestHandler(BaseHTTPRequestHandler):
                 from_file_server=True,
                 state=state,
             )
-            body = _encode_manifest_answer(answer)
+            body, etag = _encode_manifest_answer(answer)
         except Exception:
             logger.exception("timeshift_buffer http: manifest route failed for %s, answering 503", channel_uuid)
             self.send_error(503, "Service unavailable")
             return
         finally:
             _close_thread_db_connections()
+        # Decided after the poll, so a 304 has had every effect a 200 has (the viewer refresh, a stream-switch follow,
+        # a restart or teardown): only the body is left out. An older addon sends no If-None-Match and gets the 200.
+        if _if_none_match_matches(self.headers.get("If-None-Match"), etag):
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if etag:
+            self.send_header("ETag", etag)
         self.end_headers()
         self.wfile.write(body)
 
@@ -4365,11 +4376,14 @@ class _SegmentList(list):
     unchanged on every poll after (0.8.20; docs/CLOSED_ITEMS.md, "`timeshift_buffer`: an unchanged manifest is rebuilt
     and re-serialized on every poll"). Never mutated once built: a change builds a new one. `encoded` is its JSON as
     UTF-8 bytes, filled in by the first file-server answer that needs it (_encode_manifest_answer()) and kept with the
-    list, so an unchanged manifest is neither serialized nor encoded again."""
+    list, so an unchanged manifest is neither serialized nor encoded again. `digest` is a hash of `encoded`, filled in
+    with it by the same function, which builds the answer's ETag from it without hashing the list's JSON on every
+    poll."""
 
     def __init__(self, *args):
         super().__init__(*args)
         self.encoded = None
+        self.digest = None
 
 
 def _manifest_segments(ordered):
@@ -4412,24 +4426,56 @@ def _with_newest_segment_resized(segments, total_bytes, new_size):
 _COMPACT_JSON = (",", ":")
 
 
-def _encode_manifest_answer(answer) -> bytes:
-    """A manifest poll's answer as the file server's JSON body, compact. The segment list, nearly all of it, is
-    serialized and encoded once per _SegmentList and spliced in as bytes after the rest of the answer, which is the
-    part that differs between polls: building the body as text and encoding all of it on every poll was most of a warm
-    poll's time once the list was cached (27 us at 1,800 segments and 863 us at 7,200, against 13 and 42 us joined as
-    bytes with the smaller 0.8.21 entries; CPython 3.12, one x86 machine, 2026-11-30). Any other answer is plain
-    compact json.dumps(). Pure but for filling in the list's `encoded`, so it is unit-tested directly."""
+def _encode_manifest_answer(answer):
+    """A manifest poll's answer as the file server's JSON body, compact, and the body's ETag: (body, etag).
+
+    The segment list, nearly all of it, is serialized and encoded once per _SegmentList and spliced in as bytes after
+    the rest of the answer, which is the part that differs between polls: building the body as text and encoding all
+    of it on every poll was most of a warm poll's time once the list was cached (27 us at 1,800 segments and 863 us at
+    7,200, against 13 and 42 us joined as bytes with the smaller 0.8.21 entries; CPython 3.12, one x86 machine,
+    2026-11-30).
+
+    The ETag (0.8.21) lets the addon ask with If-None-Match and get a 304 with no body while the answer has not changed,
+    which with 2 s segments is about five polls in six at the live edge (docs/CLOSED_ITEMS.md, "An unchanged live
+    manifest is still sent in full"). The body is the rest of the answer followed by the list's JSON and nothing else,
+    so a hash of the first with the list's kept digest identifies every byte of it: the message, `ended`, the totals and
+    the stream fields included, not only the newest sequence. Hashing the whole body instead took 211 us per poll for a
+    full default buffer's 153 KB, against a warm poll of 18 to 23 us with or without the tag (1,800 segments; CPython
+    3.12, one x86 machine, 2026-12-01). Only an answer carrying a _SegmentList (a manifest, never an error or "not
+    ready") gets one, None otherwise. Pure but for filling in the list's `encoded` and `digest`, so it is unit-tested
+    directly."""
     segments = answer.get("segments")
     if not isinstance(segments, _SegmentList):
-        return json.dumps(answer, separators=_COMPACT_JSON).encode("utf-8")
-    encoded = segments.encoded
-    if encoded is None:
+        return json.dumps(answer, separators=_COMPACT_JSON).encode("utf-8"), None
+    encoded, digest = segments.encoded, segments.digest
+    if encoded is None or digest is None:
         # Two requests may both get here for the same list; they compute the same bytes.
         encoded = json.dumps(segments, separators=_COMPACT_JSON).encode("utf-8")
+        digest = hashlib.blake2b(encoded, digest_size=16).digest()
         segments.encoded = encoded
+        segments.digest = digest
     rest = {key: value for key, value in answer.items() if key != "segments"}
     head = json.dumps(rest, separators=_COMPACT_JSON).encode("utf-8")
-    return head[:-1] + (b"," if rest else b"") + b'"segments":' + encoded + b"}"
+    body = head[:-1] + (b"," if rest else b"") + b'"segments":' + encoded + b"}"
+    etag = '"' + hashlib.blake2b(head + digest, digest_size=16).hexdigest() + '"'
+    return body, etag
+
+
+def _if_none_match_matches(header, etag) -> bool:
+    """Whether a request's If-None-Match header names `etag`: RFC 9110's weak comparison (a W/ prefix on either side is
+    ignored), a comma-separated list, or "*". False for no header or no ETag. Pure, so it is unit-tested directly."""
+    if not header or not etag:
+        return False
+    if header.strip() == "*":
+        return True
+    wanted = etag[2:] if etag.startswith("W/") else etag
+    for candidate in header.split(","):
+        candidate = candidate.strip()
+        if candidate.startswith("W/"):
+            candidate = candidate[2:]
+        if candidate == wanted:
+            return True
+    return False
 
 
 def _parse_live_playlist_lines(lines):

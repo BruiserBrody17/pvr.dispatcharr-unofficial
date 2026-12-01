@@ -32,6 +32,7 @@ import contextlib
 import copy
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -11452,28 +11453,131 @@ def test_encoded_manifest_answer_decodes_to_the_answer_and_keeps_the_segments_js
         "total_duration_ms": total_ms,
         "ended": False,
     }
-    body = timeshift_buffer_plugin._encode_manifest_answer(answer)
+    body = timeshift_buffer_plugin._encode_manifest_answer(answer)[0]
     assert json.loads(body) == json.loads(json.dumps(answer))
     assert segments.encoded == json.dumps(list(segments), separators=(",", ":")).encode("utf-8")
     assert b", " not in body and b'": ' not in body  # compact
     # The kept JSON is what the next answer with the same list carries.
     segments.encoded = b'[{"kept":true}]'
-    assert json.loads(timeshift_buffer_plugin._encode_manifest_answer({**answer, "ended": True}))["segments"] == [
+    assert json.loads(timeshift_buffer_plugin._encode_manifest_answer({**answer, "ended": True})[0])["segments"] == [
         {"kept": True}
     ]
 
 
 def test_encoded_manifest_answer_falls_back_to_plain_json_without_a_segment_list():
     for answer in ({"status": "error", "message": "x"}, {"segments": [1, 2]}, {}):
-        assert timeshift_buffer_plugin._encode_manifest_answer(answer) == json.dumps(
+        assert timeshift_buffer_plugin._encode_manifest_answer(answer)[0] == json.dumps(
             answer, separators=(",", ":")
         ).encode("utf-8")
 
 
 def test_encoded_manifest_answer_of_only_a_segment_list():
     segments, _, _ = timeshift_buffer_plugin._manifest_segments([(1, "a.ts", 10, 2000)])
-    body = timeshift_buffer_plugin._encode_manifest_answer({"segments": segments})
+    body = timeshift_buffer_plugin._encode_manifest_answer({"segments": segments})[0]
     assert json.loads(body) == {"segments": json.loads(json.dumps(list(segments)))}
+
+
+def _etag_answer(segments=None, **fields):
+    if segments is None:
+        segments, total_bytes, total_ms = timeshift_buffer_plugin._manifest_segments(
+            [(1, "a.ts", 10, 2000), (2, "b.ts", 20, 2000)]
+        )
+    else:
+        total_bytes, total_ms = 30, 4000
+    answer = {
+        "status": "ok",
+        "message": "2 segment(s)",
+        "http_port": 9301,
+        "media_sequence": 1,
+        "segments": segments,
+        "total_bytes": total_bytes,
+        "total_duration_ms": total_ms,
+        "ended": False,
+    }
+    answer.update(fields)
+    return answer
+
+
+def test_a_manifest_answers_etag_is_quoted_and_the_same_for_the_same_body():
+    body, etag = timeshift_buffer_plugin._encode_manifest_answer(_etag_answer())
+    assert re.fullmatch(r'"[0-9a-f]{32}"', etag)
+    # Another list with the same entries (a rebuild after a cache eviction, another worker) gives the same tag: it
+    # depends on the bytes, not on which list object answered.
+    assert timeshift_buffer_plugin._encode_manifest_answer(_etag_answer()) == (body, etag)
+    # A poll answered from the kept JSON and digest gives the same tag as the poll that made them.
+    answer = _etag_answer()
+    first = timeshift_buffer_plugin._encode_manifest_answer(answer)
+    assert answer["segments"].digest is not None
+    assert timeshift_buffer_plugin._encode_manifest_answer(answer) == first == (body, etag)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"ended": True},  # the ffmpeg exited: nothing else in the answer moves
+        {"message": "2 segment(s) (ffmpeg has exited)"},
+        {"http_port": 9302},
+        {"manifest_route_name": "manifest.json"},
+        {"total_bytes": 31},
+        {"media_sequence": 2},
+    ],
+)
+def test_a_manifest_answers_etag_changes_with_any_field_outside_the_segment_list(change):
+    _, etag = timeshift_buffer_plugin._encode_manifest_answer(_etag_answer())
+    _, changed = timeshift_buffer_plugin._encode_manifest_answer(_etag_answer(**change))
+    assert changed != etag
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [(1, "a.ts", 10, 2000), (2, "b.ts", 21, 2000)],  # the newest segment's size settled
+        [(1, "a.ts", 10, 2000), (2, "b.ts", 20, 2000), (3, "c.ts", 5, 2000)],  # a new segment
+        [(2, "b.ts", 20, 2000)],  # the oldest rolled off
+        [(1, "a.ts", 10, 2000), (2, "b.ts", 20, 1999)],
+    ],
+)
+def test_a_manifest_answers_etag_changes_with_the_segment_list(entries):
+    _, etag = timeshift_buffer_plugin._encode_manifest_answer(_etag_answer())
+    segments, _, _ = timeshift_buffer_plugin._manifest_segments(entries)
+    _, changed = timeshift_buffer_plugin._encode_manifest_answer(_etag_answer(segments))
+    assert changed != etag
+
+
+def test_a_manifest_answer_without_a_segment_list_has_no_etag():
+    for answer in (
+        {"status": "error", "message": "no segments currently available -- the buffer may be too new"},
+        {"status": "error", "fatal": True, "message": "ffmpeg exited"},
+        {"segments": [1, 2]},
+    ):
+        body, etag = timeshift_buffer_plugin._encode_manifest_answer(answer)
+        assert etag is None
+        assert body == json.dumps(answer, separators=(",", ":")).encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "header, matches",
+    [
+        ('"abc"', True),
+        ('W/"abc"', True),  # weak comparison, as If-None-Match uses
+        ('"x", "abc"', True),
+        ('"x",W/"abc" , "y"', True),
+        ("*", True),
+        (" * ", True),
+        ('"abcd"', False),
+        ("abc", False),  # unquoted is not the tag
+        ('"ABC"', False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_if_none_match_matches_by_weak_comparison(header, matches):
+    assert timeshift_buffer_plugin._if_none_match_matches(header, '"abc"') is matches
+
+
+def test_if_none_match_never_matches_an_answer_without_an_etag():
+    assert timeshift_buffer_plugin._if_none_match_matches("*", None) is False
+    assert timeshift_buffer_plugin._if_none_match_matches('"abc"', None) is False
 
 
 def test_an_unchanged_playlist_returns_the_same_segment_list_until_the_newest_segment_grows(tmp_path):

@@ -219,6 +219,51 @@ TEST_CASE("ContentLengthHeaderCallback leaves the total untouched on a non-numer
 }
 
 // ---------------------------------------------------------------------
+// EtagHeaderCallback / IsUsableEntityTag
+// ---------------------------------------------------------------------
+
+TEST_CASE("EtagHeaderCallback keeps the ETag of the response", "[CurlCallbacks]")
+{
+  std::string etag;
+  const std::string line = "ETag: \"0123456789abcdef0123456789abcdef\"\r\n";
+  CHECK(CallHeader(EtagHeaderCallback, line, &etag) == line.size());
+  CHECK(etag == "\"0123456789abcdef0123456789abcdef\"");
+
+  CallHeader(EtagHeaderCallback, "etag:W/\"x\" \t\r\n", &etag); // any case, no space, weak, trailing blanks
+  CHECK(etag == "W/\"x\"");
+}
+
+TEST_CASE("EtagHeaderCallback ignores other headers and forgets an earlier response's ETag", "[CurlCallbacks]")
+{
+  std::string etag;
+  CallHeader(EtagHeaderCallback, "ETag: \"a\"\r\n", &etag);
+  CallHeader(EtagHeaderCallback, "Content-Type: application/json\r\n", &etag);
+  CallHeader(EtagHeaderCallback, "\r\n", &etag);
+  CHECK(etag == "\"a\"");
+  // A new status line starts a new response's headers (a 1xx, or a redirect curl was told to follow).
+  CallHeader(EtagHeaderCallback, "HTTP/1.0 200 OK\r\n", &etag);
+  CHECK(etag.empty());
+}
+
+TEST_CASE("EtagHeaderCallback keeps nothing that could not go back in a request header", "[CurlCallbacks]")
+{
+  for (const std::string& value :
+       {std::string("abc"), std::string("\"a\"b\""), std::string("\"a b\""), std::string("\"a\rb\""),
+        std::string("\"a\nIf-Match: x\""), std::string("\"\xc3\xa9\""), std::string("W/abc"), std::string("\""),
+        std::string(""), "\"" + std::string(kMaxEntityTagBytes, 'a') + "\""})
+  {
+    CAPTURE(value);
+    CHECK_FALSE(IsUsableEntityTag(value));
+    std::string etag = "\"kept\"";
+    CallHeader(EtagHeaderCallback, "ETag: " + value + "\r\n", &etag);
+    CHECK(etag.empty());
+  }
+  CHECK(IsUsableEntityTag("\"\""));
+  CHECK(IsUsableEntityTag("W/\"\""));
+  CHECK(IsUsableEntityTag("\"" + std::string(kMaxEntityTagBytes - 2, 'a') + "\""));
+}
+
+// ---------------------------------------------------------------------
 // BoundedWriteCallback
 // ---------------------------------------------------------------------
 

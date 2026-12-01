@@ -282,6 +282,33 @@ TEST_CASE("WrapManifestRouteAnswer refuses anything but the plugin's 200 JSON an
   CHECK(envelope == "untouched");
 }
 
+TEST_CASE("A manifest route 304 counts as unchanged only when the poll asked with an ETag", "[LiveManifestParser]")
+{
+  const std::string sent = "\"abc\"";
+  CHECK(ClassifyManifestRouteResponse(true, 200, "", "") == ManifestRouteOutcome::Answered);
+  CHECK(ClassifyManifestRouteResponse(true, 200, sent, "\"def\"") == ManifestRouteOutcome::Answered);
+  CHECK(ClassifyManifestRouteResponse(true, 304, sent, sent) == ManifestRouteOutcome::NotModified);
+  // A 304 without an ETag is still the plugin's "unchanged" (a server may leave it out).
+  CHECK(ClassifyManifestRouteResponse(true, 304, sent, "") == ManifestRouteOutcome::NotModified);
+  // Compared without a W/ prefix on either side.
+  CHECK(ClassifyManifestRouteResponse(true, 304, sent, "W/\"abc\"") == ManifestRouteOutcome::NotModified);
+  CHECK(ClassifyManifestRouteResponse(true, 304, "W/\"abc\"", sent) == ManifestRouteOutcome::NotModified);
+  // A 304 naming another tag does not answer this poll's If-None-Match.
+  CHECK(ClassifyManifestRouteResponse(true, 304, sent, "\"abd\"") == ManifestRouteOutcome::Failed);
+  CHECK(ClassifyManifestRouteResponse(true, 304, sent, "W/\"abd\"") == ManifestRouteOutcome::Failed);
+  CHECK(ClassifyManifestRouteResponse(true, 304, sent, "\"ABC\"") == ManifestRouteOutcome::Failed);
+  // A 304 to a request with no If-None-Match is not the plugin's answer to this poll (something in between answered).
+  CHECK(ClassifyManifestRouteResponse(true, 304, "", "") == ManifestRouteOutcome::Failed);
+  CHECK(ClassifyManifestRouteResponse(true, 304, "", sent) == ManifestRouteOutcome::Failed);
+  CHECK(ClassifyManifestRouteResponse(false, 304, sent, sent) == ManifestRouteOutcome::Failed); // transfer failed
+  CHECK(ClassifyManifestRouteResponse(false, 200, sent, "") == ManifestRouteOutcome::Failed);
+  for (long status : {0L, 204L, 206L, 301L, 403L, 404L, 412L, 503L})
+  {
+    CAPTURE(status);
+    CHECK(ClassifyManifestRouteResponse(true, status, sent, sent) == ManifestRouteOutcome::Failed);
+  }
+}
+
 TEST_CASE("Only an answer byte for byte the last applied one skips the parse", "[LiveManifestParser]")
 {
   const std::string applied = R"({"status":"ok","segments":[{"sequence":1}],"ended":false})";
