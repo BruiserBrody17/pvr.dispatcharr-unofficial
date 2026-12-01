@@ -3801,26 +3801,26 @@ try
   // change once a stream closes, so it stayed true while an in-progress
   // recording was playing with server-side timeshift also enabled,
   // permanently shadowing the recording branch below and reporting
-  // GetLiveTimeshiftStreamDurationMs()'s 0 (no live stream open) as ptsEnd
+  // the live buffer's 0 (no live stream open) as ptsEnd
   // instead -- confirmed live: canseek/totaltime stayed false/0 despite
   // GetInProgressRecordingStreamDurationMs() correctly growing every call.
-  if (m_client.IsLiveTimeshiftStreamOpen())
+  //
+  // The live buffer's three times come from one call, under one lock after one manifest poll
+  // (GetLiveTimeshiftStreamTimes()), so PTSBegin cannot lag a poll behind PTSEnd and a stream closing meanwhile is
+  // not reported as open with an empty range.
+  DispatcharrClient::LiveTimeshiftStreamTimes liveTimes;
+  if (m_client.GetLiveTimeshiftStreamTimes(liveTimes))
   {
-    // A real, non-zero startTime here is load-bearing, not cosmetic --
-    // see GetLiveTimeshiftStreamWallClockAnchor()'s own comment. A zero/
-    // falsy startTime makes Kodi-core's CPVRGUITimesInfo::UpdateTimeshiftData()
-    // substitute the current playback position for both its internal min
-    // and max time, which collapses "is timeshifting supported" to false
-    // and makes the on-screen seek bar's position silently fall back to
-    // raw wall-clock time regardless of where a seek actually landed --
-    // confirmed live via screenshots before this fix. See
-    // docs/TIMESHIFT.md's "PVR.TimeshiftProgress*"/seek bar section.
-    times.SetStartTime(m_client.GetLiveTimeshiftStreamWallClockAnchor());
+    // A real, non-zero startTime here is load-bearing, not cosmetic -- see LiveTimeshiftStreamTimes::startTime's own
+    // comment: a zero/falsy one collapses Kodi's "is timeshifting supported" to false and makes the on-screen seek
+    // bar's position fall back to raw wall-clock time regardless of where a seek landed (confirmed live via
+    // screenshots before this fix; docs/TIMESHIFT.md's "PVR.TimeshiftProgress*"/seek bar section).
+    times.SetStartTime(liveTimes.startTime);
     times.SetPTSStart(0);
     // Moves forward once the plugin's rolling buffer starts dropping
     // segments, so the seek bar stops offering history that is gone.
-    times.SetPTSBegin(m_client.GetLiveTimeshiftStreamBeginMs() * 1000);
-    times.SetPTSEnd(m_client.GetLiveTimeshiftStreamDurationMs() * 1000);
+    times.SetPTSBegin(liveTimes.beginMs * 1000);
+    times.SetPTSEnd(liveTimes.endMs * 1000);
     return PVR_ERROR_NO_ERROR;
   }
   if (m_client.IsInProgressRecordingStreamOpen())

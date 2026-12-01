@@ -3355,7 +3355,7 @@ this stream's own segments that is still real. Three places use it:
   info), so the stale read never happens; MPEG-TS segments start on a keyframe, so the
   demuxer resyncs there;
 - `SeekLiveTimeshiftStream()` clamps a seek to it, the way it already clamps to the tail;
-- `GetStreamTimes()` reports it as `PTSBegin` (`GetLiveTimeshiftStreamBeginMs()`), so the
+- `GetStreamTimes()` reports it as `PTSBegin` (`GetLiveTimeshiftStreamTimes()`), so the
   seek bar stops offering history that is gone.
 
 Re-run with the same 1-minute buffer and the same 182-second pause: the first read after

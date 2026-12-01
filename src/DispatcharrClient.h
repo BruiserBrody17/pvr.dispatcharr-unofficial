@@ -717,17 +717,26 @@ public:
   int ReadLiveTimeshiftStream(uint8_t* buffer, unsigned int size);
   int64_t SeekLiveTimeshiftStream(int64_t position, int whence);
   int64_t GetLiveTimeshiftStreamLength();
-  // Duration of the buffer currently known to be available, in milliseconds
-  // -- for PVRDispatcharr::GetStreamTimes()'s ptsEnd, which must grow as the
-  // live buffer does (see kodi-dev-kit's own PVRStreamTimes doc comment:
-  // "For Live TV, this must be ... point to end of the timeshift buffer").
-  int64_t GetLiveTimeshiftStreamDurationMs();
-  // Where the seekable part of the live-timeshift stream begins, as a
-  // timestamp in ms (matching GetLiveTimeshiftStreamDurationMs()'s own
-  // timeline): 0 until the plugin's rolling buffer has started letting
-  // segments go, then the start of the oldest one it still has. For
-  // GetStreamTimes()'s PTSBegin. 0 when no stream is open.
-  int64_t GetLiveTimeshiftStreamBeginMs();
+  // What PVRDispatcharr::GetStreamTimes() reports for the live buffer, read under one lock after one throttled
+  // manifest poll, so the three always describe the same manifest (they were four separately locked calls, the
+  // duration read after the poll and the begin before it). False when no live stream is open, including one closed (or
+  // closed and opened again) while the poll ran, and while an open is still in its cold start (no anchor yet).
+  //  - startTime: the real UTC moment of this session's byte 0/PTS 0 (LiveTimeshiftStreamState::wallClockAnchor). It
+  //    must NOT be 0/unset: Kodi-core's CPVRGUITimesInfo::UpdateTimeshiftData() treats a falsy start time as "no real
+  //    timeshift bounds available" and substitutes the current playback position for both its min and max time,
+  //    which makes its "is timeshifting supported" check (end > start) always false and the seek bar's position
+  //    fall back to raw wall-clock time -- confirmed live via screenshots: the displayed position kept climbing with
+  //    real time wherever a seek landed, while the content itself did seek correctly. See docs/TIMESHIFT.md's
+  //    "PVR.TimeshiftProgress*"/seek bar section.
+  //  - beginMs/endMs: ComputeLiveStreamTimesMs() (LiveEdgeMargin.h). endMs must grow as the buffer does
+  //    (kodi-dev-kit's PVRStreamTimes: "For Live TV, this must be ... point to end of the timeshift buffer").
+  struct LiveTimeshiftStreamTimes
+  {
+    time_t startTime = 0;
+    int64_t beginMs = 0;
+    int64_t endMs = 0;
+  };
+  bool GetLiveTimeshiftStreamTimes(LiveTimeshiftStreamTimes& out);
 
   // FirstAvailableLiveByteOffset() under m_liveStateMutex, for a caller outside this class: the glue harness's stream
   // driver, whose random seeks had called the unlocked one without the lock its precondition asks for.
@@ -735,25 +744,10 @@ public:
   // How many manifest polls of the open live stream were skipped unparsed (IsUnchangedManifestRouteAnswer()), for the
   // glue harness, which has no other way to see that the skip happens rather than only that playback is right.
   uint64_t UnchangedLiveManifestPolls() const;
-  // Real UTC wall-clock moment corresponding to this session's local byte
-  // 0/PTS 0 (see LiveTimeshiftStreamState::wallClockAnchor's own comment)
-  // -- for GetStreamTimes()'s startTime, which must NOT be 0/unset: Kodi-
-  // core's CPVRGUITimesInfo::UpdateTimeshiftData() treats a falsy start
-  // time as "no real timeshift bounds available" and substitutes the
-  // *current playback position* for both its internal min and max time
-  // instead, collapsing them to the same value. That makes its own
-  // "is timeshifting supported" check (end > start) always false, which
-  // makes the on-screen seek bar's position tracking fall back to raw
-  // wall-clock time -- confirmed live via screenshots: the displayed
-  // position kept climbing with real time regardless of where a seek
-  // actually landed, both backward and forward, while the underlying
-  // playback content genuinely did seek correctly. See
-  // docs/TIMESHIFT.md's "PVR.TimeshiftProgress*"/seek bar section.
-  time_t GetLiveTimeshiftStreamWallClockAnchor();
   void CloseLiveTimeshiftStream();
   // Genuine "is a live-timeshift stream currently open" state, as opposed to
   // just "is server-side timeshift mode enabled in settings" -- the latter
-  // doesn't change once a stream closes, so PVRDispatcharr's GetStreamTimes()/
+  // doesn't change once a stream closes, so PVRDispatcharr's
   // CanPauseStream()/CanSeekStream()/IsRealTimeStream() need this to avoid
   // misreporting live-timeshift state while an in-progress recording (or a
   // plain completed recording) is what's actually open. See
@@ -796,12 +790,12 @@ public:
   int ReadInProgressRecordingStream(uint8_t* buffer, unsigned int size);
   int64_t SeekInProgressRecordingStream(int64_t position, int whence);
   int64_t GetInProgressRecordingStreamLength();
-  // Mirrors GetLiveTimeshiftStreamDurationMs() -- for GetStreamTimes()'s
-  // ptsEnd, which must grow as the recording does.
+  // For GetStreamTimes()'s ptsEnd, which must grow as the recording does
+  // (the live-timeshift equivalent is GetLiveTimeshiftStreamTimes()).
   int64_t GetInProgressRecordingStreamDurationMs();
-  // Mirrors GetLiveTimeshiftStreamWallClockAnchor() -- for GetStreamTimes()'s
-  // startTime, same "must not be 0/unset" requirement (see that function's
-  // own comment for the Kodi-core mechanism). The value itself is simpler
+  // For GetStreamTimes()'s startTime, with the same "must not be 0/unset"
+  // requirement (see LiveTimeshiftStreamTimes::startTime's comment for the
+  // Kodi-core mechanism). The value itself is simpler
   // here: the recording's real start time, passed in at Open() time,
   // rather than something computed from a cold-start trim.
   time_t GetInProgressRecordingStreamStartTime();
@@ -1357,7 +1351,7 @@ private:
     // this open stream. Approximate to within the few seconds the kept
     // margin segments span -- good enough for GetStreamTimes()'s startTime,
     // which only needs to be non-zero and roughly right, not
-    // sub-segment-precise; see GetLiveTimeshiftStreamWallClockAnchor()'s
+    // sub-segment-precise; see LiveTimeshiftStreamTimes::startTime's
     // own comment for what actually depends on it being non-zero at all.
     time_t wallClockAnchor = 0;
     // When the last refresh was attempted, whether or not it succeeded: the 500 ms throttle's clock.
@@ -1508,7 +1502,7 @@ private:
   bool RequestLiveManifestAction(const std::string& channelUuid, const std::string& viewerId,
                                  const std::string& accessToken, bool coldStart, nlohmann::json& responseOut,
                                  std::string& error, long* httpStatusOut);
-  // The throttled refresh behind GetLiveTimeshiftStreamLength() and GetLiveTimeshiftStreamDurationMs(), which marks the
+  // The throttled refresh behind GetLiveTimeshiftStreamLength() and GetLiveTimeshiftStreamTimes(), which marks the
   // stream fatal when the plugin answers `fatal` (see the .cpp).
   void PollLiveManifest();
 

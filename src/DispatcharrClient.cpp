@@ -4458,11 +4458,11 @@ bool DispatcharrClient::RequestLiveManifestAction(const std::string& channelUuid
 
   // viewer_id: of the plugin's actions, this is the only one a paused client still sends -- SendTimeshiftHeartbeat()
   // only ever fires from the read path, which a pause stops calling entirely, but PollLiveManifest() keeps running
-  // from LengthLiveStream() and GetStreamTimes() (via GetLiveTimeshiftStreamLength()/DurationMs()) throughout.
-  // From plugin 0.8.19 that poll normally goes to the file server's manifest route instead, with this action as the
-  // fallback, and the HEAD keep-alive reaches the file server too (MaybeSendLiveTimeshiftKeepAlive()). Without the
-  // viewer_id a paused viewer's own per-viewer heartbeat went stale and got pruned by the plugin's reaper (confirmed
-  // live, docs/OPEN_ITEMS.md). The manifest route carries the same two values in its query.
+  // from LengthLiveStream() and GetStreamTimes() (via GetLiveTimeshiftStreamLength()/GetLiveTimeshiftStreamTimes())
+  // throughout. From plugin 0.8.19 that poll normally goes to the file server's manifest route instead, with this
+  // action as the fallback, and the HEAD keep-alive reaches the file server too (MaybeSendLiveTimeshiftKeepAlive()).
+  // Without the viewer_id a paused viewer's own per-viewer heartbeat went stale and got pruned by the plugin's reaper
+  // (confirmed live, docs/OPEN_ITEMS.md). The manifest route carries the same two values in its query.
   json params = {{"channel_uuid", channelUuid}, {"viewer_id", viewerId}};
   // Sent so the plugin can positively detect that this buffer was replaced by a different viewer's start_buffer
   // after this one's own ffmpeg died (docs/OPEN_ITEMS.md): it answers fatal: true on a mismatch instead of
@@ -5625,24 +5625,37 @@ int64_t DispatcharrClient::GetLiveTimeshiftStreamLength()
   return m_liveTimeshiftStream.totalBytes;
 }
 
-int64_t DispatcharrClient::GetLiveTimeshiftStreamDurationMs()
+bool DispatcharrClient::GetLiveTimeshiftStreamTimes(LiveTimeshiftStreamTimes& out)
 {
+  bool fatal = false;
+  uint64_t session = 0;
   {
     std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
     if (!m_liveTimeshiftStream.open)
-      return 0;
-    // See LiveTimeshiftStreamState::fatal's own comment, and
-    // GetLiveTimeshiftStreamLength()'s identical short-circuit just above --
-    // both poll (LengthLiveStream() reaches Length, GetStreamTimes() reaches
-    // this one, possibly on different Kodi threads), so without this a
-    // confirmed-dead buffer still paid for a doomed throttled network
+      return false;
+    session = m_liveSession;
+    // See LiveTimeshiftStreamState::fatal's own comment, and GetLiveTimeshiftStreamLength()'s identical short-circuit
+    // just above -- both poll (LengthLiveStream() reaches Length, GetStreamTimes() reaches this one, possibly on
+    // different Kodi threads), so without this a confirmed-dead buffer still paid for a doomed throttled network
     // round trip on every single call.
-    if (m_liveTimeshiftStream.fatal)
-      return m_liveTimeshiftStream.totalDurationMs;
+    fatal = m_liveTimeshiftStream.fatal;
   }
-  PollLiveManifest();
+  if (!fatal)
+    PollLiveManifest();
+  // Everything read here, after the poll and under one lock, so begin and end describe the same manifest. False for a
+  // stream closed while the poll ran, for one closed and opened again meanwhile (another session's state), and for an
+  // open still in its cold start: OpenLiveTimeshiftStream() sets `open` before that wait and the anchor only after
+  // it, and a zero start is the one thing Kodi's seek bar cannot take (LiveTimeshiftStreamTimes::startTime).
   std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
-  return m_liveTimeshiftStream.totalDurationMs;
+  const auto& stream = m_liveTimeshiftStream;
+  if (!stream.open || m_liveSession != session || stream.wallClockAnchor == 0)
+    return false;
+  const LiveStreamTimesMs range =
+      ComputeLiveStreamTimesMs(stream.segments, stream.oldestAvailableSequence, stream.totalDurationMs);
+  out.startTime = stream.wallClockAnchor;
+  out.beginMs = range.beginMs;
+  out.endMs = range.endMs;
+  return true;
 }
 
 void DispatcharrClient::PollLiveManifest()
@@ -5760,24 +5773,6 @@ uint64_t DispatcharrClient::UnchangedLiveManifestPolls() const
 {
   std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
   return m_liveTimeshiftStream.unchangedManifestPolls;
-}
-
-int64_t DispatcharrClient::GetLiveTimeshiftStreamBeginMs()
-{
-  std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
-  if (!m_liveTimeshiftStream.open)
-    return 0;
-  const auto& stream = m_liveTimeshiftStream;
-  const size_t index = FirstAvailableLiveSegmentIndex(stream.segments, stream.oldestAvailableSequence);
-  return index < stream.segments.size() ? stream.segments[index].timeOffsetMs : 0;
-}
-
-time_t DispatcharrClient::GetLiveTimeshiftStreamWallClockAnchor()
-{
-  std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
-  if (!m_liveTimeshiftStream.open)
-    return 0;
-  return m_liveTimeshiftStream.wallClockAnchor;
 }
 
 void DispatcharrClient::CloseLiveTimeshiftStream()

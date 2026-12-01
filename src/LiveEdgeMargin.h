@@ -130,6 +130,32 @@ size_t FirstAvailableLiveSegmentIndex(const std::vector<SegmentT>& segments, int
   return static_cast<size_t>(it - segments.begin());
 }
 
+// The live buffer's seekable range as GetStreamTimes() reports it, in ms on this stream's own timeline: `beginMs` is
+// the start of the oldest segment the plugin's rolling buffer still holds (FirstAvailableLiveSegmentIndex()), 0 until
+// something has rolled off or when none of this stream's segments is still held, and `endMs` is the known duration.
+// Both come from one manifest state (DispatcharrClient::GetLiveTimeshiftStreamTimes() reads them under one lock).
+// Passed through as they are: MergeLiveManifestSegments() keeps every offset at or below the total, so begin is not
+// past end, and the glue harness's `live` poller checks that rather than a clamp here hiding it.
+//
+// SegmentT needs `sequence` and `timeOffsetMs` members.
+struct LiveStreamTimesMs
+{
+  int64_t beginMs = 0;
+  int64_t endMs = 0;
+};
+
+template <typename SegmentT>
+LiveStreamTimesMs ComputeLiveStreamTimesMs(const std::vector<SegmentT>& segments, int64_t oldestAvailableSequence,
+                                           int64_t totalDurationMs)
+{
+  LiveStreamTimesMs t;
+  t.endMs = totalDurationMs;
+  const size_t index = FirstAvailableLiveSegmentIndex(segments, oldestAvailableSequence);
+  if (index < segments.size())
+    t.beginMs = segments[index].timeOffsetMs;
+  return t;
+}
+
 // Drops the leading segments the plugin's rolling buffer has let go of
 // (everything below FirstAvailableLiveSegmentIndex()) from the local list, and
 // returns how many it dropped. Without this the list only ever grew -- one entry

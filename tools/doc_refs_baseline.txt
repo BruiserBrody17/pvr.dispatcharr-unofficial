@@ -35,6 +35,9 @@ docs/CLOSED_ITEMS.md|function|FindLatestPendingTitleForChannel
 docs/CLOSED_ITEMS.md|function|FormatChannelNumberKey
 docs/CLOSED_ITEMS.md|function|GetAddonProperties
 docs/CLOSED_ITEMS.md|function|GetClientCapabilities
+docs/CLOSED_ITEMS.md|function|GetLiveTimeshiftStreamBeginMs
+docs/CLOSED_ITEMS.md|function|GetLiveTimeshiftStreamDurationMs
+docs/CLOSED_ITEMS.md|function|GetLiveTimeshiftStreamWallClockAnchor
 docs/CLOSED_ITEMS.md|function|GetLocalizedServerString
 docs/CLOSED_ITEMS.md|function|GetLocalizedString
 docs/CLOSED_ITEMS.md|function|GetRecordedStreamTimes
@@ -152,6 +155,7 @@ docs/RECORDINGS.md|function|FetchInProgressRecordingSeekableSnapshot
 docs/RECORDINGS.md|function|GetDuration
 docs/RECORDINGS.md|function|GetFFMpegOptionsFromInput
 docs/RECORDINGS.md|function|GetInProgressRecordingStreamUrl
+docs/RECORDINGS.md|function|GetLiveTimeshiftStreamDurationMs
 docs/RECORDINGS.md|function|InitializeDefinitionsFromXml
 docs/RECORDINGS.md|function|IsApiKeyValidFor
 docs/RECORDINGS.md|function|IsVisible

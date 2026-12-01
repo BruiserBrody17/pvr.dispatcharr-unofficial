@@ -6,6 +6,38 @@
 
 ### Fixed
 
+#### `GetStreamTimes()` builds the live buffer's times from four separately locked calls
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; consistency; untested side; low value.**
+`IsLiveTimeshiftStreamOpen()`, `GetLiveTimeshiftStreamWallClockAnchor()`, `GetLiveTimeshiftStreamBeginMs()` and
+`GetLiveTimeshiftStreamDurationMs()` each lock on their own, the last after polling the manifest, so `PTSBegin` can lag
+one poll behind `PTSEnd`, and a stream closing between the calls gives a real anchor with zero begin and end and
+`NO_ERROR`. One `GetLiveTimeshiftStreamTimes` call that polls once and fills all three under one lock, like
+`GetRecordedStreamTimes()`. No symptom found; needs a Server-side seek-bar live check.
+
+**Fixed 2026-12-01.** `DispatcharrClient::GetLiveTimeshiftStreamTimes()` replaces
+`GetLiveTimeshiftStreamWallClockAnchor()`, `GetLiveTimeshiftStreamBeginMs()` and `GetLiveTimeshiftStreamDurationMs()`
+(nothing else called them; `IsLiveTimeshiftStreamOpen()` stays for `CanPauseStream()`, `CanSeekStream()` and
+`IsRealTimeStream()`). It polls the manifest once (skipped for a fatal buffer, as before), then reads the anchor, begin
+and end under one lock, and answers false when the stream is no longer open, belongs to another session (closed and
+opened again while the poll ran) or has no anchor yet (an open still in its cold start sets `open` before its wait and
+the anchor after it, a gap the old calls had too). `GetStreamTimes()` then answers `PVR_ERROR_NOT_IMPLEMENTED`, as it
+does for a stream closed before the call. Begin and end come from `ComputeLiveStreamTimesMs()` (`LiveEdgeMargin.h`,
+Catch2), passed through unclamped so that the glue `live` poller's shape check (a start, begin at or before end) can
+catch an inversion. The glue scenario `live_times_close` (in CI) holds only the manifest action (a new
+`manifest_delay_ms` knob on the fake, so the Close's own `stop_buffer` is not held behind it) and closes the stream
+while the poll waits; its `reopen` variant, from the review (`pvr-behavior-reviewer`, LOW, reproduced in the harness),
+also starts a new open right after the Close, which is in its cold start when the poll returns. Both answer "not
+open". Without the post-poll checks the first answered open with a zero start and an empty range, the shape the old
+calls could give; with only the open check, the second did the same. Catch2 and every CI glue scenario pass under
+ASan + UBSan, and the live scenarios (`live`, `live_chaos` also with the manifest route, `live_reopen`, `live_read_gap`,
+`live_refresh_throttle`, both `live_times_close` variants) under TSan. Checked live 2026-12-01 on Kodi 22.0-RC2 (Linux), Server-side mode, against Dispatcharr 0.34.1 with
+`timeshift_buffer` 0.8.20 and 0.8.21: the seek bar had a real start and a growing end, a 30 s and a 75 s pause held
+position while the end grew, -30 s and to-live seeks landed where the content did, and four fast channel switches and a
+stop gave 4 `start_buffer` and 5 stop calls and no `GetStreamTimes` errors in `kodi.log`. The buffer's roll-off with a
+short `buffer_minutes` was not run (it needs the lab server's plugin settings changed). With this change the addon
+polled the manifest about 1.6 to 1.75 times a second, against 2.6 for the build before it.
+
 #### PVRDispatcharr: the per-kind timer methods keep an early-return shape most cannot use
 
 **Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; structural; untested side.** A follow-up to

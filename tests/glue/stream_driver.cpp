@@ -159,6 +159,13 @@ static Config cfg()
 }
 
 // ---------------------------------------------------------------- live
+// What Kodi's GetStreamTimes() poll reaches in the client (the times, with their throttled manifest refresh).
+static bool poll_times(DispatcharrClient& cl)
+{
+  DispatcharrClient::LiveTimeshiftStreamTimes t;
+  return cl.GetLiveTimeshiftStreamTimes(t);
+}
+
 static void live_play(DispatcharrClient& cl, int durMs, bool chaosSeekThread, const char* faultAtMs = nullptr)
 {
   std::string err;
@@ -267,9 +274,10 @@ static void live_play(DispatcharrClient& cl, int durMs, bool chaosSeekThread, co
         while (!stop)
         {
           cl.GetLiveTimeshiftStreamLength();
-          cl.GetLiveTimeshiftStreamDurationMs();
-          cl.GetLiveTimeshiftStreamBeginMs();
-          cl.GetLiveTimeshiftStreamWallClockAnchor();
+          DispatcharrClient::LiveTimeshiftStreamTimes t;
+          if (cl.GetLiveTimeshiftStreamTimes(t) && (t.startTime == 0 || t.beginMs < 0 || t.beginMs > t.endMs))
+            FAIL("stream times out of shape: start %lld, begin %lld ms, end %lld ms", (long long)t.startTime,
+                 (long long)t.beginMs, (long long)t.endMs);
           sleep_ms(getenv("POLL_MS") ? atoi(getenv("POLL_MS")) : 30);
         }
       });
@@ -648,7 +656,7 @@ static void live_paused_replaced(DispatcharrClient& cl)
   while (ms() - start < 10500)
   {
     cl.GetLiveTimeshiftStreamLength();
-    cl.GetLiveTimeshiftStreamDurationMs();
+    poll_times(cl);
     sleep_ms(250);
   }
   ctl("live_gone=0");
@@ -703,7 +711,7 @@ static void live_paused_queue_stall(DispatcharrClient& cl)
   while (ms() - start < 22000)
   {
     cl.GetLiveTimeshiftStreamLength();
-    cl.GetLiveTimeshiftStreamDurationMs();
+    poll_times(cl);
     sleep_ms(250);
   }
   ctl("api_delay_ms=0");
@@ -1147,7 +1155,7 @@ static void live_read_gap(DispatcharrClient& cl)
       {
         while (!stop)
         {
-          cl.GetLiveTimeshiftStreamDurationMs();
+          poll_times(cl);
           sleep_ms(100);
         }
       });
@@ -1974,7 +1982,7 @@ static void live_refresh_throttle(DispatcharrClient& cl)
     while (ms() - t0 < kPhaseMs)
     {
       cl.GetLiveTimeshiftStreamLength();
-      cl.GetLiveTimeshiftStreamDurationMs();
+      poll_times(cl);
       sleep_ms(20);
     }
     const long n = live_manifest_requests() - before;
@@ -1987,6 +1995,82 @@ static void live_refresh_throttle(DispatcharrClient& cl)
   ctl("manifest_status=429");
   poll("answering 429");
   ctl("manifest_status=0");
+  cl.CloseLiveTimeshiftStream();
+}
+
+// Kodi's GetStreamTimes() poll and a Close from another thread: the times are read after the manifest poll, under one
+// lock, so a stream closed while the poll was held must answer "not open", not a real anchor with an empty range (as
+// the four separately locked calls they replaced could, docs/CLOSED_ITEMS.md). The fake holds only the manifest action
+// (manifest_delay_ms; Close's own stop_buffer, sent before it resets the state, must not wait behind it), the poll
+// starts once the 500 ms throttle has run out, and the whole Close lands while it waits. `reopen`: a new Open starts
+// right after the Close, still inside the held poll, and is in its cold start (open, no anchor yet: its own manifest
+// waits behind the same knob) when the poll returns; that is another session's state, so still "not open".
+static void live_times_close(DispatcharrClient& cl, bool reopen)
+{
+  std::string err;
+  if (!cl.OpenLiveTimeshiftStream("uuid", err))
+  {
+    FAIL("open: %s", err.c_str());
+    return;
+  }
+  std::vector<uint8_t> buf(1 << 16);
+  if (cl.ReadLiveTimeshiftStream(buf.data(), (unsigned)buf.size()) <= 0)
+    FAIL("the first read delivered nothing");
+  DispatcharrClient::LiveTimeshiftStreamTimes t;
+  if (!cl.GetLiveTimeshiftStreamTimes(t))
+    FAIL("an open stream reported no times");
+  else if (t.startTime == 0 || t.beginMs < 0 || t.beginMs > t.endMs || t.endMs <= 0)
+    FAIL("open stream's times out of shape: start %lld, begin %lld ms, end %lld ms", (long long)t.startTime,
+         (long long)t.beginMs, (long long)t.endMs);
+  sleep_ms(700); // past the refresh throttle, so the next poll asks the server
+  ctl("manifest_delay_ms=3000");
+  std::atomic<long> returnedAt{0};
+  std::atomic<bool> reported{true};
+  DispatcharrClient::LiveTimeshiftStreamTimes late;
+  std::thread poller(
+      [&]
+      {
+        reported = cl.GetLiveTimeshiftStreamTimes(late);
+        returnedAt = ms();
+      });
+  sleep_ms(500);
+  const long closeAt = ms();
+  cl.CloseLiveTimeshiftStream();
+  const long closedAt = ms();
+  std::atomic<bool> reopened{false};
+  std::thread opener;
+  if (reopen)
+    opener = std::thread(
+        [&]
+        {
+          std::string openErr;
+          reopened = cl.OpenLiveTimeshiftStream("uuid", openErr);
+          if (!reopened)
+            FAIL("reopen: %s", openErr.c_str());
+        });
+  poller.join();
+  ctl("manifest_delay_ms=0");
+  INFO("times_close%s: close at +0, the poll returned at %+ld ms answering %s (start %lld, begin %lld, end %lld)",
+       reopen ? " (reopen)" : "", returnedAt.load() - closeAt, reported ? "open" : "not open",
+       (long long)late.startTime, (long long)late.beginMs, (long long)late.endMs);
+  if (returnedAt.load() < closedAt)
+    FAIL("the poll returned %ld ms before the Close had finished: it was not held", closedAt - returnedAt.load());
+  if (reported)
+    FAIL("a stream closed while its poll was held still reported times");
+  if (!reopen)
+  {
+    if (cl.GetLiveTimeshiftStreamTimes(late))
+      FAIL("a closed stream reported times");
+    return;
+  }
+  opener.join();
+  if (!reopened)
+    return;
+  if (!cl.GetLiveTimeshiftStreamTimes(late))
+    FAIL("the reopened stream reported no times");
+  else if (late.startTime == 0 || late.beginMs < 0 || late.beginMs > late.endMs)
+    FAIL("the reopened stream's times out of shape: start %lld, begin %lld ms, end %lld ms", (long long)late.startTime,
+         (long long)late.beginMs, (long long)late.endMs);
   cl.CloseLiveTimeshiftStream();
 }
 
@@ -2039,7 +2123,7 @@ static void live_manifest_route(DispatcharrClient& cl)
     while (ms() - t0 < forMs)
     {
       cl.GetLiveTimeshiftStreamLength();
-      cl.GetLiveTimeshiftStreamDurationMs();
+      poll_times(cl);
       sleep_ms(20);
     }
   };
@@ -2726,6 +2810,8 @@ int main(int argc, char** argv)
       live_fileserver_unreachable(*cl);
     else if (what == "live_refresh_throttle")
       live_refresh_throttle(*cl);
+    else if (what == "live_times_close")
+      live_times_close(*cl, arg && std::string(arg) == "reopen");
     else if (what == "live_manifest_route")
       live_manifest_route(*cl);
     else if (what == "live_route_cold_start")
