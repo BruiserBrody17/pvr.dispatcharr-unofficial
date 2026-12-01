@@ -345,6 +345,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `aebe8d0` | `37f7501` (`git cherry-pick -x`, without `[skip ci]`; by hand: `GetStreamTimes()` keeps `Omega`'s in-progress-recording branch after the one live call, two `DispatcharrClient.h` comments re-pointed, `RECORDINGS.md`'s historical mention of the removed duration call baselined, `OPEN_ITEMS.md`'s counts; fast-forwarded) | The live buffer's stream times read in one locked call; Kodi 21 live check also played an in-progress recording with Server-side mode set |
 | `bc27eda` | `fe92937` (`git cherry-pick -x`, without `[skip ci]`; by hand: one `tests/glue/README.md` line in `Omega`'s wording and `OPEN_ITEMS.md`'s counts; fast-forwarded) | `EpgEntry` 352 to 192 bytes |
 | `fac48e3` | `e7eb347` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md`'s counts by hand; the plugin is byte-identical to `Piers`'s; fast-forwarded, with `7ceebde` recording the Kodi 21 live check of all four) | `timeshift_buffer` 0.8.21: an unchanged live manifest answered with a 304, and the addon's `If-None-Match` |
+| `fb93121`, `e32cd53` | not ported: `Piers` release line | `0.14.7` and its CoreELEC checksum; `Omega` has its own `0.13.7` (`d42fd45`, `232d2b9`). |
 
 ## Dependencies that differ by Kodi release
 
