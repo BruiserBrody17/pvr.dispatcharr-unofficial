@@ -694,6 +694,88 @@ TEST_CASE("The refusal applies to the old title of an edit that changes a rule's
   CHECK_FALSE(ShouldReplaceSeriesRuleOnEdit("", "tvg", 0, "", "tvg", 0));
 }
 
+// DecideSeriesRuleDelete / PlanSeriesRuleEdit: DeleteSeriesTimer()'s and UpdateSeriesTimer()'s decision ladders, moved
+// out of PVRDispatcharr.cpp unchanged. The glue harness's `functional` scenario drives the same cases end to end.
+
+TEST_CASE("DecideSeriesRuleDelete checks the refusals in order", "[TimerIdentity]")
+{
+  struct Row
+  {
+    bool ambiguous;
+    bool foundInCache;
+    const char* title;
+    bool takesSibling;
+    SeriesRuleDeleteAction expected;
+  };
+  const Row rows[] = {
+      // An ambiguous index wins over everything: which rule Kodi means is unknown.
+      {true, false, "News", false, SeriesRuleDeleteAction::kRefuseAmbiguous},
+      {true, false, "", true, SeriesRuleDeleteAction::kRefuseAmbiguous},
+      // Not in the cache: never delete by a guessed identity, whatever the title.
+      {false, false, "News", false, SeriesRuleDeleteAction::kRefuseNotInCache},
+      {false, false, "", true, SeriesRuleDeleteAction::kRefuseNotInCache},
+      // No title comes before the sibling check.
+      {false, true, "", false, SeriesRuleDeleteAction::kRefuseNoTitle},
+      {false, true, "", true, SeriesRuleDeleteAction::kRefuseNoTitle},
+      {false, true, "News", true, SeriesRuleDeleteAction::kRefuseTakesSibling},
+      {false, true, "News", false, SeriesRuleDeleteAction::kDelete},
+      // A whitespace title is safe (see IsSeriesRuleSafeToDeleteFromKodi()).
+      {false, true, " ", false, SeriesRuleDeleteAction::kDelete},
+  };
+  for (const Row& row : rows)
+  {
+    CAPTURE(row.ambiguous, row.foundInCache, row.title, row.takesSibling);
+    CHECK(DecideSeriesRuleDelete(row.ambiguous, row.foundInCache, row.title, row.takesSibling) == row.expected);
+  }
+}
+
+TEST_CASE("PlanSeriesRuleEdit refuses an ambiguous index and the re-key of a rule with no title", "[TimerIdentity]")
+{
+  struct Row
+  {
+    bool ambiguous;
+    bool foundOldRule;
+    const char* oldTitle;
+    const char* oldTvgId;
+    int oldSource;
+    const char* newTitle;
+    const char* newTvgId;
+    int newSource;
+    SeriesRuleEditAction expected;
+    bool replaces;
+  };
+  const Row rows[] = {
+      // Ambiguous: refused, nothing replaced (the old fields are empty then, as the caller leaves them).
+      {true, false, "", "", 0, "News", "tvg", 0, SeriesRuleEditAction::kRefuseAmbiguous, false},
+      // Ambiguous wins over the re-key refusal even with an old rule that would trip it.
+      {true, true, "", "tvg", 0, "Typed", "tvg", 0, SeriesRuleEditAction::kRefuseAmbiguous, false},
+      // No cached rule (the channel-derived identity): saved, nothing to replace even if it differs.
+      {false, false, "", "", 0, "News", "tvg", 0, SeriesRuleEditAction::kSave, false},
+      // Same identity: an in-place upsert.
+      {false, true, "News", "tvg", 0, "News", "tvg", 0, SeriesRuleEditAction::kSave, false},
+      {false, true, "", "tvg", 0, "", "tvg", 0, SeriesRuleEditAction::kSave, false},
+      // A new title or tvg_id: saved, then the old rule replaced.
+      {false, true, "News", "tvg", 0, "Late News", "tvg", 0, SeriesRuleEditAction::kSave, true},
+      {false, true, "News", "tvg", 0, "News", "tvg.other", 0, SeriesRuleEditAction::kSave, true},
+      // A pinned rule moved to another source is a new identity too.
+      {false, true, "News", "tvg", 5, "News", "tvg", 0, SeriesRuleEditAction::kSave, true},
+      // An unsourced rule given a source is not (the delete would match the new rule).
+      {false, true, "News", "tvg", 0, "News", "tvg", 5, SeriesRuleEditAction::kSave, false},
+      // Re-keying a rule with no title: refused before the create.
+      {false, true, "", "tvg", 0, "Typed", "tvg", 0, SeriesRuleEditAction::kRefuseRekeyWithoutTitle, false},
+      {false, true, "", "tvg", 0, "", "tvg.other", 0, SeriesRuleEditAction::kRefuseRekeyWithoutTitle, false},
+  };
+  for (const Row& row : rows)
+  {
+    CAPTURE(row.ambiguous, row.foundOldRule, row.oldTitle, row.oldTvgId, row.oldSource, row.newTitle, row.newTvgId,
+            row.newSource);
+    const SeriesRuleEditPlan plan = PlanSeriesRuleEdit(row.ambiguous, row.foundOldRule, row.oldTitle, row.oldTvgId,
+                                                       row.oldSource, row.newTitle, row.newTvgId, row.newSource);
+    CHECK(plan.action == row.expected);
+    CHECK(plan.replacesOldRule == row.replaces);
+  }
+}
+
 // End times further apart than a 32-bit time_t holds (one clamped to the floor): the subtraction overflowed
 // (docs/CLOSED_ITEMS.md, "Windows (and 32-bit) parse a pre-1970 (pre-1901) date to a floor that later subtractions
 // overflow").

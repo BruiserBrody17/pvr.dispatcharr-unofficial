@@ -2405,6 +2405,17 @@ became "one rule listed twice", which is still the first. The wiring is the glue
 the pair it finds into the fake (`seed_colliding_rules`): an edit and a delete of the second rule must be refused with
 no POST or DELETE sent, and both rules must remain.
 
+2026-12-01: `DecideSeriesRuleDelete()` and `PlanSeriesRuleEdit()` (`TimerIdentity.h`, `tests/test_timer_identity.cpp`):
+`DeleteSeriesTimer()`'s and `UpdateSeriesTimer()`'s decision ladders, moved out of `PVRDispatcharr.cpp` unchanged
+(`docs/CLOSED_ITEMS.md`, "PVRDispatcharr: the per-kind timer methods keep an early-return shape most cannot use"). Two
+tables pin the order of the refusals (ambiguous index, not in the cache, no title, a sibling the delete would take) and
+an edit's outcome (ambiguous, a re-key of a rule with no title, or a save that does or does not replace the old rule,
+an unsourced rule given a source and a rule found by channel alone among them). Mutation-checked: testing "no title"
+after "sibling" fails the first; dropping the `foundOldRule` guard, or checking the ambiguous index after the re-key
+refusal, fails the second. The glue harness's `functional` scenario checks the wiring by return codes and the fake's
+effects (no POST or DELETE sent, the rules left); that each refusal's log line, notification and error text moved over
+unchanged was checked by reading the diff, not by any test.
+
 ### `TimerRequestBuilder`
 
 `TimerRequestBuilder` is the pure request-body/query-string assembly for

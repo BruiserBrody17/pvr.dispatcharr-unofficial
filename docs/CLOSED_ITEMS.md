@@ -6,6 +6,47 @@
 
 ### Fixed
 
+#### PVRDispatcharr: the per-kind timer methods keep an early-return shape most cannot use
+
+**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; structural; untested side.** A follow-up to
+the 2026-11-26 move-only `UpdateTimer` split.
+- Eight of the nine per-kind methods return `std::optional<PVR_ERROR>` but always `std::nullopt`; only
+  `UpdateOneTimeTimer()` answers early. They can return `bool` (today's `ok`), and `AddTimer()`/`DeleteTimer()` lose an
+  unreachable `if (early)` and the uninitialised `bool ok;` each override declares.
+- Carried over from the 2026-11-22 sweep's split: the channel lookup plus `ResolveSeriesRuleTvgId()` is written twice,
+  `ShouldReplaceSeriesRuleOnEdit()` is evaluated twice with the same arguments in `UpdateSeriesTimer()`, and three
+  locals copy fields of a rule that is itself copied whole.
+- Optional: the series-rule edit and delete decision ladders (`UpdateSeriesTimer()`, `DeleteSeriesTimer()`) compose
+  tested predicates inline; `DecideSeriesRuleDelete`/`PlanSeriesRuleEdit` functions in `TimerIdentity.h`, beside
+  `DecideDeleteTimerAction()`, would give the order Catch2 tables. The glue `functional` scenarios already cover the
+  cases, and each refusal's notification text must map over exactly.
+
+About 25 lines; no speed change.
+
+**Fixed 2026-12-01, all three, behaviour-preserving.** The eight methods return `bool`; `UpdateOneTimeTimer()` keeps
+`std::optional<PVR_ERROR>` and its `ok` out-parameter for its three early answers, and the overrides start from
+`bool ok = false`. `ResolveChannelSeriesRuleTvgId()` is the channel lookup plus `ResolveSeriesRuleTvgId()` for
+`AddSeriesTimer()` and `UpdateSeriesTimer()`; in the edit it now takes `m_dataMutex` a second time, after the cache
+scan, instead of inside the same hold, which changes nothing a caller sees (the two read unrelated data, and the
+result was used outside the lock already). `UpdateRecurringTimer()` keeps the cached rule as one
+`std::optional<RecurringRule>` instead of the copy plus its name, end date, enabled flag and found flag, and
+`UpdateSeriesTimer()` drops the `identity` it never read. `DecideSeriesRuleDelete()` and `PlanSeriesRuleEdit()` are in
+`TimerIdentity.h` beside the predicates they compose (`DecideDeleteTimerAction()` is in `RecordingVisibility.h`), the
+latter evaluating `ShouldReplaceSeriesRuleOnEdit()` once and handing the replace decision to the post-create step; each
+refusal's log line, notification and error text moved with its `case` unchanged. Two Catch2 tables pin the order (with
+"no title" checked after "sibling" one fails, and without the `foundOldRule` guard the other). Checked by the glue
+harness's CI scenarios under ASan and UBSan (`functional` and `timer_id_range` drive all three overrides against
+the fake, the refusals included). `PVRDispatcharr.cpp` is 57 lines shorter (`git diff -w`: 114 in, 171 out).
+
+**Checked live 2026-12-01** on Kodi 22.0-RC2 (Linux) against Dispatcharr 0.34.1, through a logging forwarder: an EPG
+one-time timer was added (with the server's padding) and deleted; a disposable series rule was edited in place (one
+upsert, no DELETE), edited to a new search text (a POST and a DELETE, "replaced the old rule"), moved to another channel
+(its tvg_id from that channel's effective EPG row) and deleted; deleting a description-only rule was refused with its
+notification and no DELETE; a disposable recurring rule was saved unchanged (no PATCH), disabled and re-enabled (two
+PATCHes), had its First Day moved (one PATCH) and was deleted (rule and occurrences 404). Not run live: a manual
+one-time timer with a typed name, the sibling-rule refusal, re-keying a description-only rule and moving First Day past
+the end date; the Catch2 tables and the glue `functional` scenario cover those orders and refusals.
+
 #### `ip_finished_reopen` reads a whole recording against a flat 20 s budget, which a loaded CI runner runs out
 
 **Opened 2026-12-01, from the CI run of the timer-method cleanup's pull request; a test-only change.** The glue scenario

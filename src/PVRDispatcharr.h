@@ -753,24 +753,25 @@ private:
   // Both, timers first: the order the in-progress latch depends on (see HandleRealtimeUpdateMessage()), under one lock.
   void InvalidateAndTriggerTimerAndRecordingUpdate();
   // AddTimer(), UpdateTimer() and DeleteTimer(), one method per timer kind (series rule, recurring rule, one-time
-  // recording): each sets `ok` and `error` for the override's common tail, or returns the override's answer early.
-  std::optional<PVR_ERROR> AddSeriesTimer(const kodi::addon::PVRTimer& timer, std::string& error, bool& ok);
-  std::optional<PVR_ERROR> AddRecurringTimer(const kodi::addon::PVRTimer& timer, std::string& error, bool& ok);
-  std::optional<PVR_ERROR> AddOneTimeTimer(const kodi::addon::PVRTimer& timer, std::string& error, bool& ok);
-  std::optional<PVR_ERROR> UpdateSeriesTimer(const kodi::addon::PVRTimer& timer,
-                                             const dispatcharr::DecodedTimerIdentity& identity, std::string& error,
-                                             bool& ok);
-  std::optional<PVR_ERROR> UpdateRecurringTimer(const kodi::addon::PVRTimer& timer,
-                                                const dispatcharr::DecodedTimerIdentity& identity, std::string& error,
-                                                bool& ok);
+  // recording): each answers whether it succeeded and sets `error` when not, for the override's common tail.
+  // UpdateOneTimeTimer() alone can also answer Kodi early, skipping that tail (a recording that is gone, or an edit
+  // that cannot be made), so it keeps the `ok` out-parameter and returns that early answer.
+  bool AddSeriesTimer(const kodi::addon::PVRTimer& timer, std::string& error);
+  bool AddRecurringTimer(const kodi::addon::PVRTimer& timer, std::string& error);
+  bool AddOneTimeTimer(const kodi::addon::PVRTimer& timer, std::string& error);
+  bool UpdateSeriesTimer(const kodi::addon::PVRTimer& timer, std::string& error);
+  bool UpdateRecurringTimer(const kodi::addon::PVRTimer& timer, const dispatcharr::DecodedTimerIdentity& identity,
+                            std::string& error);
   std::optional<PVR_ERROR> UpdateOneTimeTimer(const kodi::addon::PVRTimer& timer,
                                               const dispatcharr::DecodedTimerIdentity& identity, std::string& error,
                                               bool& ok);
-  std::optional<PVR_ERROR> DeleteSeriesTimer(const kodi::addon::PVRTimer& timer, std::string& error, bool& ok);
-  std::optional<PVR_ERROR> DeleteRecurringTimer(const dispatcharr::DecodedTimerIdentity& identity, std::string& error,
-                                                bool& ok);
-  std::optional<PVR_ERROR> DeleteOneTimeTimer(bool forceDelete, const dispatcharr::DecodedTimerIdentity& identity,
-                                              std::string& error, bool& ok);
+  bool DeleteSeriesTimer(const kodi::addon::PVRTimer& timer, std::string& error);
+  bool DeleteRecurringTimer(const dispatcharr::DecodedTimerIdentity& identity, std::string& error);
+  bool DeleteOneTimeTimer(bool forceDelete, const dispatcharr::DecodedTimerIdentity& identity, std::string& error);
+  // The tvg_id a series rule on this channel is created with (DispatcharrClient::ResolveSeriesRuleTvgId()), or ""
+  // for an unknown channel; shared by AddSeriesTimer() and UpdateSeriesTimer() for a channel the rule cache does not
+  // answer. Takes m_dataMutex for the channel lookup only.
+  std::string ResolveChannelSeriesRuleTvgId(int channelUid);
   // If m_client's current API key differs from keyBefore (captured by the
   // caller right before whatever DispatcharrClient call may have
   // self-healed it -- see OpenRecordedStream()'s own comment for why this

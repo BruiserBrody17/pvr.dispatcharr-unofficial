@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**15 open, 523 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**14 open, 524 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -18,12 +18,12 @@ confirmed. The open ones came from:
 - One user report from 2026-11-24 (GitHub issue #3): the repository offering nothing to 32-bit CoreELEC on Kodi 21.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Four from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
+- Three from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
   addon or plugins), all proposals; its two missing drift guards were added, and the glue harness driver's unlocked
   read closed, on 2026-11-29; its dead code was removed, the manifest's two unread fields and per-poll encoding
   fixed, the guide's spare vector capacity given back, an unchanged live manifest left unparsed, the live open's
   file-server probe skipped after the manifest route answered, its small leftovers done and the curl holders used at
-  the six one-shot requests, on 2026-11-30.
+  the six one-shot requests, on 2026-11-30; the per-kind timer methods were tidied on 2026-12-01.
 - One from the 2026-11-29 review and live check of the settings re-delivery's destroy fix: the half second a destroy
   waits before its abort reaches a request in flight.
 
@@ -63,8 +63,8 @@ there by decision).
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 4 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 464 |
+| Open: Refactoring and optimization | 3 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 465 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -349,23 +349,6 @@ move `iconPath`, `cast`, `director` and `writer` to a side struct allocated only
 credits, so a guide with credits on most would gain little. Touches the parser, one consumer block in
 `PVRDispatcharr.cpp` (untested side) and about 50 test references; worth it only for large guides on memory-constrained
 devices.
-
-#### PVRDispatcharr: the per-kind timer methods keep an early-return shape most cannot use
-
-**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; structural; untested side.** A follow-up to
-the 2026-11-26 move-only `UpdateTimer` split.
-- Eight of the nine per-kind methods return `std::optional<PVR_ERROR>` but always `std::nullopt`; only
-  `UpdateOneTimeTimer()` answers early. They can return `bool` (today's `ok`), and `AddTimer()`/`DeleteTimer()` lose an
-  unreachable `if (early)` and the uninitialised `bool ok;` each override declares.
-- Carried over from the 2026-11-22 sweep's split: the channel lookup plus `ResolveSeriesRuleTvgId()` is written twice,
-  `ShouldReplaceSeriesRuleOnEdit()` is evaluated twice with the same arguments in `UpdateSeriesTimer()`, and three
-  locals copy fields of a rule that is itself copied whole.
-- Optional: the series-rule edit and delete decision ladders (`UpdateSeriesTimer()`, `DeleteSeriesTimer()`) compose
-  tested predicates inline; `DecideSeriesRuleDelete`/`PlanSeriesRuleEdit` functions in `TimerIdentity.h`, beside
-  `DecideDeleteTimerAction()`, would give the order Catch2 tables. The glue `functional` scenarios already cover the
-  cases, and each refusal's notification text must map over exactly.
-
-About 25 lines; no speed change.
 
 #### `GetStreamTimes()` builds the live buffer's times from four separately locked calls
 
