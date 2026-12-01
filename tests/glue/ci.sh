@@ -76,6 +76,8 @@ run "live (first segment after 25 s, 0.34 error replies)" TMO=30 T=120 CTL="plug
 run "live (buffer dies at the tail, 0.34 error replies)" TMO=30 T=120 CTL="plugin_v034_errors=1" -- live_fatal_ends tail
 run "live (paused viewer whose buffer was replaced, 0.34 error replies)" TMO=30 T=120 CTL="plugin_v034_errors=1" -- live_paused_replaced
 run "live (refresh throttle on 429)" TMO=30 T=120 -- live_refresh_throttle
+run "live (stream times while Close lands mid-poll)" TMO=30 T=60 -- live_times_close
+run "live (stream times while Close and a new Open land mid-poll)" TMO=30 T=60 -- live_times_close reopen
 # timeshift_buffer 0.8.19's manifest route: polled instead of the action, and the action again while it fails.
 run "live (manifest from the file server)" TMO=30 T=120 -- live_manifest_route
 run "live (buffer dies at the tail, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_fatal_ends tail

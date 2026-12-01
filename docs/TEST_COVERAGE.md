@@ -981,6 +981,15 @@ with no fatal.
 
 `LiveEdgeMargin` also gained `IsAtEndedTail()` (added 2026-10-02, with `timeshift_buffer` 0.7.0 -- see `docs/TIMESHIFT.md`'s "A dead ffmpeg no longer takes the rewind window with it"): a dead ffmpeg with a playlist on disk no longer raises `BufferFailedError` (which tore the buffer down at the first poll, wiping a paused viewer's rewind window); `get_live_manifest` returns the frozen manifest with `ended: true`, and the addon ends a read only when `ended` and the reader has consumed everything -- as EOF (0), not `-1`, which Kodi retries forever. Verified live before/after against a paused viewer (11 s of playback after resume with 0.6.9, ~72 s with 0.7.0).
 
+2026-12-01: `ComputeLiveStreamTimesMs()`, the live buffer's `PTSBegin`/`PTSEnd` pair from one manifest state
+(`DispatcharrClient::GetLiveTimeshiftStreamTimes()`, which replaced the four separately locked calls behind
+`GetStreamTimes()`; `docs/CLOSED_ITEMS.md`, "`GetStreamTimes()` builds the live buffer's times from four separately
+locked calls"). Cases: begin 0 until something has rolled off, begin at the oldest held segment, 0 when none of this
+stream's segments is still held (the pruned list keeps its last one), and the inputs passed through unclamped (an
+inversion is a merge bug for the glue `live` poller's shape check to catch). The member-state half, read after the poll
+under one lock so a stream closed meanwhile, or closed and opened again, answers "not open", is the glue scenario
+`live_times_close` and its `reopen` variant (each fails without its post-poll check: open, start 0, an empty range).
+
 ### `LiveManifestParser`
 
 `LiveManifestParser` is the pure filtering core of

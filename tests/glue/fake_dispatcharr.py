@@ -1039,6 +1039,8 @@ class H(BaseHTTPRequestHandler):
                 if CTL["manifest_hang"] == "1":  # answers start_buffer, then goes silent
                     time.sleep(40)
                     return self.J(503, {})
+                if ctl_int("manifest_delay_ms"):  # holds this action only, so a Close's stop_buffer can overtake it
+                    time.sleep(ctl_int("manifest_delay_ms") / 1000.0)
                 kind, result = live_manifest_answer()
                 if kind == "error":
                     return self.plugin_error(result)

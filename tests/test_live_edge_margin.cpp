@@ -200,6 +200,58 @@ TEST_CASE("FirstAvailableLiveSegmentIndex copes with a gap in the sequence numbe
 }
 
 // ---------------------------------------------------------------------
+// ComputeLiveStreamTimesMs
+// ---------------------------------------------------------------------
+
+namespace
+{
+struct FakeTimedSegment
+{
+  int64_t sequence;
+  int64_t timeOffsetMs;
+};
+} // namespace
+
+TEST_CASE("ComputeLiveStreamTimesMs begins at 0 until something has rolled off", "[LiveEdgeMargin]")
+{
+  std::vector<FakeTimedSegment> segments = {{10, 0}, {11, 2000}, {12, 4000}};
+  const auto unknown = ComputeLiveStreamTimesMs(segments, -1, 6000);
+  CHECK(unknown.beginMs == 0);
+  CHECK(unknown.endMs == 6000);
+  const auto nothingRolled = ComputeLiveStreamTimesMs(segments, 10, 6000);
+  CHECK(nothingRolled.beginMs == 0);
+  CHECK(nothingRolled.endMs == 6000);
+}
+
+TEST_CASE("ComputeLiveStreamTimesMs begins at the oldest segment the server still holds", "[LiveEdgeMargin]")
+{
+  std::vector<FakeTimedSegment> segments = {{10, 0}, {11, 2000}, {12, 4000}, {13, 6000}};
+  const auto t = ComputeLiveStreamTimesMs(segments, 12, 8000);
+  CHECK(t.beginMs == 4000);
+  CHECK(t.endMs == 8000);
+}
+
+TEST_CASE("ComputeLiveStreamTimesMs falls back to 0 when none of this stream's segments is held", "[LiveEdgeMargin]")
+{
+  // PruneRolledOffLiveSegments() keeps the last segment even once the oldest sequence has passed it.
+  std::vector<FakeTimedSegment> segments = {{12, 4000}};
+  CHECK(ComputeLiveStreamTimesMs(segments, 20, 6000).beginMs == 0);
+  const auto empty = ComputeLiveStreamTimesMs(std::vector<FakeTimedSegment>{}, 5, 0);
+  CHECK(empty.beginMs == 0);
+  CHECK(empty.endMs == 0);
+}
+
+TEST_CASE("ComputeLiveStreamTimesMs passes the held segment's offset and the total through unchanged",
+          "[LiveEdgeMargin]")
+{
+  // No clamp: an inverted pair would be a merge bug, which the glue harness's live poller is there to catch.
+  std::vector<FakeTimedSegment> segments = {{10, 0}, {11, 2000}, {12, 9000}};
+  const auto t = ComputeLiveStreamTimesMs(segments, 12, 8000);
+  CHECK(t.beginMs == 9000);
+  CHECK(t.endMs == 8000);
+}
+
+// ---------------------------------------------------------------------
 // ClampSeekToTail
 // ---------------------------------------------------------------------
 

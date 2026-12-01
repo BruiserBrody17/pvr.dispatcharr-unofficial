@@ -3945,23 +3945,22 @@ try
   // (m_liveTimeshiftMode == kLiveTimeshiftServer) here instead of actual open state was a real bug, not just
   // imprecision: that setting doesn't change once a stream closes, so it kept reporting the live buffer's 0 (no live
   // stream open) as ptsEnd -- confirmed live: canseek/totaltime stayed false/0.
-  if (m_client.IsLiveTimeshiftStreamOpen())
+  //
+  // All three from one call, under one lock after one manifest poll (GetLiveTimeshiftStreamTimes()), so PTSBegin
+  // cannot lag a poll behind PTSEnd and a stream closing meanwhile is not reported as open with an empty range.
+  DispatcharrClient::LiveTimeshiftStreamTimes liveTimes;
+  if (m_client.GetLiveTimeshiftStreamTimes(liveTimes))
   {
-    // A real, non-zero startTime here is load-bearing, not cosmetic --
-    // see GetLiveTimeshiftStreamWallClockAnchor()'s own comment. A zero/
-    // falsy startTime makes Kodi-core's CPVRGUITimesInfo::UpdateTimeshiftData()
-    // substitute the current playback position for both its internal min
-    // and max time, which collapses "is timeshifting supported" to false
-    // and makes the on-screen seek bar's position silently fall back to
-    // raw wall-clock time regardless of where a seek actually landed --
-    // confirmed live via screenshots before this fix. See
-    // docs/TIMESHIFT.md's "PVR.TimeshiftProgress*"/seek bar section.
-    times.SetStartTime(m_client.GetLiveTimeshiftStreamWallClockAnchor());
+    // A real, non-zero startTime here is load-bearing, not cosmetic -- see LiveTimeshiftStreamTimes::startTime's own
+    // comment: a zero/falsy one collapses Kodi's "is timeshifting supported" to false and makes the on-screen seek
+    // bar's position fall back to raw wall-clock time regardless of where a seek landed (confirmed live via
+    // screenshots before this fix; docs/TIMESHIFT.md's "PVR.TimeshiftProgress*"/seek bar section).
+    times.SetStartTime(liveTimes.startTime);
     times.SetPTSStart(0);
     // Moves forward once the plugin's rolling buffer starts dropping
     // segments, so the seek bar stops offering history that is gone.
-    times.SetPTSBegin(m_client.GetLiveTimeshiftStreamBeginMs() * 1000);
-    times.SetPTSEnd(m_client.GetLiveTimeshiftStreamDurationMs() * 1000);
+    times.SetPTSBegin(liveTimes.beginMs * 1000);
+    times.SetPTSEnd(liveTimes.endMs * 1000);
     return PVR_ERROR_NO_ERROR;
   }
   return PVR_ERROR_NOT_IMPLEMENTED;
@@ -5164,7 +5163,7 @@ try
   case DispatcharrClient::RecordedStreamLookup::kOk:
     break;
   }
-  // The recording's real start time must not be 0/unset, see GetLiveTimeshiftStreamWallClockAnchor()'s comment for
+  // The recording's real start time must not be 0/unset, see LiveTimeshiftStreamTimes::startTime's comment for
   // why. ptsEnd is in microseconds and grows as the recording does, which is what gives real seeking and live-follow.
   times.SetStartTime(recordedTimes.startTime);
   times.SetPTSStart(0);
