@@ -2977,11 +2977,15 @@ static void ip_finished_reopen(DispatcharrClient& cl)
   ctl("ip_freeze=1");
   ctl("ip_state=completed");
   ctl("ip_endlist=1");
-  // Read to the end, which the stream reaches only once it has seen the recording finished.
+  // Read to the end, which the stream reaches only once it has seen the recording finished. The limit is on a stall
+  // (no byte, and no end, for 20 s), not on the whole read: about 200 segments through the -O0 sanitizer build took
+  // more than a flat 20 s on a loaded CI runner (2026-12-01), and locally under load every run was still advancing
+  // when it ran out. The overall cap only keeps the failure inside run.sh's timeout.
   std::vector<uint8_t> buf(32768);
-  const long deadline = ms() + 20000;
+  const long hardDeadline = ms() + 90000;
+  long lastProgress = ms();
   bool ended = false;
-  while (!ended && ms() < deadline)
+  while (!ended && ms() - lastProgress < 20000 && ms() < hardDeadline)
   {
     const int n = cl.ReadRecordedStream(a.sid, buf.data(), (unsigned)buf.size());
     if (n < 0)
@@ -2989,6 +2993,7 @@ static void ip_finished_reopen(DispatcharrClient& cl)
       sleep_ms(20);
       continue;
     }
+    lastProgress = ms();
     if (n == 0)
     {
       ended = true;

@@ -6,6 +6,25 @@
 
 ### Fixed
 
+#### `ip_finished_reopen` reads a whole recording against a flat 20 s budget, which a loaded CI runner runs out
+
+**Opened 2026-12-01, from the CI run of the timer-method cleanup's pull request; a test-only change.** The glue scenario
+`ip_finished_reopen` ("reopening a just-finished recording" in `ci.sh`) failed `glue-harness` once: "the watched stream
+never reached the end of the finished recording", then, following from it, "two reopens ... sized 14 segments again".
+The change under test is not in `stream_harness` at all (`build.sh` leaves `PVRDispatcharr.o` out of it), four pull
+requests' runs shared the runner, and the job passed on its rerun. Reproduced locally: run ten at a time beside twelve
+busy loops on an eight-core machine, the scenario failed 10 of 10, each run stopped at a different byte between about
+1.25 and 3.0 MB (still reading, not stuck), while an idle machine passes it. The watch loop gives the whole read of the
+200-segment recording, under ASan at -O0, 20 s from its first byte. Fix: limit a stall (no byte and no end for 20 s)
+rather than the whole read, keeping an overall cap inside `run.sh`'s timeout.
+
+**Fixed 2026-12-01, by limiting a stall instead of the whole read.** The watch loop now fails only when no byte and no
+end have come for 20 s, with a 90 s cap on the whole read so a failure still lands inside `run.sh`'s 120 s. Side by side
+under the same load (ten runs of each beside twelve busy loops on eight cores), the old build failed 10 of 10 and the new
+one passed 10 of 10, its reads taking about 43 s; an idle run is unchanged. A stream that really stops still fails: with
+the fake answering every segment 503 after the first read, the scenario reported "never reached the end" 22 s in, 20 s
+after its last byte.
+
 #### The Kodi repository checks nothing per zip, so its index alone decides what Kodi installs
 
 **Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; the tool side is unit-testable, Kodi's behaviour is live-only.** All three `<dir>`

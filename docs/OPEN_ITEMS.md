@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**16 open, 522 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**15 open, 523 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -26,7 +26,6 @@ confirmed. The open ones came from:
   the six one-shot requests, on 2026-11-30.
 - One from the 2026-11-29 review and live check of the settings re-delivery's destroy fix: the half second a destroy
   waits before its abort reaches a request in flight.
-- One from a pull request's CI run on 2026-12-01: a glue scenario's flat 20 s read budget runs out on a loaded runner.
 
 Nothing is left from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area: its low-risk
 items fixed the same day, the rest by 2026-11-26, and its one lead, the file server's HTTP/1.0, closed without a change
@@ -60,12 +59,12 @@ there by decision).
 | Open: Fix known, not yet done | 0 |
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 0 |
-| Open: Release, CI and manual testing | 2 |
+| Open: Release, CI and manual testing | 1 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 4 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 463 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 464 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -147,18 +146,6 @@ latency is shown to matter, for example on a slow box where Kodi's exit is alrea
 None open.
 
 ### Release, CI and manual testing
-
-#### `ip_finished_reopen` reads a whole recording against a flat 20 s budget, which a loaded CI runner runs out
-
-**Opened 2026-12-01, from the CI run of the timer-method cleanup's pull request; a test-only change.** The glue scenario
-`ip_finished_reopen` ("reopening a just-finished recording" in `ci.sh`) failed `glue-harness` once: "the watched stream
-never reached the end of the finished recording", then, following from it, "two reopens ... sized 14 segments again".
-The change under test is not in `stream_harness` at all (`build.sh` leaves `PVRDispatcharr.o` out of it), four pull
-requests' runs shared the runner, and the job passed on its rerun. Reproduced locally: run ten at a time beside twelve
-busy loops on an eight-core machine, the scenario failed 10 of 10, each run stopped at a different byte between about
-1.25 and 3.0 MB (still reading, not stuck), while an idle machine passes it. The watch loop gives the whole read of the
-200-segment recording, under ASan at -O0, 20 s from its first byte. Fix: limit a stall (no byte and no end for 20 s)
-rather than the whole read, keeping an overall cap inside `run.sh`'s timeout.
 
 #### Kodi 22 (`Piers`): the pinned Kodi commit, checks still missing, and the pre-release mark
 

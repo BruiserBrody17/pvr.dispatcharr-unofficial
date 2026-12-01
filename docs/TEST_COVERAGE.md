@@ -857,6 +857,9 @@ Mutation-checked: with the finished limit at 24 hours the finished-entry test fa
 `ip_finished_reopen` (in CI): two reopens of a 200-segment recording that has just finished cost 400 segment HEADs
 before, 2 after, against a limit of 10. Confirmed live on Kodi 22.0-RC1 as well: 116 segment HEADs for the probe's two
 opens before, 2 after (the closed entry has the details).
+Its watch loop limits a stall (20 s with no byte and no end), not the whole read, since 2026-12-01: a flat 20 s ran out
+on a loaded CI runner while the read was still advancing (`CLOSED_ITEMS.md`, "`ip_finished_reopen` reads a whole
+recording against a flat 20 s budget").
 
 2026-11-12 (`Piers`): `PlanInProgressSegmentCacheUpdateFor()` checks the join the append assumes. Two streams can size
 one segment differently (one merged a zero-byte placeholder after giving up, the other sized it), and appending one's
