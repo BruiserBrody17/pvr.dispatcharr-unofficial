@@ -12701,6 +12701,23 @@ N2+ and confirming Kodi loads it normally despite the blank tag.
 
 ### Closed without a change (refuted, explained or harmless)
 
+#### Unchecked: whether the forge honours the workflow's read-only `permissions:` block
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; needs a check on the forge; from reading the workflow.** `build.yml` sets `contents:
+read` and `actions: read` for every job, which makes the job token read-only on GitHub. Whether the primary forge's
+Actions honours a workflow `permissions:` block depends on its version; if it does not, the token the `changes` step
+gets as `CI_TOKEN` is write-capable for runs of this repository's own branches. The exposure is small (that step runs
+only standard-library Python and git, and every checkout sets `persist-credentials: false`), but worth one look at the
+token's real scope, for example by having a throwaway branch's run try a harmless write with it.
+
+**Closed 2026-12-01 without a change: the primary forge honours the block.** A throwaway branch carried a two-job
+workflow under the same top-level block as `build.yml` (`contents: read`, `actions: read`): one job kept it, the other
+raised `contents` to `write` as a control. Each job tried two harmless writes with its own `github.token`: creating a
+branch through the API and pushing one with git. The read-only job could read the repository and its runs (200), and
+both writes were refused (403 from the API, the push rejected); the control's both went through (201, push accepted).
+So the token the `changes` step gets as `CI_TOKEN` is read-only for a branch push's run. A pull-request run was not
+probed separately. The probe branch and the two branches the control created were deleted the same day.
+
 #### `timeshift_buffer`'s file server answers HTTP/1.0, so every live read is a new connection
 
 **Opened 2026-11-22; lead, not yet captured.** `_BufferRequestHandler` never sets `protocol_version`, so
