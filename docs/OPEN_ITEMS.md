@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**20 open, 506 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**19 open, 507 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -18,11 +18,12 @@ confirmed. The open ones came from:
 - One user report from 2026-11-24 (GitHub issue #3): the repository offering nothing to 32-bit CoreELEC on Kodi 21.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
-- Five from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
+- Four from the 2026-11-28 refactoring and optimization sweep (five read-only reviews by area, none a bug in the
   addon or plugins), all proposals; its two missing drift guards were added, and the glue harness driver's unlocked
   read closed, on 2026-11-29; its dead code was removed, the manifest's two unread fields and per-poll encoding
   fixed, the guide's spare vector capacity given back, an unchanged live manifest left unparsed, the live open's
-  file-server probe skipped after the manifest route answered and its small leftovers done, on 2026-11-30.
+  file-server probe skipped after the manifest route answered, its small leftovers done and the curl holders used at
+  the five one-shot requests, on 2026-11-30.
 - One from the 2026-11-28 bug and hardening sweep (six read-only reviews by area against Dispatcharr 0.34.1's source,
   every finding checked against the code before it was filed, all LOW; its PVR and Kodi 22 warm-up findings are `Piers`
   only, and the HEAD change is filed here as the missing 0.34 notes); its three tooling findings (the glue CI script's
@@ -67,8 +68,8 @@ day.
 | Open: Upstream (Dispatcharr) or documentation accuracy | 6 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
-| Open: Refactoring and optimization | 5 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 450 |
+| Open: Refactoring and optimization | 4 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 451 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -397,23 +398,6 @@ move `iconPath`, `cast`, `director` and `writer` to a side struct allocated only
 credits, so a guide with credits on most would gain little. Touches the parser, one consumer block in
 `PVRDispatcharr.cpp` (untested side) and about 50 test references; worth it only for large guides on memory-constrained
 devices.
-
-#### DispatcharrClient: finish the curl RAII conversion and narrow its public surface
-
-**Opened 2026-11-28, from the 2026-11-28 refactoring and optimization sweep; structural; untested side.**
-- `CurlEasyHandle` and `CurlHeaderList` are used only by `Head()`, `SendTimeshiftHeartbeat()` and (since 2026-11-30)
-  `FetchLiveManifestRoute()`. Six one-shot sites on `Piers` still pair init and cleanup by hand (`Request()`,
-  `GetXmlTvGuide()`, the warm hold, `FetchRawInProgressPlaylist()`, `ProbeSegmentByteSize()`, `OpenRecordingStream()`;
-  five here, with no warm hold), and the in-progress read frees its header list on two separate paths. Use the holders
-  there and `CurlHeaderList` at the three persistent-handle reads.
-- The bounded-fetch failure text ("ran out of memory" / "exceeded the N MiB limit" / curl's error) is written out three
-  times: a pure `DescribeBoundedFetchFailure` function beside `BoundedStringSink`, with a Catch2 case. The messages must
-  stay word for word (grep `docs/`).
-- `InvalidateAccessTokenIfCurrent()`, `LiveTimeshiftAccessToken()` and `SendTimeshiftHeartbeat()` (and `Piers`'
-  warm-hold release) are public with no caller outside the class (`FirstAvailableLiveByteOffset()`, which needs the
-  private `m_liveStateMutex`, was made private on 2026-11-29 with a locked accessor for the glue driver).
-
-About 25 lines fewer and no early return that can leak a handle or a list.
 
 #### PVRDispatcharr: the per-kind timer methods keep an early-return shape most cannot use
 

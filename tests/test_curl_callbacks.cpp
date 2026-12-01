@@ -503,3 +503,43 @@ TEST_CASE("BoundedWriteCallback fills the limit exactly and refuses the next byt
   CHECK(BoundedWriteCallback(data, 1, 1, &over) == 0);
   CHECK(over.exceeded);
 }
+
+TEST_CASE("DescribeBoundedFetchFailure keeps each caller's words", "[CurlCallbacks]")
+{
+  // The callers' own constants, so a changed word at a call site fails here. docs/API_NOTES.md quotes the API
+  // response's limit message; the others are what older logs say.
+  std::string body;
+  const BoundedFetchFailureText& api = kApiResponseFetchText;
+  const BoundedFetchFailureText& guide = kXmlTvGuideFetchText;
+
+  BoundedStringSink sink{&body, kMaxJsonResponseBytes};
+  CHECK(DescribeBoundedFetchFailure(sink, api, "Timeout was reached") == "HTTP request failed: Timeout was reached");
+  CHECK(DescribeBoundedFetchFailure(sink, api, nullptr) == "HTTP request failed: ");
+
+  sink.exceeded = true;
+  CHECK(DescribeBoundedFetchFailure(sink, api, "Failed writing received data to disk/application") ==
+        "HTTP response exceeded the " + std::to_string(kMaxJsonResponseBytes >> 20) +
+            " MiB limit this addon accepts for an API response");
+
+  // An allocation failure sets `exceeded` too, and must still read as running out of memory.
+  sink.allocationFailed = true;
+  CHECK(DescribeBoundedFetchFailure(sink, api, "x") == "Ran out of memory receiving the API response");
+
+  BoundedStringSink guideSink{&body, 512u * 1024u * 1024u};
+  guideSink.exceeded = true;
+  CHECK(DescribeBoundedFetchFailure(guideSink, guide, "x") ==
+        "The XMLTV guide exceeded the 512 MiB limit this addon accepts");
+  guideSink.exceeded = false;
+  CHECK(DescribeBoundedFetchFailure(guideSink, guide, "Couldn't connect to server") ==
+        "Failed to fetch XMLTV guide: Couldn't connect to server");
+
+  BoundedStringSink playlistSink{&body, 64u * 1024u * 1024u};
+  CHECK(DescribeBoundedFetchFailure(playlistSink, kInProgressPlaylistFetchText, "Timeout was reached") ==
+        "HTTP request failed fetching playlist: Timeout was reached");
+  playlistSink.exceeded = true;
+  CHECK(DescribeBoundedFetchFailure(playlistSink, kInProgressPlaylistFetchText, "x") ==
+        "The in-progress playlist exceeded the 64 MiB limit this addon accepts");
+  playlistSink.allocationFailed = true;
+  CHECK(DescribeBoundedFetchFailure(playlistSink, kInProgressPlaylistFetchText, "x") ==
+        "Ran out of memory receiving the in-progress playlist");
+}

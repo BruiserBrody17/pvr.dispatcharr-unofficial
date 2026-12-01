@@ -85,6 +85,29 @@ struct BoundedStringSink
 
 size_t BoundedWriteCallback(char* ptr, size_t size, size_t nmemb, void* userdata);
 
+// The error a failed bounded fetch reports: out of memory, past the sink's ceiling, or curl's own error, in that
+// order (an allocation failure sets `exceeded` too): "Ran out of memory receiving <what>", "<exceededSubject>
+// exceeded the <N> MiB limit this addon accepts<limitSuffix>" or "<failurePrefix><curl's error>". Each caller keeps
+// the words it logged before: docs/API_NOTES.md quotes the API response's limit message, and the others stay as they
+// were so older logs still match.
+struct BoundedFetchFailureText
+{
+  const char* what;
+  const char* exceededSubject;
+  const char* limitSuffix;
+  const char* failurePrefix;
+};
+
+constexpr BoundedFetchFailureText kApiResponseFetchText{"the API response", "HTTP response", " for an API response",
+                                                        "HTTP request failed: "};
+constexpr BoundedFetchFailureText kXmlTvGuideFetchText{"the XMLTV guide", "The XMLTV guide", "",
+                                                       "Failed to fetch XMLTV guide: "};
+constexpr BoundedFetchFailureText kInProgressPlaylistFetchText{"the in-progress playlist", "The in-progress playlist",
+                                                               "", "HTTP request failed fetching playlist: "};
+
+std::string DescribeBoundedFetchFailure(const BoundedStringSink& sink, const BoundedFetchFailureText& text,
+                                        const char* curlError);
+
 // Per-call-site ceilings for BoundedStringSink, each a generous multiple of the
 // largest real payload measured against a live instance (2026-09-30) rather
 // than one number for everything -- a legitimately large response must never
