@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**17 open, 509 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**16 open, 510 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -24,12 +24,13 @@ confirmed. The open ones came from:
   fixed, the guide's spare vector capacity given back, an unchanged live manifest left unparsed, the live open's
   file-server probe skipped after the manifest route answered, its small leftovers done and the curl holders used at
   the five one-shot requests, on 2026-11-30.
-- Two from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
+- One from the 2026-11-28 security audit sweep (five read-only reviews by attack surface against Dispatcharr
   0.34.1's source, every finding checked against the code before it was filed, all LOW); its plain-HTTP repository
   URLs were refused, and its two `recording_edl` findings, the guide icon's scheme, the clear-text API key, the stack
   overflow on a deeply nested answer and the parse memory the size caps did not bound fixed, on 2026-11-30;
-  its documentation finding (`SECURITY.md` and the plugin docs) on 2026-11-30; and its Kodi repository finding closed
-  on 2026-12-01 with the index paths checked and the per-zip hashes left off on purpose.
+  its documentation finding (`SECURITY.md` and the plugin docs) on 2026-11-30; its Kodi repository finding closed
+  on 2026-12-01 with the index paths checked and the per-zip hashes left off on purpose, and the forge's handling of
+  the workflow's read-only `permissions:` block checked the same day (honoured).
 - One from the 2026-11-29 review and live check of `Piers`'s settings re-delivery destroy fix: the half second a
   destroy waits before its abort reaches a request in flight.
 
@@ -63,13 +64,13 @@ day.
 | Open: Fix known, not yet done | 0 |
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 1 |
-| Open: Release, CI and manual testing | 1 |
+| Open: Release, CI and manual testing | 0 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 0 |
 | Open: Refactoring and optimization | 4 |
 | Closed (in CLOSED_ITEMS.md): Fixed | 453 |
-| Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 46 |
+| Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 47 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
 ## Open
@@ -176,14 +177,7 @@ it is a coordinated plugin and addon change, verified live) or keep the query st
 
 ### Release, CI and manual testing
 
-#### Unchecked: whether the forge honours the workflow's read-only `permissions:` block
-
-**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; needs a check on the forge; from reading the workflow.** `build.yml` sets `contents:
-read` and `actions: read` for every job, which makes the job token read-only on GitHub. Whether the primary forge's
-Actions honours a workflow `permissions:` block depends on its version; if it does not, the token the `changes` step
-gets as `CI_TOKEN` is write-capable for runs of this repository's own branches. The exposure is small (that step runs
-only standard-library Python and git, and every checkout sets `persist-credentials: false`), but worth one look at the
-token's real scope, for example by having a throwaway branch's run try a harmless write with it.
+None open.
 
 ### Upstream (Dispatcharr) or documentation accuracy
 
