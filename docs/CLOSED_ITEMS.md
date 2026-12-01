@@ -12427,6 +12427,29 @@ N2+ and confirming Kodi loads it normally despite the blank tag.
 
 ### Closed without a change (refuted, explained or harmless)
 
+#### The file server's access token travels in the query string
+
+**Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; design trade-off; the change would be on the untested side.** `timeshift_buffer`'s
+per-buffer token is strong (`secrets.token_urlsafe(24)`, compared with `secrets.compare_digest()`) and the plugin writes
+`token=REDACTED` in its own logs, but it rides as `?token=` on every request (`_check_access_token()`), and the addon's
+leg to the file server is always plain HTTP, even with HTTPS on (`docs/TIMESHIFT.md`). A reverse proxy's access log in
+front of the port, or a MITM on the LAN, therefore sees it, which gives read-only access to that one channel's segments
+for the life of the buffer; there is no path escape and buffer A's token does not open buffer B. Confirmed from the code
+and a scratch run of the server. Decide whether to move the token to a request header (the addon controls both ends, so
+it is a coordinated plugin and addon change, verified live) or keep the query string and say so in the README.
+
+**Closed 2026-12-01 without a change, the maintainer's decision: the token stays in the query string.** A request
+header would hide it from only one of the two observers named above. On the addon's plain-HTTP leg an eavesdropper on
+the LAN reads a header as easily as a query string, and already receives the segments themselves in clear; the token
+adds only the means to fetch more of the same channel's segments while that buffer lives. A header does keep it out of
+a reverse proxy's access log, but no documented setup puts one in front of the port: the addon connects to
+`http://<host>:<port>` directly, so an HTTPS proxy there would not be used. Against that, the change touches the plugin
+and the addon together, needs a live check, and the plugin would have to keep accepting `?token=` from older addons for
+a long time, so the query string would not go away. What would cover the eavesdropper is TLS on the file server, which
+it does not have. The plugin README already says Kodi reads the port over plain HTTP with the token in the URL and to
+keep the port off the internet (2026-11-30), as does `docs/TIMESHIFT.md`'s "What the token does not cover". Revisit if
+the file server gains TLS, or if a supported setup ever puts a proxy in front of it.
+
 #### Unchecked: whether the forge honours the workflow's read-only `permissions:` block
 
 **Opened 2026-11-28, from the 2026-11-28 security audit sweep; LOW; needs a check on the forge; from reading the workflow.** `build.yml` sets `contents:
