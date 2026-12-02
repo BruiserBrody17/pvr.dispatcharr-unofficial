@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**11 open, 527 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**12 open, 527 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -16,6 +16,7 @@ confirmed. The open ones came from:
   client restart.
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - One user report from 2026-11-24 (GitHub issue #3): the repository offering nothing to 32-bit CoreELEC on Kodi 21.
+- One user report from 2026-12-02 (GitHub issue #4): the Linux x86_64 build failing to load on LibreELEC.
 - Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
   giving two overlapping recordings of one programme the same file.
 - One from the 2026-11-29 review and live check of the settings re-delivery's destroy fix: the half second a destroy
@@ -27,7 +28,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 1 |
-| Open: Fix known, not yet done | 0 |
+| Open: Fix known, not yet done | 1 |
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 0 |
 | Open: Release, CI and manual testing | 1 |
@@ -91,7 +92,23 @@ own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparin
 
 ### Fix known, not yet done
 
-None open.
+#### The Linux x86_64 build does not load on LibreELEC: it needs Debian's libcurl symbol version
+
+**Opened 2026-12-02, from GitHub issue #4 (LibreELEC 13, Kodi 22, `0.14.6`); cause confirmed by reading the released
+binaries, the failure itself only in the reporter's log; both branches.** Kodi logs `/usr/lib/libcurl.so.4: version
+'CURL_OPENSSL_4' not found` and the addon reports a permanent failure. `build-unix` links on `ubuntu-latest` against
+Ubuntu's libcurl, which Debian builds with versioned symbols, so the `.so` records a need for `CURL_OPENSSL_4`
+(`readelf -V` on the `0.14.7-Piers` and `0.13.7-Omega` `-linux.zip`); LibreELEC's libcurl has no symbol versions, and
+the loader refuses the library. The repository offers this zip to every `linux-x86_64` Kodi, LibreELEC included. Not
+affected: the CoreELEC zips (linked against CoreELEC's own curl, which has no `CURL_*` need) and the Flatpak Kodi (the CI
+build was confirmed live there on 2026-12-01, so its runtime's curl carries the version). Not checked: native Kodi on
+distributions other than Debian/Ubuntu. Not taken: a static libcurl (this addon would then ship and maintain its own
+OpenSSL, the choice already turned down for Windows in `CLOSED_ITEMS.md`'s "Windows release bundles end-of-life OpenSSL
+1.1.1d and curl 7.67.0") and a separate LibreELEC zip (Kodi on LibreELEC is `linux-x86_64` too, so the repository cannot
+tell the two apart). The fix: link the release build against a stub `libcurl.so.4` with no symbol versions, keeping
+Ubuntu's headers, so the `.so` names only `libcurl.so.4` and binds to either kind at load time, with a check that fails
+on a `CURL_*` need. The binary also needs glibc 2.38 and `GLIBCXX_3.4.31` (GCC 13), not yet confirmed on LibreELEC 13;
+the loader reports only the first missing version, so another could be hiding behind this one.
 
 ### Architectural / concurrency
 
