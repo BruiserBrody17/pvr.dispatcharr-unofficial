@@ -97,7 +97,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`fac48e3`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`df7fb49`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -347,6 +347,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `fac48e3` | `e7eb347` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md`'s counts by hand; the plugin is byte-identical to `Piers`'s; fast-forwarded, with `7ceebde` recording the Kodi 21 live check of all four) | `timeshift_buffer` 0.8.21: an unchanged live manifest answered with a 304, and the addon's `If-None-Match` |
 | `fb93121`, `e32cd53` | not ported: `Piers` release line | `0.14.7` and its CoreELEC checksum; `Omega` has its own `0.13.7` (`d42fd45`, `232d2b9`). |
 | `8041c62` | `6e929ac` (by hand: the same trim of `OPEN_ITEMS.md`'s status summary in `Omega`'s own wording; committed straight to `Omega`, docs only) | The closed-sweep history dropped from the open items summary |
+| `84335ec`, `df7fb49` | `2997826` (`git cherry-pick -x` of `df7fb49`, which carries `84335ec`'s entry; `CHANGELOG.md` and `OPEN_ITEMS.md` by hand with `Omega`'s own wording and counts; fast-forwarded) | The Linux build linked against an unversioned stand-in libcurl, and the release gate's check for a libcurl symbol version (GitHub issue #4). On `Omega` the gate exempts the CoreELEC armv7 zip, which needs CoreELEC 21's own `CURL_OPENSSL_4`. |
 
 ## Dependencies that differ by Kodi release
 
