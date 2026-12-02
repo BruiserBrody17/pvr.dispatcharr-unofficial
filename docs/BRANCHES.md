@@ -346,6 +346,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `bc27eda` | `fe92937` (`git cherry-pick -x`, without `[skip ci]`; by hand: one `tests/glue/README.md` line in `Omega`'s wording and `OPEN_ITEMS.md`'s counts; fast-forwarded) | `EpgEntry` 352 to 192 bytes |
 | `fac48e3` | `e7eb347` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md`'s counts by hand; the plugin is byte-identical to `Piers`'s; fast-forwarded, with `7ceebde` recording the Kodi 21 live check of all four) | `timeshift_buffer` 0.8.21: an unchanged live manifest answered with a 304, and the addon's `If-None-Match` |
 | `fb93121`, `e32cd53` | not ported: `Piers` release line | `0.14.7` and its CoreELEC checksum; `Omega` has its own `0.13.7` (`d42fd45`, `232d2b9`). |
+| `8041c62` | `6e929ac` (by hand: the same trim of `OPEN_ITEMS.md`'s status summary in `Omega`'s own wording; committed straight to `Omega`, docs only) | The closed-sweep history dropped from the open items summary |
 
 ## Dependencies that differ by Kodi release
 
