@@ -38,6 +38,7 @@ _SHARED = [
         "pvr.dispatcharr-unofficial/addon.xml.in",
         "pvr.dispatcharr-unofficial/resources/settings.xml",
         "FindCURL.cmake",  # the root is on CMAKE_MODULE_PATH
+        "tools/make_curl_link_stub.py",  # build-unix links against its stand-in libcurl
         # the 2026-11-21 sweep's finding: Kodi's addon build harness reads <addon source>/depends
         "depends/common/curl/curl.txt",
     ],

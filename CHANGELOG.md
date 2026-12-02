@@ -10,6 +10,14 @@ Versions before `0.2.0` aren't itemized here -- that was this project's
 initial scaffold and buildout, before it had any tagged releases to
 compare against.
 
+## [Unreleased] -- addon
+
+### Fixed
+
+- Linux: the x86_64 download no longer needs a libcurl detail only Debian-based systems have. Where libcurl lacked it,
+  as on LibreELEC 13, Kodi refused the addon with "Unknown error" and the log said `version 'CURL_OPENSSL_4' not found`
+  (GitHub issue #4). It still needs glibc 2.38 or newer.
+
 ## [0.14.7] - 2026-12-01
 
 For Kodi 22 only, and still built against Kodi 22.0 RC1, so it is a pre-release like `0.14.6`; it also runs on Kodi

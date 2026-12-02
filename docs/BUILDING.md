@@ -94,6 +94,22 @@ macOS, both Android ABIs and CoreELEC (2026-10-15/16), and the hand-built zips w
    "install from zip file" option; a released one also reaches users through the project's Kodi repository
    (see the "Distribution: the Kodi repository" section below).
 
+**Linux: a build linked against Debian's or Ubuntu's libcurl loads only where libcurl defines `CURL_OPENSSL_4`.** Debian
+builds libcurl with versioned symbols, so the library records a need for that version, and a libcurl without it
+(LibreELEC 13's, which defines only its base version, as CoreELEC 22's does) makes Kodi refuse the addon: `version
+'CURL_OPENSSL_4' not found` (GitHub issue #4). That is fine for a build you run on the machine that built it. The
+release zip is linked against an unversioned stand-in instead, which is what `build-unix` does: build it, then put it
+on CMake's library search path for step 4 (`find_library` reads `CMAKE_LIBRARY_PATH` from the environment before
+pkg-config's hints, and the harness passes the environment through):
+```bash
+python3 addons/pvr.dispatcharr-unofficial/tools/make_curl_link_stub.py "$(cc -print-file-name=libcurl.so)" "$(pwd)/curl-stub"
+export CMAKE_LIBRARY_PATH="$(pwd)/curl-stub"
+```
+The headers are still the real libcurl's; only the link changes, and the stand-in is never shipped. `readelf -V` on the
+built `.so` should list no `libcurl.so.4` under "Version needs", and the release gate (`tools/check_release_zip.py`)
+fails a `-linux.zip` that has one. The library still needs glibc 2.38 and GCC 13's `libstdc++` (`GLIBC_2.38`,
+`GLIBCXX_3.4.31`) when built on Ubuntu 24.04.
+
 ### Rebuilding after an update
 
 If the build tree has built this addon before, `make` finishes at once with

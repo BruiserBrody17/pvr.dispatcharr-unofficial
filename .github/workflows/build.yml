@@ -379,6 +379,15 @@ jobs:
           grep -rl -i chrome /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -fv
           sh addons/pvr.dispatcharr-unofficial/tools/ci_apt_install.sh build-essential cmake libcurl4-openssl-dev pkg-config
 
+      # Linked against Ubuntu's libcurl, the addon needs Debian's CURL_OPENSSL_4 symbol version, which LibreELEC 13's
+      # libcurl does not define, so Kodi there refuses to load it (GitHub issue #4). Linked against this stand-in
+      # (same soname, no versions; the headers are still Ubuntu's) it loads against either. CMAKE_LIBRARY_PATH on the
+      # build step is what makes FindCURL pick it; the release gate below fails the zip if it did not.
+      - name: Make an unversioned stand-in libcurl to link against
+        run: |
+          python3 addons/pvr.dispatcharr-unofficial/tools/make_curl_link_stub.py \
+            "$(cc -print-file-name=libcurl.so)" "${{ github.workspace }}/curl-stub"
+
       - name: Register addon with the build harness
         run: |
           mkdir -p addon-defs/pvr.dispatcharr-unofficial
@@ -386,6 +395,8 @@ jobs:
             > addon-defs/pvr.dispatcharr-unofficial/pvr.dispatcharr-unofficial.txt
 
       - name: Build addon via Kodi binary-addons harness
+        env:
+          CMAKE_LIBRARY_PATH: ${{ github.workspace }}/curl-stub
         run: |
           cd kodi-source
           make -j"$(getconf _NPROCESSORS_ONLN)" -C tools/depends/target/binary-addons \

@@ -34,6 +34,10 @@ CoreELEC), so no platform gets a weaker gate than another. Per zip it checks:
   exist is an error, never a fallback to another list;
 - ELF members: no `.debug_*`, `.zdebug_*` or `.symtab` section (an unstripped library carries the build machine's
   source paths, which is how the hand-built Android libraries once shipped them);
+- the generic Linux zip (`-linux.zip`): no symbol-version need on libcurl in any ELF member. Linked against Debian's
+  or Ubuntu's libcurl, a library needs `CURL_OPENSSL_4`, which LibreELEC 13's libcurl does not define, so Kodi there
+  will not load it (not privacy, but this is the one check every release zip passes). The CoreELEC zips are built
+  against their own system's libcurl, whose versions they may need (CoreELEC 21's defines `CURL_OPENSSL_4`);
 - a repository addon's `addon.xml` (one declaring `xbmc.addon.repository`): no `http://` URL. Its index is read with
   hashes off, so a plain-HTTP index, checksum or datadir lets anyone on a user's network choose what Kodi installs.
 
@@ -368,44 +372,104 @@ def scan_name(base, info, blocklist_terms):
     return problems
 
 
-def elf_debug_sections(data):
-    """The names of the `.debug_*`/`.zdebug_*`/`.symtab` sections of an ELF image (empty for anything else or a
-    stripped one)."""
+def _elf_sections(data):
+    """Every section of an ELF image as (name, type, offset, size, link, info); [] for anything that is not an ELF or
+    has no section table. Raises struct.error or IndexError on a damaged one."""
     if data[:4] != b"\x7fELF" or len(data) < 64:
         return []
     is64 = data[4] == 2
-    little = data[5] != 2
-    order = "<" if little else ">"
+    order = "<" if data[5] != 2 else ">"
+    if is64:
+        (shoff,) = struct.unpack_from(order + "Q", data, 0x28)
+        shentsize, shnum, shstrndx = struct.unpack_from(order + "HHH", data, 0x3A)
+    else:
+        (shoff,) = struct.unpack_from(order + "I", data, 0x20)
+        shentsize, shnum, shstrndx = struct.unpack_from(order + "HHH", data, 0x2E)
+    if shoff == 0 or shnum == 0:
+        return []
+    layout = order + ("IIQQQQII" if is64 else "IIIIIIII")
+    headers = []
+    for index in range(shnum):
+        name, kind, _, _, offset, size, link, info = struct.unpack_from(layout, data, shoff + index * shentsize)
+        headers.append((name, kind, offset, size, link, info))
+    _, _, str_offset, str_size, _, _ = headers[shstrndx]
+    table = data[str_offset : str_offset + str_size]
+    sections = []
+    for name_offset, kind, offset, size, link, info in headers:
+        end = table.find(b"\x00", name_offset)
+        if end < 0:
+            raise IndexError("section name runs off its string table")
+        sections.append((table[name_offset:end].decode("latin-1"), kind, offset, size, link, info))
+    return sections
+
+
+def elf_debug_sections(data):
+    """The names of the `.debug_*`/`.zdebug_*`/`.symtab` sections of an ELF image (empty for anything else or a
+    stripped one)."""
     try:
-        if is64:
-            (shoff,) = struct.unpack_from(order + "Q", data, 0x28)
-            shentsize, shnum, shstrndx = struct.unpack_from(order + "HHH", data, 0x3A)
-        else:
-            (shoff,) = struct.unpack_from(order + "I", data, 0x20)
-            shentsize, shnum, shstrndx = struct.unpack_from(order + "HHH", data, 0x2E)
-        if shoff == 0 or shnum == 0:
-            return []
-
-        def section(index):
-            base = shoff + index * shentsize
-            if is64:
-                name, _, _, _, offset, size = struct.unpack_from(order + "IIQQQQ", data, base)
-            else:
-                name, _, _, _, offset, size = struct.unpack_from(order + "IIIIII", data, base)
-            return name, offset, size
-
-        _, str_offset, str_size = section(shstrndx)
-        table = data[str_offset : str_offset + str_size]
-        found = []
-        for index in range(shnum):
-            name_offset = section(index)[0]
-            end = table.find(b"\x00", name_offset)
-            name = table[name_offset:end].decode("latin-1")
-            if name.startswith((".debug_", ".zdebug_")) or name == ".symtab":
-                found.append(name)
-        return found
+        sections = _elf_sections(data)
     except (struct.error, IndexError):
         return ["<unreadable ELF section table>"]
+    return [s[0] for s in sections if s[0].startswith((".debug_", ".zdebug_")) or s[0] == ".symtab"]
+
+
+SHT_GNU_VERNEED = 0x6FFFFFFE
+
+
+def elf_version_needs(data):
+    """{library: [symbol versions]} from an ELF image's `.gnu.version_r` (what `readelf -V` lists under "Version
+    needs"); {} for anything that is not an ELF or needs no versions. Raises ValueError on a damaged table."""
+    try:
+        sections = _elf_sections(data)
+        if not sections:
+            return {}
+        order = "<" if data[5] != 2 else ">"
+        needs = {}
+        for _, kind, offset, size, link, count in sections:
+            if kind != SHT_GNU_VERNEED:
+                continue
+            _, _, str_offset, str_size, _, _ = sections[link]
+            strings = data[str_offset : str_offset + str_size]
+
+            def string(at, strings=strings):
+                end = strings.find(b"\x00", at)
+                if at >= len(strings) or end < 0:
+                    raise IndexError("string offset outside .dynstr")
+                return strings[at:end].decode("latin-1")
+
+            entry = offset
+            for _ in range(count):  # sh_info entries, each linked to the next by vn_next (0 ends it, as in ld.so)
+                if entry + 16 > offset + size:
+                    raise IndexError("version need entry outside its section")
+                _, aux_count, file_name, aux, following = struct.unpack_from(order + "HHIII", data, entry)
+                versions = needs.setdefault(string(file_name), [])
+                at = entry + aux
+                for _ in range(aux_count):
+                    _, _, _, version, next_aux = struct.unpack_from(order + "IHHII", data, at)
+                    versions.append(string(version))
+                    if not next_aux:
+                        break
+                    at += next_aux
+                if not following:
+                    break
+                entry += following
+        return needs
+    except (struct.error, IndexError) as error:
+        raise ValueError("unreadable version needs (%s)" % error) from error
+
+
+def curl_version_needs(data):
+    """The symbol versions an ELF image needs from libcurl (empty means it loads against any `libcurl.so.4`).
+
+    Linked against Debian's or Ubuntu's libcurl, a library needs `CURL_OPENSSL_4`, which LibreELEC 13's libcurl does not
+    define (CoreELEC 22's, built from the same recipe, defines only its base version), so Kodi there refuses to load it
+    (GitHub issue #4; tools/make_curl_link_stub.py is the fix)."""
+    return [
+        "%s %s" % (library, version)
+        for library, versions in sorted(elf_version_needs(data).items())
+        if library.startswith("libcurl")
+        for version in versions
+    ]
 
 
 def _local_header_extra_length(handle, info):
@@ -682,6 +746,16 @@ def check_zip(path, blocklist_terms):
             sections = elf_debug_sections(data)
             if sections:
                 problems.append("%s: %s is not stripped (%s)" % (base, name, ", ".join(sorted(set(sections))[:4])))
+            try:
+                curl_needs = curl_version_needs(data) if base.endswith("-linux.zip") else []
+            except ValueError as error:
+                curl_needs = [str(error)]
+            if curl_needs:
+                problems.append(
+                    "%s: %s needs a libcurl symbol version (%s), so it will not load against a libcurl that does not "
+                    "define it (LibreELEC 13); link it against tools/make_curl_link_stub.py's stand-in"
+                    % (base, name, ", ".join(curl_needs))
+                )
     return problems
 
 
