@@ -21,34 +21,8 @@ confirmed. The open ones came from:
 - One from the 2026-11-29 review and live check of the settings re-delivery's destroy fix: the half second a destroy
   waits before its abort reaches a request in flight.
 
-Nothing is left from the 2026-11-22 refactoring and optimization sweep (five read-only reviews by area: its low-risk
-items fixed the same day, the rest by 2026-11-26, and its one lead, the file server's HTTP/1.0, closed without a change
-after a capture), from the 2026-10-18 read-only audit of the whole project (28 findings), from the 2026-10-23 sweep
-(five read-only reviews by area, 17 findings, the last fixed on 2026-11-04), from the 2026-10-24 sweep
-(one reviewer over the whole project, seven findings), from the 2026-10-31 sweep (eleven findings: nine fixed, two
-closed without a change, the last on 2026-11-04 by keeping a recording's 20 s retry budget), from the 2026-11-10
-sweep (eleven findings, all fixed: the release gate, the CI path filter and a `timeshift_buffer` regression on
-2026-11-10, the addon's three, the glue fake and the `BRANCHES.md` table on 2026-11-12), from the 2026-11-14 sweep
-(six read-only reviews by area, seventeen findings, all fixed: the documentation and tooling findings, the MEDIUM and
-the design question on 2026-11-15, the other seven on 2026-11-16) or from the 2026-11-21 sweep (six read-only reviews
-by area against Dispatcharr 0.34.1's source, fourteen findings, all fixed: the MEDIUM, the five tooling findings, the
-three `timeshift_buffer` findings, the EDL fetch's timeout, the series-rule parser and the glue fake on 2026-11-23, the
-two DVR padding findings on 2026-11-24). The Kodi 22 crash that the DVR padding's live check found was fixed on
-2026-11-24 as well, and the CI speed sweeps of 2026-11-27 and 2026-11-28 left nothing open either, and nothing is left from the 2026-11-29 documentation sweep
-(six read-only reviews by area, 68 findings, all LOW or MEDIUM, fixed the same day; of its two non-documentation items,
-the tooling hazard was fixed on 2026-11-29 and the `timeshift_buffer` manifest lock on 2026-11-30). Nothing is left from
-the 2026-11-28 bug and hardening sweep either (six read-only reviews by area against Dispatcharr 0.34.1's source, all
-LOW: its tooling, plugin, helper-test, destroy and failed-key findings fixed on 2026-11-29 and 2026-11-30, and its last, the Kodi 22
-warm-up against 0.34's HEAD 200, closed after a live check on 2026-12-01). The one item the
-2026-11-30 live check of the bind-mount scrub fix filed (a DVR template inside `/data/db` or another Dispatcharr
-folder) was fixed the same day. Nothing is left from the 2026-11-28 security audit sweep
-either (five read-only reviews by attack surface against Dispatcharr 0.34.1's source, all LOW): its findings were
-fixed between 2026-11-29 and 2026-12-01, except two closed without a change on 2026-12-01, the forge's handling of
-the workflow's `permissions:` block (checked, honoured) and the file server's token in the query string (kept
-there by decision). Nothing is left from the 2026-11-28 refactoring and optimization sweep either (five read-only
-reviews by area, 14 proposals, none a bug): fixed between 2026-11-29 and 2026-12-01, the last four (the per-kind timer
-methods, the live buffer's stream times, `EpgEntry`'s size and an unchanged live manifest answered with a 304) on
-2026-12-01.
+Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
+in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 
 | Section | Entries |
 |---|---|
