@@ -408,6 +408,79 @@ def test_an_unstripped_elf_fails_and_a_stripped_one_passes(tmp_path):
     assert gate.elf_debug_sections(b"\x7fELF" + b"\x02\x01" + bytes(100)) == []  # no section table
 
 
+def _elf_with_needs(needs, bad_name=False):
+    """A minimal little-endian ELF64 image with a `.gnu.version_r` section recording `needs` ({library: [versions]}),
+    laid out the way a linker writes it (each entry followed by its aux records); `bad_name` points the first entry's
+    library name past the end of `.dynstr`."""
+    dynstr, at = b"\x00", {}
+    for name in list(needs) + [v for versions in needs.values() for v in versions]:
+        if name not in at:
+            at[name] = len(dynstr)
+            dynstr += name.encode() + b"\x00"
+    verneed = b""
+    for index, (library, versions) in enumerate(needs.items()):
+        size = 16 + 16 * len(versions)
+        following = size if index < len(needs) - 1 else 0
+        name = 0x7FFF if bad_name and index == 0 else at[library]
+        verneed += struct.pack("<HHIII", 1, len(versions), name, 16, following)
+        for position, version in enumerate(versions):
+            next_aux = 16 if position < len(versions) - 1 else 0
+            verneed += struct.pack("<IHHII", 0, 0, 2 + position, at[version], next_aux)
+    shstrtab = b"\x00.dynstr\x00.gnu.version_r\x00.shstrtab\x00"
+    dynstr_offset = 64
+    verneed_offset = dynstr_offset + len(dynstr)
+    shstrtab_offset = verneed_offset + len(verneed)
+    shoff = shstrtab_offset + len(shstrtab)
+    header = bytearray(64)
+    header[:4] = b"\x7fELF"
+    header[4], header[5] = 2, 1
+    struct.pack_into("<Q", header, 0x28, shoff)
+    struct.pack_into("<HHH", header, 0x3A, 64, 4, 3)
+    out = bytes(header) + dynstr + verneed + shstrtab + bytes(64)
+    out += struct.pack("<IIQQQQIIQQ", 1, 3, 0, 0, dynstr_offset, len(dynstr), 0, 0, 1, 0)
+    out += struct.pack("<IIQQQQIIQQ", 9, 0x6FFFFFFE, 0, 0, verneed_offset, len(verneed), 1, len(needs), 4, 0)
+    out += struct.pack("<IIQQQQIIQQ", 24, 3, 0, 0, shstrtab_offset, len(shstrtab), 0, 0, 1, 0)
+    return out
+
+
+_DEBIAN_NEEDS = {
+    "libcurl.so.4": ["CURL_OPENSSL_4"],
+    "libc.so.6": ["GLIBC_2.38", "GLIBC_2.34"],
+    "libstdc++.so.6": ["GLIBCXX_3.4.31"],
+}
+
+
+def test_the_version_needs_are_read_per_library():
+    assert gate.elf_version_needs(_elf_with_needs(_DEBIAN_NEEDS)) == _DEBIAN_NEEDS
+    assert gate.curl_version_needs(_elf_with_needs(_DEBIAN_NEEDS)) == ["libcurl.so.4 CURL_OPENSSL_4"]
+    assert gate.elf_version_needs(_elf([".text", ".dynsym"])) == {}  # no .gnu.version_r at all
+    assert gate.elf_version_needs(b"not an elf at all") == {}
+
+
+def test_a_linux_library_needing_a_libcurl_version_fails(tmp_path):
+    # GitHub issue #4: linked against Ubuntu's libcurl, the library needs CURL_OPENSSL_4 and LibreELEC 13 refuses it
+    bad = _zip(tmp_path / "addon-x-1.0.0-linux.zip", {"addon/lib.so": _elf_with_needs(_DEBIAN_NEEDS)})
+    assert any("libcurl.so.4 CURL_OPENSSL_4" in p and "LibreELEC" in p for p in gate.check_zip(bad, []))
+    unversioned = dict(_DEBIAN_NEEDS)
+    del unversioned["libcurl.so.4"]
+    good = _zip(tmp_path / "addon-x-1.0.1-linux.zip", {"addon/lib.so": _elf_with_needs(unversioned)})
+    assert gate.check_zip(good, []) == []
+
+
+def test_a_coreelec_library_may_need_its_own_systems_libcurl_version(tmp_path):
+    # CoreELEC 21 builds curl with --enable-versioned-symbols, and its zip is built against that very library
+    path = _zip(tmp_path / "addon-x-1.0.0-coreelec-armv7.zip", {"addon/lib.so": _elf_with_needs(_DEBIAN_NEEDS)})
+    assert gate.check_zip(path, []) == []
+
+
+def test_a_damaged_version_need_table_fails_rather_than_passes(tmp_path):
+    damaged = _elf_with_needs(_DEBIAN_NEEDS, bad_name=True)
+    with pytest.raises(ValueError, match="unreadable version needs"):
+        gate.elf_version_needs(damaged)
+    path = _zip(tmp_path / "addon-x-1.0.0-linux.zip", {"addon/lib.so": damaged})
+    assert any("unreadable version needs" in p for p in gate.check_zip(path, []))
+
+
 def test_a_damaged_elf_section_table_fails_rather_than_passes(tmp_path):
     truncated = _elf([".text"])[:-40]
     assert gate.elf_debug_sections(truncated) == ["<unreadable ELF section table>"]

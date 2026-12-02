@@ -38,9 +38,12 @@ _ALWAYS = (
 # What the two platform builds read: the addon's source and metadata, the top-level CMakeLists.txt and any CMake module
 # beside it (CMakeLists.txt puts the root on CMAKE_MODULE_PATH, so a root FindCURL.cmake would replace CMake's own) and
 # the root depends/ folder (Kodi's addon build harness reads <addon source>/depends for an addon's own dependencies;
-# none exists yet). Not tests/ or dispatcharr-plugin/: neither is part of the addon's build.
+# none exists yet), and the stand-in libcurl the Linux build links against (tools/make_curl_link_stub.py). Not tests/ or
+# dispatcharr-plugin/: neither is part of the addon's build.
 ADDON_RELEVANT = re.compile(
-    r"^(src/|depends/|pvr\.dispatcharr-unofficial/|CMakeLists\.txt$|[^/]+\.cmake$|" + _ALWAYS + ")"
+    r"^(src/|depends/|pvr\.dispatcharr-unofficial/|CMakeLists\.txt$|[^/]+\.cmake$|tools/make_curl_link_stub\.py$|"
+    + _ALWAYS
+    + ")"
 )
 
 # What glue-harness reads: the addon's source, the harness, and the Catch2 suite's CMakeLists.txt, which the job

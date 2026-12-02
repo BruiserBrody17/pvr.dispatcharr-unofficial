@@ -4253,6 +4253,23 @@ entry is retagged `linux`, which would give an x86_64 Linux Kodi 21 two entries,
 `decide()` (which ten assertions go through) and `main()` alike. `test_ci_build_needed.py`: every group built when the
 files are unknown, none for an empty diff, and a mixed diff building the addon.
 
+2026-12-02 (GitHub issue #4): the Linux release zip did not load on LibreELEC 13 (`version 'CURL_OPENSSL_4' not
+found`): `build-unix` linked against Ubuntu's libcurl, whose symbols carry Debian's version. `tools/make_curl_link_stub.py`
+builds an unversioned stand-in `libcurl.so` (soname `libcurl.so.4`) from the real library's exported functions, which
+`build-unix` links against, and `check_release_zip.py`'s `curl_version_needs` fails a `-linux.zip` whose library needs
+any libcurl version (`elf_version_needs` reads `.gnu.version_r`, the table `readelf -V` prints). Only the generic Linux
+zip: the CoreELEC zips are linked against their own system's libcurl, and CoreELEC 21's defines `CURL_OPENSSL_4`
+(the real `0.13.7` armv7 zip needs it). `test_make_curl_link_stub.py`: the `nm` parsing (versions stripped, data
+symbols and the version names themselves left out, something without `curl_easy_init` refused) and, with a C compiler,
+the mechanism on real linker output: a libcurl versioned the way Debian's is, an addon-shaped library linked against it
+(the gate reports `CURL_OPENSSL_4`) and against the stand-in (nothing to report). `test_check_release_zip.py`: needs
+read per library from an ELF built byte by byte, a `-linux.zip` failing and a `-coreelec-armv7.zip` passing with the
+same library, and a damaged table failing rather than passing. The gate fails the real `0.14.7-Piers` and
+`0.13.7-Omega` Linux zips and passes the other fourteen addon and plugin zips of those two releases. Checked by loading
+each library with the C library's dynamic loader: the `0.14.7` library fails against a libcurl that defines another version with exactly the reporter's
+message, and the library built through the harness against the stand-in loads against that one, an unversioned one and
+Ubuntu's (`LD_DEBUG=bindings`: its curl calls bind to Ubuntu's libcurl).
+
 ### `kodi_smoke_test.py`
 
 `tools/kodi_smoke_test.py` (added 2026-09-29, fixing several real,
