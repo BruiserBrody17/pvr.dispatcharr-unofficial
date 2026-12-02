@@ -21,36 +21,8 @@ confirmed. The open ones came from:
 - One from the 2026-11-29 review and live check of `Piers`'s settings re-delivery destroy fix: the half second a
   destroy waits before its abort reaches a request in flight.
 
-Nothing is left from the 2026-11-22 refactoring and optimization sweep, made on `Piers` and checked against `Omega`'s
-code (its entries all fixed and ported here by 2026-11-26, and its one lead, the file server's HTTP/1.0, closed without
-a change after a capture), from the 2026-11-14 bug-hunting sweep, made on `Piers` and checked against `Omega`'s code (sixteen of its
-seventeen findings held here, the seventeenth, a `BRANCHES.md` note, being `Piers` only; all fixed: the documentation and
-tooling findings, the MEDIUM and the design question on 2026-11-15, the other seven on 2026-11-16), from the 2026-11-10
-bug-hunting sweep, made on `Piers` and checked against `Omega`'s code (nine of its
-eleven findings held here, the other two being `Piers` only; all fixed by 2026-11-12), from the 2026-10-18 read-only audit, made on `Piers` and checked against `Omega`'s code (all 21 findings
-held here), from the 2026-10-19 live check of four audit fixes on `Piers`, from the 2026-10-23 sweep, made on `Piers`
-and checked against `Omega`'s code (all 17 findings held here, the last fixed on 2026-11-04), from the 2026-10-24 sweep (one reviewer
-over the whole project, seven findings), from the 2026-10-31 sweep, made on `Piers` and checked against `Omega`'s
-code (all 11 findings held here; nine fixed, two closed without a change, the last on 2026-11-04 by keeping a
-recording's 20 s retry budget), or from the 2026-11-21 bug-hunting sweep, made on `Piers` against Dispatcharr 0.34.1's
-source and checked against `Omega`'s code (all fourteen findings held here, all fixed: the MEDIUM, the five tooling
-findings, the three `timeshift_buffer` findings, the EDL fetch's timeout, the series-rule parser and the glue fake on
-2026-11-23, the two DVR padding findings on 2026-11-24). The CI speed sweeps of 2026-11-27 and 2026-11-28 left nothing open
-either, nor did the 2026-11-29 documentation sweep, made on `Piers` and checked against `Omega`'s docs (six read-only reviews by
-area, 68 findings, all LOW or MEDIUM, fixed the same day; of its two non-documentation items, the tooling hazard was
-fixed on 2026-11-29 and the `timeshift_buffer` manifest lock on 2026-11-30). Nothing is left from the 2026-11-28 bug and hardening sweep
-either (six read-only reviews by area against Dispatcharr 0.34.1's source, all LOW; its PVR and Kodi 22 warm-up findings
-are `Piers` only): its tooling, plugin, helper-test and failed-key findings were fixed on 2026-11-29 and 2026-11-30, and its last, the
-missing 0.34 notes, on 2026-12-01. The one item the 2026-11-30 live check
-of the bind-mount scrub fix filed (a DVR template inside `/data/db` or another Dispatcharr folder) was fixed the same
-day. Nothing is left from the 2026-11-28 security audit sweep
-either (five read-only reviews by attack surface against Dispatcharr 0.34.1's source, all LOW): its findings were
-fixed between 2026-11-29 and 2026-12-01, except two closed without a change on 2026-12-01, the forge's handling of
-the workflow's `permissions:` block (checked, honoured) and the file server's token in the query string (kept
-there by decision). Nothing is left from the 2026-11-28 refactoring and optimization sweep either (five read-only
-reviews by area, 14 proposals, none a bug): fixed between 2026-11-29 and 2026-12-01, the last four (the per-kind timer
-methods, the live buffer's stream times, `EpgEntry`'s size and an unchanged live manifest answered with a 304) on
-2026-12-01.
+Every sweep, audit and live check not named above has nothing left open (most were made on `Piers` and checked against
+this branch's code); what each one found and how it was resolved here is in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 
 | Section | Entries |
 |---|---|
