@@ -29,7 +29,7 @@ libcurl that defines another version, an unversioned one and Ubuntu's. Left on `
 loads on LibreELEC 12 at all (expected, since its libcurl should define `CURL_OPENSSL_4`; the reporter runs LibreELEC
 12.2.1 and was asked), and a play on Ubuntu or Flatpak Kodi 21 with the new build. The LibreELEC 13 load is `Piers`'s.
 
-**Closed 2026-12-03.** The reporter confirmed that the released `0.13.7` loads and plays on LibreELEC 12.2.1, consistent with LibreELEC 12's libcurl defining `CURL_OPENSSL_4`, and the same fix's `Piers` build loaded and played on a LibreELEC 13 pre-release (LibreELEC 12.95.1, Kodi 22.0-RC2; `Piers`'s entry). Not done: a play of the new `Omega` build on Kodi 21; its link is the `Piers` one against Kodi 21's tree, and its CI run's release gate confirmed it needs no libcurl version. Reaches users with the next `Omega` release.
+**Closed 2026-12-03.** The reporter confirmed that the released `0.13.7` loads and plays on LibreELEC 12.2.1, consistent with LibreELEC 12's libcurl defining `CURL_OPENSSL_4`, and the same fix's `Piers` build loaded and played on a LibreELEC 13 pre-release (LibreELEC 12.95.1, Kodi 22.0-RC2; `Piers`'s entry). **Played live 2026-12-03:** the new `Omega` build (the fix's own CI run, passed through the release gate) loaded on the lab's Flatpak Kodi 21.3 (the Linux test VM, Server-side mode) and played a live channel for 70 s with no add-on error or warning, its unversioned curl references bound to the Flatpak runtime's libcurl, which defines `CURL_OPENSSL_4`. Reaches users with the next `Omega` release.
 
 #### An unchanged live manifest is still sent in full
 
