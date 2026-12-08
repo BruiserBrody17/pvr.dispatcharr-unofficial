@@ -51,11 +51,14 @@ code stays manual/live-tested.
   CI runs it as `unit-tests`, `unit-tests-32bit` (built with `-m32`, under UBSan), `unit-tests-sanitized` (ASan/UBSan) and `unit-tests-tsan`. `tests/glue/` compiles the real
   `DispatcharrClient.cpp`/`PVRDispatcharr.cpp` against Kodi's dev-kit headers, a stub Kodi runtime and a fake Dispatcharr
   (CI's `glue-harness`; run it by hand after touching the stream, auth or shared-curl paths, see its README).
-  `WebSocketClient` has tests against a local server.
+  `WebSocketClient` has tests against a local server. Run: `cmake -S tests -B build-tests && cmake --build build-tests -j
+  && ctest --test-dir build-tests --output-on-failure` (needs libcurl's dev headers); one case or tag:
+  `build-tests/pvr_dispatcharr_tests "<test name or [tag]>"`.
 - **Python** (pytest, CI's `unit-tests-python`): `dispatcharr-plugin/{recording_edl,timeshift_buffer}/tests/` (the plugins'
   pure logic and their action dispatch with Redis/Django monkeypatched) and `tools/tests/` (the release gate, the zip
   tools, the doc-citation checker, the smoke harness's pure helpers, the CI path filter and cross-file consistency checks
-  such as version sync, settings ids, dependency pins and the time zone table).
+  such as version sync, settings ids, dependency pins and the time zone table). Run: `pytest` from the repo root (covers
+  both; dependencies in `dispatcharr-plugin/requirements-dev.txt`), or `pytest <file>` for one file.
 - **Not tested, on purpose:** a real Dispatcharr, a real Kodi, a real Redis/Django and real ffmpeg. Forcing a unit test that
   mocks around those would test the mock; they are verified live (`docs/MANUAL_TESTING.md`).
 - **Where the detail is:** [docs/TEST_COVERAGE.md](docs/TEST_COVERAGE.md) has the module-by-module account (what each
@@ -67,14 +70,9 @@ code stays manual/live-tested.
 `.github/workflows/build.yml` also compiles
 Windows and Linux (macOS is built by hand, see `docs/BUILDING.md`) and packages the two plugins -- it does not build or
 test the CoreELEC package, and runs no addon against a real Dispatcharr or Kodi
-(its `glue-harness` job drives the real client code against a fake Dispatcharr).
-The compile-and-package jobs and the four C++ unit-test jobs run only when something they read changed
-(`tools/ci_build_needed.py`, tested; one answer each for `build-unix`/`build-windows`, `glue-harness`,
-`package-dispatcharr-plugins` and the C++ unit jobs; a tag, a manual run or anything unclear builds everything); lint
-and `unit-tests-python` run on every push, since its cross-file checks catch a docs-only commit that was not. A branch
-push of a commit whose pull-request run passed (a fast-forwarded port) skips the gated jobs (lint and `unit-tests-python`
-still run), and a newer push to a pull
-request cancels its older run.
+(its `glue-harness` job drives the real client code against a fake Dispatcharr). Most jobs run only when something they
+read changed (`tools/ci_build_needed.py`); `lint` and `unit-tests-python` run on every push. `docs/BUILDING.md`, "Which
+CI jobs run", has the rest.
 
 ## Conventions specific to this repo
 

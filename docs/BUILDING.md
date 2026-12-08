@@ -16,6 +16,15 @@ deliberately not part of that automation; see its own note in the
 "Linux / macOS (x86_64)" section below for why, and how to build/release
 it by hand instead.
 
+## Which CI jobs run
+
+The compile-and-package jobs and the four C++ unit-test jobs run only when something they read changed
+(`tools/ci_build_needed.py`, tested; one answer each for `build-unix`/`build-windows`, `glue-harness`,
+`package-dispatcharr-plugins` and the C++ unit jobs; a tag, a manual run or anything unclear builds everything). `lint`
+and `unit-tests-python` run on every push, since the latter's cross-file checks catch a docs-only commit that was not.
+A branch push of a commit whose pull-request run passed (a fast-forwarded port) skips the gated jobs (`lint` and
+`unit-tests-python` still run), and a newer push to a pull request cancels its older run.
+
 ## Linux / macOS (x86_64)
 
 1. Clone a Kodi source tree matching your target Kodi major version (e.g.
