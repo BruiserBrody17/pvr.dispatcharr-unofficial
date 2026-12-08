@@ -97,7 +97,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`c59e7eb`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`f9a82aa`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -350,6 +350,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `84335ec`, `df7fb49` | `2997826` (`git cherry-pick -x` of `df7fb49`, which carries `84335ec`'s entry; `CHANGELOG.md` and `OPEN_ITEMS.md` by hand with `Omega`'s own wording and counts; fast-forwarded) | The Linux build linked against an unversioned stand-in libcurl, and the release gate's check for a libcurl symbol version (GitHub issue #4). On `Omega` the gate exempts the CoreELEC armv7 zip, which needs CoreELEC 21's own `CURL_OPENSSL_4`. |
 | `4f575c7` | `a2ec0ae` (by hand: each branch closes its own entry with its own wording and counts) | The Linux libcurl symbol version item closed into `CLOSED_ITEMS.md` (GitHub issue #4: the reporter's LibreELEC 13 pre-release load of the `Piers` build; on `Omega`, the released `0.13.7` on LibreELEC 12). |
 | `c59e7eb` | `b230ca0` (by hand: each branch records its own Kodi version's play) | The libcurl item's closed entry gains the live play of each branch's new Linux build on the lab's Flatpak Kodi (22.0-RC2 on `Piers`, 21.3 on `Omega`). |
+| `f9a82aa` | `1764daf` (`git cherry-pick -x`; `docs/BUILDING.md` by hand: `Omega`'s has no "Which Kodi" section beside the new one; committed straight to `Omega`, docs only) | `CLAUDE.md` gives the test commands, and the CI job gating moves to `docs/BUILDING.md`. |
 
 ## Dependencies that differ by Kodi release
 
