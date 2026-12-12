@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**11 open, 528 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**27 open, 528 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -20,6 +20,9 @@ confirmed. The open ones came from:
   giving two overlapping recordings of one programme the same file.
 - One from the 2026-11-29 review and live check of the settings re-delivery's destroy fix: the half second a destroy
   waits before its abort reaches a request in flight.
+- Sixteen from the 2026-12-12 bug, security and hardening sweep (six read-only reviews by area against Dispatcharr
+  0.34.1's source, each finding checked against the code): fourteen with a known fix, one in `tools/` and one on the
+  glue harness's fidelity.
 
 Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
 in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
@@ -27,13 +30,13 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 1 |
-| Open: Fix known, not yet done | 0 |
+| Open: Fix known, not yet done | 14 |
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 0 |
-| Open: Release, CI and manual testing | 1 |
+| Open: Release, CI and manual testing | 2 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 3 |
-| Open: Tooling (tools/) | 0 |
+| Open: Tooling (tools/) | 1 |
 | Open: Refactoring and optimization | 0 |
 | Closed (in CLOSED_ITEMS.md): Fixed | 469 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
@@ -91,7 +94,174 @@ own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparin
 
 ### Fix known, not yet done
 
-None open.
+#### A Redis failure at a timeshift restart's adoption write leaves the new ffmpeg running untracked
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; bug; unit-testable (`_RestartRig`).**
+The same class as the 2026-11-28 sweep's start-path entry (`CLOSED_ITEMS.md`), fixed then for the start only. In
+`timeshift_buffer`'s `_restart_ffmpeg_locked()`, the `still_held()` check is wrapped so a Redis error stops the new
+ffmpeg, but the adopt write after it (`_update_buffer_state(channel_uuid, adopt)`) is not. A stream-switch or
+without-audio-map restart that has spawned its new ffmpeg (and, after a switch, killed the old one) and then meets a
+Redis error on that write leaves the new ffmpeg running while the state still names the old pid and keeps
+`restarting_since`; the callers swallow the exception. Reproduced with a pytest scenario on a scratch copy (stopped: the
+old pid; alive: the new one). From reading plus one real ffmpeg 6.1.1 run: after the 30 s marker the buffer answers
+`ended`, nothing reaps the stray by its owner file, and a stray that outlives its directory's removal keeps writing
+segments (filling the disk) and holds a provider connection until Dispatcharr restarts. Fix: wrap the adopt write as
+`still_held()` is (`_stop_ffmpeg(new)`, `kill_old()` if frozen, `give_up()`, re-raise); optionally reap by owner file
+before the "dead"/"stale_config" paths move the directory aside.
+
+#### A live playlist that vanishes between its stat() and its read escapes the manifest build as a raw OSError
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; bug; unit-testable.**
+`timeshift_buffer`'s manifest build turns a missing playlist found by its `is_file()`/`stat()` checks into the "live
+playlist not found" RuntimeError, but `_listed_segments()`'s `read_text()` a moment later does not. A teardown that
+moves the channel directory aside between the two gives an error-level "manifest build failed" traceback and a non-fatal
+answer whose message is the errno text, including the server's storage path, to the action caller or the manifest
+route's token holder; the next poll gets the normal fatal answer. A 60 s local stress run hit it 283 times in 68,080
+answers; also a deterministic pytest scenario. Fix: catch OSError around `_listed_segments()` in the rebuild branch and
+raise the same RuntimeError.
+
+#### The timeshift file server's access log passes the request line's control bytes to the logger
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; hardening; unit-testable.** The
+handler's `log_message()` override formats the line itself (to redact the token with `_redact_token_query_param()`) and
+never calls the base class, so it loses the control-character escaping the standard library's `http.server` applies
+there. ESC, BEL, BS, NUL, DEL and the C1 range in a request path reach the plugin logger before any token check (CR/LF
+cannot). DEBUG level only, which Dispatcharr's compose files do not enable by default. Confirmed with a local raw-socket
+request. Fix: escape `[\x00-\x1f\x7f-\x9f]` before logging.
+
+#### Every timeshift file server answer names the server's Python version
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; hardening; unit-testable.** The handler
+sets `server_version` but leaves `sys_version` at the standard library's default, so every response, a 403 or 404 to a
+client without the token included, carries `Server: TimeshiftBufferHTTP/0.1 Python/<version>` (captured on a
+manifest-route 304 in a local fuzz run). Fix: `sys_version = ""` on the handler.
+
+#### The timeshift manifest cache holds 16 channels while max_concurrent_buffers allows 64
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; hardening (load); unit-testable.**
+`timeshift_buffer`'s `_MANIFEST_CACHE_MAX_ENTRIES` is 16 and its comment says that is "well above max_concurrent_buffers
+(default 4), so a busy server never evicts a buffer that is in use", which holds only near the default: the setting goes
+up to `_MAX_CONCURRENT_BUFFERS` (64). With 17 or more buffers watched at once, the manifest route's polls evict each
+other's entries and every poll is a cold rebuild. Measured locally on tmpfs with 1,800 segments per channel: 16 buffers
+4 `stat()` calls and 0.08 ms per poll, 17 buffers 1,803 calls and about 29 ms; the answers stay correct. Fix: size the
+bound from the setting's ceiling (or the live setting) and correct the comment.
+
+#### recording_edl's scrub does not know Postgres's upgrade backup folder as one of Dispatcharr's own
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; hardening (the 2026-12-01 own-folders
+fix is incomplete); unit-testable.** On a major-version upgrade, Dispatcharr 0.34.1's `docker/init/02-postgres.sh` moves
+the old data directory to `${POSTGRES_DIR}_backup_${CURRENT_VERSION}_<epoch>` beside `/data/db` and leaves it there.
+`_DISPATCHARR_OWN_FOLDERS` matches exact names only, so a DVR path template pointed into that folder is scanned and the
+empty-directory sweep removes its empty `pg_*` folders. Reproduced locally: `/data/db/...` refused,
+`/data/db_backup_16_<epoch>/...` had `pg_notify`, `pg_replslot` and `pg_tblspc` removed with no error. Fix: also refuse
+a sibling of the recordings root named `db_backup_*`, by name in `_dispatcharr_folder_reason()` and by identity in
+`_dispatcharr_folder_identities()`.
+
+#### recording_edl refuses every default scan root when /data/recordings is itself a symbolic link, and its advice breaks playback
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; bug and docs; unit-testable (`tmp_path`
+symlink).** On an install where `/data/recordings` is a link (to a NAS mount, say), every scan root from the default
+relative templates is `/data/recordings/<X>`, whose real path differs, so `_real_scan_root()` refuses each one as
+"reached through a symbolic link ... point the DVR path template at the real folder" and the scrub removes nothing.
+Dispatcharr 0.34.1 itself supports that layout (`_resolve_recording_storage_path()` resolves the file and the root). The
+advice is wrong there: an absolute template at the real folder gives new recordings a path that does not start with
+`/data`, which Dispatcharr then neither plays nor deletes (`resolve_safe_local_data_path()`; `RECORDING_EDL.md`,
+"Upstream limitations"). The recording_edl README repeats the advice. Not the documented trade-off about links inside
+the library: the root's own link sits outside what a library writer can replace. A Docker volume or bind mount at
+`/data/recordings` is unaffected. Reproduced locally. Fix: accept a link in the `_RECORDINGS_ROOT` prefix only (map a
+root under it to `realpath(_RECORDINGS_ROOT)/<rest>` and require that to be link-free); at minimum stop advising an
+absolute template in the error and the README.
+
+#### A 401 answer to the settings read loses the too-deep guard, and the truncated dvr_settings is written back
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; bug (a gap in the 2026-11-30
+parse-bound fix); glue-testable.** `Request()`'s 401 retry calls itself again without passing `droppedTooDeepOut`. When
+`GET /api/core/settings/` is answered 401, re-authenticates and the retried answer nests deeper than the parse bound,
+the inner call logs its warning but the flag never reaches `GetReusableAnswer()`, so the memoized answer says nothing
+was dropped and the padding push (`SetDvrOffsetMinutesLocked()`) PATCHes the cut-down value back. Dispatcharr's settings
+PATCH replaces the whole value, so the dropped part of `dvr_settings` is lost on the server. Reproduced in a scratch
+glue scenario: 100 levels deep with no 401 refused the write; the same with one 401 sent one PATCH and the stored row
+was cut at the bound. Needs a hostile or broken server or proxy (0.34.1 does not produce such an answer). Fix: pass
+`droppedTooDeepOut` through the recursive call.
+
+#### A refused key on the keep-alive or probe HEAD counts as a recovery attempt, and a resume can end the recording's stream
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; bug (a side effect of the 2026-11-29
+failed-key limit fix); the cooldown is unit-testable, the end to end is glue.** `RefusedApiKeyCooldown::NoteRefused()`
+stamps `m_lastRecoveryAt` ("the refusal's own recovery attempt counts as the first"), but `ProbeSegmentByteSize()` and
+`MaybeSendInProgressHlsKeepAlive()` call `NoteApiKeyRefused()` with no recovery of their own. A paused viewer of an
+in-progress recording sends the keep-alive HEAD more often than the playlist fetch, so after the account's key is
+regenerated the HEAD can be the first refusal: the key is withheld, the first lookup is deferred 5 s, every request in
+between goes out keyless and gets 0.34.1's 403, which is classed permanent, and a resume inside about 2 s reaches 5
+failures over 3 s and ends the stream with "This recording can't be read from Dispatcharr any more" although the new key
+was there to read. Reproduced in a scratch glue scenario (ended at 3,007 ms, 0 key lookups; without the poll first, 213
+good reads and the new key). `tests/test_api_key_refusal.cpp`, "The refusal's own recovery attempt was the first
+lookup", pins the wrong assumption for these callers. Fix: let the no-recovery callers start the cooldown without
+stamping the recovery time, or have them call `RecoverFromRefusedApiKey()`. Possibly simpler for this entry and the
+next: 0.34.1's recording endpoints also accept the bearer token (`RECORDING_PLAYBACK_AUTHENTICATORS`), so a withheld key
+could be replaced by it rather than by nothing (from the source, not live-checked).
+
+#### A reactivated account whose key is unchanged stays withheld for the whole 60 s cooldown
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; docs or incomplete fix (the 2026-11-29
+failed-key limit's follow-up 1); the decision is unit-testable.** `kWithheldApiKeyRecoveryInterval`'s comment in
+`ApiKeyRefusal.h`, the test's comment and `CLOSED_ITEMS.md`'s failed-key entry say a key regenerated or an account
+reactivated is picked up within seconds. Only a regenerated (different) key is: `ShouldRetryWithRecoveredApiKey()`
+retries only a key other than the held one, so when the same key is accepted again (reactivation, a restore) every 5 s
+lookup returns it unchanged and opens fail with "Dispatcharr refused access to this recording" until 60 s after the
+refusal. Reproduced in a scratch glue scenario (key accepted again 2 s after the refusal, recording opened 60.1 s after
+it, 12 lookups). Fix: correct the wording to "regenerated", or allow one paced retry with the unchanged key after a
+successful lookup.
+
+#### A failed first fetch of the recurring rules is answered to Kodi as no recurring rules
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; bug (wrong answer to Kodi); the
+decision is unit-testable once extracted, the end to end is glue.** `EnsureTimerRulesLoaded()` commits the series rules
+and their timestamp even when the recurring-rules GET failed, and `GetTimersAmount()`/`GetTimers()` gate only on
+`m_recordingsEverLoaded` and `m_seriesRulesEverLoaded`. That narrowing was deliberate (2026-09-27: a view-only account
+always gets a 403 on recurring rules), but on an account that can read them a transient failure (5xx, 429, a timeout) on
+the instance's first load leaves `m_cachedRecurringRules` empty, and Kodi lists no recurring rule, so none can be
+edited, disabled or deleted from Kodi, until its next timer update: the recording refresh cycle (5 min by default) or a
+realtime event. Only the first load: once loaded, a failed fetch keeps the old cache. Reproduced in a scratch glue
+scenario with a fake answering the recurring-rules list 503 (3 timers listed, rule missing; listed after recovery). Fix:
+tell a permanent refusal (403, or `m_dvrManageAllowed` false: today's behaviour) from a transient failure, and for the
+latter while the recurring rules have never loaded leave the timestamp unstamped and schedule a short delayed
+`InvalidateAndTriggerTimerUpdate()`, or answer `PVR_ERROR_SERVER_ERROR` until one load succeeds.
+
+#### A realtime WebSocket message is still parsed with no value or depth bound
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; hardening (the 2026-11-30 parse-bound
+fix covered REST answers only); unit-testable.** `ClassifyRealtimeUpdateMessage()` parses each message with
+`ParseJsonOrDiscarded()`, a plain `json::parse`; the only bound is the WebSocket client's `kMaxFramePayload`, 10 MiB. A
+server, or an on-path attacker on a plain `ws://` connection, sending a 10 MiB `[{},{},...]` makes each message build
+about 33 times its size. Measured locally: peak RSS 18 to 343 MiB and about 0.5 s per message; the same body through
+`ParseJsonResponseBody()` with a value cap is refused. Fix: parse realtime messages through `ParseJsonResponseBody()`
+with a small value cap (real messages are a few hundred bytes), and/or lower `kMaxFramePayload` to about 1 MiB.
+
+#### The live manifest's running byte total can overflow after a handful of hostile answers
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; hardening (a 2026-11-28 security sweep
+note filed as "theoretical", more reachable than that); unit-testable.** `AppendSegmentOffsets()` adds each segment's
+size to an `int64_t` total with no check, and the 1 TiB per-segment clamp in `LiveManifestParser.cpp` that exists to
+prevent the overflow only raises the count needed to 2^23 segments. The response ceilings allow about 1.9 million
+segments per answer and the total survives the roll-off prune, so five consecutive hostile answers overflow it (about
+ten on 32-bit, from the halved ceilings, by arithmetic). Reproduced locally under UBSan with bodies that each pass
+`ParseJsonResponseBody()`'s default ceilings: signed integer overflow in `SegmentAppendOffsets.h` on the fifth. Effect:
+undefined behaviour; with wrapping, negative offsets and a stream that stops being read, which the same server could
+cause anyway. Fix: refuse or saturate when the total would pass `INT64_MAX` and drop the entry in the merge, or lower
+the per-segment clamp to a few GiB.
+
+#### Five pure-logic behaviours the Catch2 suite implies but does not pin
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; test gaps; unit-testable.** Mutation
+testing (80 hand-written mutants, whole suite) left these survivors: (1) `XmlTvParser.cpp`'s icon scheme check changed
+to "contains `http://`" passes, since no refused row contains `http://` (add `smb://example.invalid/http://x` and a
+leading-space `http://` row); (2) removing `UnicodeText.cpp`'s UTF-16 surrogate check passes, since
+`FoldCaseForDatabaseMatch()` gives the same bytes either way (pin it through `DecodeUtf8At()`); (3)
+`CurlCallbacks.cpp`'s `IsUsableEntityTag()` accepting DEL passes (no ETag row has one); (4) counting object keys inside
+a dropped subtree in `JsonResponse.cpp` passes (the test's dropped part has no keys); (5) dropping `+ term.size() / 16`
+from `SeriesRuleTextMatch.cpp`'s candidate cost passes (no long-term row). The 2026-11-28 sweep's four survivors are all
+killed now.
 
 ### Architectural / concurrency
 
@@ -117,6 +287,18 @@ latency is shown to matter, for example on a slow box where Kodi's exit is alrea
 None open.
 
 ### Release, CI and manual testing
+
+#### The glue harness's fake Dispatcharr is more lenient than 0.34.1 in three places
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; test fidelity; glue harness only.** No
+live bug is hidden today, but each lets a regression stay green in `glue-harness`: (1) a recording Range at or past the
+end gets 416 from the fake, where 0.34.1's recording view clamps only the end and answers 206 with a backwards
+`Content-Range` (the addon reaches EOF before asking, in `ReadRecordingStreamImpl()`); (2) the fake answers
+`/api/accounts/api-keys/` and the plugin `run/` paths without checking credentials, where 0.34.1 requires an
+authenticated user (admin for `run/`), so a dropped Authorization header there would pass; (3) with `route_etag=1` the
+fake puts an ETag on error answers, which the real plugin never does. From the sources on both sides, not a repro. Fix:
+mirror the real shapes in `fake_dispatcharr.py` (206, a 401 without a credential, no ETag on errors), or note the
+divergences in `tests/glue/README.md`.
 
 #### Kodi 22 (`Piers`): the pinned Kodi commit, checks still missing, and the pre-release mark
 
@@ -274,7 +456,14 @@ only: `Piers`'s CoreELEC build is `aarch64`. `tools/tests/test_build_kodi_repo.p
 
 ### Tooling (tools/)
 
-None open.
+#### kodi_screenshot.py still takes the Kodi webserver password on the command line
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; hardening; unit-testable
+(`tools/tests/`).** `kodi_smoke_test.py` refuses `--password` (a command line is visible to every user of the machine)
+and reads `KODI_JSONRPC_PASSWORD` or prompts, but `tools/kodi_screenshot.py` imports the same `JsonRpcClient` and kept
+`--password`, so the password lands in `ps` and shell history; it also has no `--https`, so the Basic credentials always
+go in clear. Fix: reuse `_resolve_password("KODI_JSONRPC_PASSWORD", ...)`, refuse `--password` the same way, and pass
+`https=`.
 
 ### Refactoring and optimization
 
