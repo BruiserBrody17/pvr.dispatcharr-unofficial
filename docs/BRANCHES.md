@@ -351,6 +351,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `4f575c7` | `a2ec0ae` (by hand: each branch closes its own entry with its own wording and counts) | The Linux libcurl symbol version item closed into `CLOSED_ITEMS.md` (GitHub issue #4: the reporter's LibreELEC 13 pre-release load of the `Piers` build; on `Omega`, the released `0.13.7` on LibreELEC 12). |
 | `c59e7eb` | `b230ca0` (by hand: each branch records its own Kodi version's play) | The libcurl item's closed entry gains the live play of each branch's new Linux build on the lab's Flatpak Kodi (22.0-RC2 on `Piers`, 21.3 on `Omega`). |
 | `f9a82aa` | `1764daf` (`git cherry-pick -x`; `docs/BUILDING.md` by hand: `Omega`'s has no "Which Kodi" section beside the new one; committed straight to `Omega`, docs only) | `CLAUDE.md` gives the test commands, and the CI job gating moves to `docs/BUILDING.md`. |
+| `74ce473` | `190696b` (by hand, the same entries applied with `Omega`'s own counts and its recording read's name, `ReadRecordingStream()`; all sixteen apply, the code they cite being the same on both branches) | The 2026-12-12 bug, security and hardening sweep filed |
 
 ## Dependencies that differ by Kodi release
 
