@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**27 open, 516 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**29 open, 516 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -20,9 +20,9 @@ confirmed. The open ones came from:
   giving two overlapping recordings of one programme the same file.
 - One from the 2026-11-29 review and live check of `Piers`'s settings re-delivery destroy fix: the half second a
   destroy waits before its abort reaches a request in flight.
-- Sixteen from the 2026-12-12 bug, security and hardening sweep (six read-only reviews by area on `Piers` against
-  Dispatcharr 0.34.1's source, each finding checked against this branch's code too): fourteen with a known fix, one in
-  `tools/` and one on the glue harness's fidelity.
+- Eighteen from the 2026-12-12 bug, security and hardening sweep (six read-only reviews by area on `Piers` against
+  Dispatcharr 0.34.1's source, each finding checked against this branch's code too): fourteen with a known fix, two in
+  `tools/` and two on testing (the glue harness's fidelity, the plugins' Python version).
 
 Every sweep, audit and live check not named above has nothing left open (most were made on `Piers` and checked against
 this branch's code); what each one found and how it was resolved here is in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
@@ -33,10 +33,10 @@ this branch's code); what each one found and how it was resolved here is in [CLO
 | Open: Fix known, not yet done | 14 |
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 0 |
-| Open: Release, CI and manual testing | 1 |
+| Open: Release, CI and manual testing | 2 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 3 |
-| Open: Tooling (tools/) | 1 |
+| Open: Tooling (tools/) | 2 |
 | Open: Refactoring and optimization | 0 |
 | Closed (in CLOSED_ITEMS.md): Fixed | 458 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 48 |
@@ -316,6 +316,17 @@ fake puts an ETag on error answers, which the real plugin never does. From the s
 mirror the real shapes in `fake_dispatcharr.py` (206, a 401 without a credential, no ETag on errors), or note the
 divergences in `tests/glue/README.md`.
 
+#### The plugin tests run on the CI runner's Python, not on the Python 3.13 Dispatcharr 0.34.1 runs plugins on
+
+**Opened 2026-12-13, from a note of the 2026-12-12 bug, security and hardening sweep; LOW; testing gap.** Dispatcharr
+0.34.1's image installs Python 3.13 (`docker/DispatcharrBase`) and runs both plugins on it, but `unit-tests-python` uses
+whatever `python3` `ubuntu-latest` ships (3.12 today) and pins no version, and the local test runs are on 3.12 as well;
+`ruff.toml` targets `py311`. Nothing different was found by reading the calls the plugins lean on (`rglob`, `rmtree`,
+`realpath`, `http.server`), so no bug is known; the gap is that a 3.13 change in the standard library (`http.server`'s
+request handling, `shutil`, `pathlib`) would not show in CI. Fix: run the plugin tests on 3.13 too, with
+`actions/setup-python` pinned by SHA like the other actions (a matrix of the runner's Python and 3.13, or 3.13 only),
+and move `ruff.toml`'s target if 3.13 becomes the floor.
+
 ### Upstream (Dispatcharr) or documentation accuracy
 
 #### Kodi: the GUI can deadlock right after a PVR client restart
@@ -457,6 +468,17 @@ and reads `KODI_JSONRPC_PASSWORD` or prompts, but `tools/kodi_screenshot.py` imp
 `--password`, so the password lands in `ps` and shell history; it also has no `--https`, so the Basic credentials always
 go in clear. Fix: reuse `_resolve_password("KODI_JSONRPC_PASSWORD", ...)`, refuse `--password` the same way, and pass
 `https=`.
+
+#### The release gate accepts zip entry names that Windows reads as another entry's file
+
+**Opened 2026-12-13, from a note of the 2026-12-12 bug, security and hardening sweep; LOW; hardening; unit-testable
+(`tools/tests/test_check_release_zip.py`).** `check_release_zip.py` refuses absolute, climbing, drive-letter and
+backslash names and repeated or case-colliding ones, but a probe zip holding `a/addon.xml` beside `a/addon.xml::$DATA`,
+`a/addon.xml.` or `a/addon.xml ` passes, as does a reserved device name such as `a/AUX`. On NTFS the first three are the
+same file as `a/addon.xml` (a stream suffix, a trailing dot or space is dropped), the same class as the repeated-name
+check. Needs a hostile zip, which only the release's own build produces; whether Kodi's Windows extraction honours those
+names was not tested. Fix: refuse a `:` anywhere, a path component ending in `.` or a space, and the reserved device
+names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, with or without an extension).
 
 ### Refactoring and optimization
 
