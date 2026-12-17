@@ -355,6 +355,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `95fcbee` | `43356af` (by hand, the same two entries with `Omega`'s own counts; both apply, the plugins and `tools/` being the same files on both branches) | Two notes from the 2026-12-12 sweep filed: the plugins' Python version in CI, the release gate's Windows-alias entry names |
 | `36d3d6c` | `024ea8f` (by hand, the same entries applied with `Omega`'s own counts, its two zip-evidence lines naming `Piers`'s 0.14.7 zips; all fifteen apply, the code they cite being the same on both branches) | The 2026-12-17 security sweep filed |
 | `7b70925` | `58cdd02` (by hand, the same script with `Omega`'s own counts; all apply, the plugin, the two log sites and `.gitignore` being the same on both branches) | The 2026-12-17 sweep's notes filed: `.gitignore` gaps, three notes folded into two entries |
+| `e30d1d6` | `66f97b6` (by hand, the same script with `Omega`'s own counts and wording; all fifteen apply, the code each cites being the same on both branches) | The 2026-12-17 performance sweep filed: fifteen proposals under Refactoring and optimization |
 
 ## Dependencies that differ by Kodi release
 
