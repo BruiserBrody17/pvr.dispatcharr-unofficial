@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**44 open, 528 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**45 open, 528 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -23,9 +23,9 @@ confirmed. The open ones came from:
 - Eighteen from the 2026-12-12 bug, security and hardening sweep (six read-only reviews by area against Dispatcharr
   0.34.1's source, each finding checked against the code): fourteen with a known fix, two in `tools/` and two on testing
   (the glue harness's fidelity, the plugins' Python version).
-- Fifteen from the 2026-12-17 security sweep (five read-only reviews by attack surface against Dispatcharr
-  0.34.1's source, each finding checked against the code): ten with a known fix, three in `tools/` and two on
-  the build and CI (the addon's hardening flags, the Windows runner's guard).
+- Sixteen from the 2026-12-17 security sweep (five read-only reviews by attack surface against Dispatcharr 0.34.1's
+  source, each finding checked against the code): ten with a known fix, three in `tools/` and two on the build and CI
+  (the addon's hardening flags, the Windows runner's guard), and one sweep note (`.gitignore`).
 
 Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
 in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
@@ -36,7 +36,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Open: Fix known, not yet done | 24 |
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 0 |
-| Open: Release, CI and manual testing | 5 |
+| Open: Release, CI and manual testing | 6 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
@@ -312,7 +312,11 @@ inside the timeshift storage path (a share mapping to Dispatcharr's uid or root,
 which this turns into reach over any file Dispatcharr's uid can write or read. Fix: open these through a descriptor of
 the channel directory with `O_NOFOLLOW`, as `recording_edl` does; create the temp files with
 `O_CREAT|O_EXCL|O_NOFOLLOW`; trim with `ftruncate()` after an `fstat()` regular-file check; bound the dead-buffer log
-read to a tail.
+read to a tail. Two more points for the same attacker, from the same review: `_stop_ffmpeg()` signals the process group
+of whatever pid and start ticks `ffmpeg.owner.json` names without checking that the process is an ffmpeg (no exploit
+seen, since a victim's start ticks are not learnable without `/proc`; a process-name check closes it), and segments and
+playlists are created under the process umask, so anyone who can read the storage share reads a buffer without its token
+(a sentence in the plugin's README for shared storage).
 
 #### recording_edl's get_edl bounds the file it reads but not the entries it returns
 
@@ -375,7 +379,11 @@ with a newline is refused by libcurl and then writes a forged line into kodi.log
 sent, and `x?token=...&y=` puts a chosen token first. The host and port stay fixed. Reproduced against the real parser
 and URL builder (not run end to end in the glue harness). Attacker: on-path on the file server's plain-HTTP leg, which
 the manifest comes over since `timeshift_buffer` 0.8.19 (that position already sees the token), or a buggy plugin. Fix:
-drop an entry whose filename fails `IsValidManifestRouteName()`'s character set (real names are `seg_<digits>.ts`).
+drop an entry whose filename fails `IsValidManifestRouteName()`'s character set (real names are `seg_<digits>.ts`). The
+same unescaped server text reaches kodi.log at two more sites, from the same review:
+`RefreshInProgressRecordingManifest()`'s warning for a segment it cannot size (the in-progress playlist's segment URL,
+at warning level) and `GetRecordingEdl()`'s no-EDL debug line (`comskip.status`, which whoever can write the recording's
+custom properties sets); escape control characters there too.
 
 #### Guide channel ids that collide in the C++ string hash make the XMLTV parse quadratic
 
@@ -501,6 +509,15 @@ checked; reasoning from the trigger's semantics). Fix: record the real control i
 the closed entry (outside runs need approval; a pull request touching `.github/` is never approved to run before
 review); optionally give the release runners a label only push and tag jobs use.
 
+#### .gitignore does not cover what the documented build and release recipes create in the working tree
+
+**Opened 2026-12-17, from a note of the 2026-12-17 security sweep; LOW; hardening (repository hygiene).** `.gitignore`
+covers the build outputs (`build/`, `build-tests/`, `build-glue/`, `dist/`, the libraries) but not `kodi-source/` (the
+glue harness's dev-kit checkout, as CI makes it), `site/` (the gh-pages clone in `docs/BUILDING.md`'s repository steps),
+`install/` and `prebuilt-downloads/` (`docs/BUILDING.md`'s build steps), `tsan.out` (the `unit-tests-tsan` job's log),
+release zips (`*.zip`) or the export and gate directories a release run unpacks (checked with `git check-ignore`). A
+`git add -A` run in the wrong place would stage them; the maintainer's local hooks are the only backstop, and an outside
+contributor has none. Fix: add those paths (anchored to the repository root) and `*.zip`.
 
 ### Upstream (Dispatcharr) or documentation accuracy
 
