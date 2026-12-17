@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**29 open, 516 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**44 open, 516 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -23,6 +23,9 @@ confirmed. The open ones came from:
 - Eighteen from the 2026-12-12 bug, security and hardening sweep (six read-only reviews by area on `Piers` against
   Dispatcharr 0.34.1's source, each finding checked against this branch's code too): fourteen with a known fix, two in
   `tools/` and two on testing (the glue harness's fidelity, the plugins' Python version).
+- Fifteen from the 2026-12-17 security sweep (five read-only reviews by attack surface on `Piers` against
+  Dispatcharr 0.34.1's source, each finding checked against this branch's code too): ten with a known fix, three
+  in `tools/` and two on the build and CI (the addon's hardening flags, the Windows runner's guard).
 
 Every sweep, audit and live check not named above has nothing left open (most were made on `Piers` and checked against
 this branch's code); what each one found and how it was resolved here is in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
@@ -30,13 +33,13 @@ this branch's code); what each one found and how it was resolved here is in [CLO
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 2 |
-| Open: Fix known, not yet done | 14 |
+| Open: Fix known, not yet done | 24 |
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 0 |
-| Open: Release, CI and manual testing | 2 |
+| Open: Release, CI and manual testing | 4 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 3 |
-| Open: Tooling (tools/) | 2 |
+| Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 0 |
 | Closed (in CLOSED_ITEMS.md): Fixed | 458 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 48 |
@@ -278,6 +281,147 @@ a dropped subtree in `JsonResponse.cpp` passes (the test's dropped part has no k
 from `SeriesRuleTextMatch.cpp`'s candidate cost passes (no long-term row). The 2026-11-28 sweep's four survivors are all
 killed now.
 
+#### An unauthenticated timeshift file-server request can cost half a second of CPU before its token is checked
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; security (denial of service); unit-testable
+(`_resolve_url_path()` is pure).** The 2026-11-28 security sweep's note on the file server's pre-auth work called it
+bounded; it was measured on short paths only. `_resolve_url_path()` refuses only fewer than two segments and `..`, then
+resolves the path and tests `storage_root not in candidate.parents`, which is quadratic in the segment count. A request
+line inside the 16 KiB header budget made of about 8,000 one-letter segments, with no token, costs about 0.4-0.5 s of
+CPU with the GIL held and is answered with an ordinary 403 (nothing logged above debug). Reproduced locally with the
+real handler over loopback on Python 3.12: a viewer's 2 MiB segment fetch went from a 3 ms median to about 0.85 s with
+16 attacker connections and about 3.5 s with 48 (about 30 KiB/s of attacker traffic in all). On 0.34 the listener runs
+in a Celery prefork child, so the same starvation slows that child's other tasks (by reading). Python 3.13 timing not
+measured. Attacker: any host that can reach the file-server port. Fix: refuse anything that is not exactly
+`<segment>/<name>` before touching the filesystem, and test containment with a string or `os.path.commonpath` check
+instead of `.parents` (`is_relative_to()` is no faster on 3.12).
+
+#### A timeshift URL-token holder can keep a buffer running after its real viewer has stopped
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; security; unit-testable (`_apply_read_heartbeat()` is
+pure).** The 2026-11-28 security sweep recorded the cost of a leaked file-server token (the query-string design, kept on
+purpose) as one channel, read-only, for the buffer's lifetime. It is not read-only, and the holder chooses the lifetime:
+`_apply_read_heartbeat()` adds any `viewer_id` a GET or HEAD names (capped at 32 for state size only), so one `HEAD
+/<uuid>/live.m3u8?token=T&viewer_id=anything` registers a viewer with no Dispatcharr login. When the real viewer stops,
+`stop_buffer` answers "viewer removed; buffer still active for other viewers", and one request per idle timeout keeps
+the buffer alive: ffmpeg keeps its proxy connection (a provider slot), the disk window stays full and the buffer counts
+against `max_concurrent_buffers`, so four pinned channels refuse every other channel's start. A later start on a pinned
+channel reattaches and returns the same token. Reproduced locally with the real plugin code, a loopback server, an
+in-memory Redis running the plugin's Lua scripts and a stand-in ffmpeg (the control, with the attacker quiet, tore down
+on the next reaper tick). Attacker: anyone holding one buffer's token (sniffed on the plain-HTTP leg or read from a
+proxy log). Fix: let a read refresh or re-add only viewer ids an authenticated action registered (a known-viewers set
+written by `start_buffer`, `heartbeat` and `get_live_manifest`, keeping 0.8.17's pruned-but-still-reading behaviour); an
+unknown id on a read refreshes only the buffer-wide stamp.
+
+#### timeshift_buffer follows symbolic links in a channel directory when it trims, writes and reads its own files
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; hardening; unit-testable.** The class fixed in
+`recording_edl` 0.2.4 (the 2026-11-28 security sweep), not examined in this plugin until now. Each of these follows a
+link planted at its fixed name: `_cap_ffmpeg_log()` (every reaper tick: a target over 16 MiB is truncated and rewritten
+to its last 256 KiB), `_write_owner_file()` and `_carry_playlist_over()` (their `.tmp` files written with
+`write_text()`), `_start_ffmpeg()` (`ffmpeg.log` opened for append), and the dead-buffer answer of
+`_get_live_manifest()`, which quotes the last five lines of whatever `ffmpeg.log` points at to the poll's caller and
+reads the whole target to do it. Reproduced with the real functions in temp dirs: a 17.8 MB victim cut to 262 KB, two
+victims overwritten, one appended to, and a planted secret line returned in the manifest answer. Attacker: write access
+inside the timeshift storage path (a share mapping to Dispatcharr's uid or root, or another container on the volume),
+which this turns into reach over any file Dispatcharr's uid can write or read. Fix: open these through a descriptor of
+the channel directory with `O_NOFOLLOW`, as `recording_edl` does; create the temp files with
+`O_CREAT|O_EXCL|O_NOFOLLOW`; trim with `ftruncate()` after an `fstat()` regular-file check; bound the dead-buffer log
+read to a tail.
+
+#### recording_edl's get_edl bounds the file it reads but not the entries it returns
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; hardening; unit-testable (`_parse_edl()`; a pure cap
+helper beside `EdlDecision.h`).** `_MAX_EDL_BYTES` (1 MiB) is the only bound: `_parse_edl()` keeps every line and any
+finite value. A 1 MiB `.edl` of `1e304 1e305 1e308` lines becomes 58,254 entries of 300-digit integers and a 55.7 MB
+result, which Dispatcharr's Celery task stores in the Redis result backend for an hour and sends to every admin
+websocket (the addon's own drops the connection on a frame over 10 MiB); 262,144 `0 1` lines give 262,144 entries, all
+passed to Kodi by `GetRecordingEdl()` (Kodi 22 has no fixed EDL length; a stall in Kodi's per-entry insert not
+confirmed). Runs on every playback of that recording. Reproduced locally (53x and 9.5x the file). Attacker: whoever can
+write the recordings library, or a corrupt sidecar. Fix: stop at a few hundred entries and drop values outside 0 <=
+start < end <= a few days in ms in `_parse_edl()`; mirror a count cap in the addon so an older plugin cannot flood Kodi.
+
+#### recording_edl's scrub and staging-folder delete still log library paths unescaped
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; hardening; unit-testable.** The 2026-11-28 fix moved
+`get_edl`'s two warnings to `%r`; five other log lines still format a library path with `%s`: the removed empty
+directory, the removed orphaned sidecar, the alias refusal, the scan-root refusal and the removed `.dvr_*_hls`
+directory. Dispatcharr's `_safe_name()` keeps a newline in a programme title, so the show folder's name can carry one,
+and the admin's scrub then writes the text after it as a line of its own in Dispatcharr's log (no colon survives, so not
+a complete fake timestamp). Reproduced with the real scrub and a real `logging` handler (three forged lines). Attacker:
+a non-admin account with DVR access (its own `program.title`, which the recording serializer does not strip), a hostile
+EPG source, or a library writer. Fix: `%r` (or one small helper) at all five sites.
+
+#### A folder merely named like a DVR staging folder is deleted with the recordings inside it
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; hardening; unit-testable (a pure listing check feeding the
+classification).** `_hls_staging_dir_recording_id()` decides from the name alone, the listing takes every `.dvr_*_hls`
+directory `rglob()` finds, and "orphaned" means only that no Recording row has that id. A programme titled
+`.dvr_999999_hls` passes `_safe_name()` unchanged, so with the default TV template its finished recordings land in
+`TV_Shows/.dvr_999999_hls/`; "List Orphaned DVR HLS Directories" reports it as orphaned with 0 segments, and "Delete
+Orphaned DVR HLS Directories" removes it with every recording inside (reproduced with the real actions in temp dirs;
+Dispatcharr's title-to-folder step from its source). The folder is dot-prefixed, so the sidecar scrub never looks in it
+either. Attacker: a hostile EPG source or a non-admin DVR account naming a programme, then an admin running the delete;
+it mostly destroys recordings of that programme. Fix: classify as referenced any such directory holding anything but
+`*.ts`/`*.m3u8` files or any subdirectory (optionally also when a Recording's file path lies inside it).
+
+#### A guide icon or recording poster may point Kodi at its own loopback address or a LAN device
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; hardening; unit-testable.** The 2026-11-28 fix made
+`XmlTvParser.cpp` and `RecordingParser.cpp` keep only an `http://` or `https://` icon or poster; the destination is
+still unchecked, so a guide source can name `http://127.0.0.1:8080/jsonrpc?request=<call>`, `localhost`, `[::1]` or a
+LAN address, and Kodi fetches it as artwork with a plain GET from the Kodi machine. Kodi's web server runs a JSON-RPC
+call passed in a GET's `request` argument (`HTTPJsonRpcHandler.cpp`, read in the Kodi 21 tree), so a user with the web
+server on and its authentication off (not the default) would let the guide source run JSON-RPC on the box; the same icon
+reaches any GET-triggered endpoint on the LAN, blind. The parser side was reproduced (all four kept, `smb://` dropped);
+that Kodi's texture loader really fetches a PVR guide icon this way was not run live, the same hop the 2026-11-28 entry
+rested on. Attacker: a hostile or compromised XMLTV provider (Dispatcharr passes `<icon src>` through). Fix: also drop
+an http(s) URL whose host is loopback (`localhost`, 127.0.0.0/8, `[::1]`, `0.0.0.0`) in both parsers, from
+`ParseUrlOrigin()`'s host; leave private ranges, which are legitimate artwork servers.
+
+#### A live timeshift manifest's segment file names are not validated
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; hardening; unit-testable
+(`tests/test_LiveManifestParser.cpp`).** `ParseNewLiveManifestSegments()` accepts any non-empty `filename`, unlike the
+route and route name beside it (`IsValidTimeshiftRoute()`, `IsValidManifestRouteName()`). `BuildTimeshiftSegmentUrl()`
+appends it to the request URL and to the redacted copy that is logged at error level when the fetch fails, so a name
+with a newline is refused by libcurl and then writes a forged line into kodi.log whatever the debug setting;
+`../../other` moves the token-carrying request to another path on the same file server, `x#` keeps the token from being
+sent, and `x?token=...&y=` puts a chosen token first. The host and port stay fixed. Reproduced against the real parser
+and URL builder (not run end to end in the glue harness). Attacker: on-path on the file server's plain-HTTP leg, which
+the manifest comes over since `timeshift_buffer` 0.8.19 (that position already sees the token), or a buggy plugin. Fix:
+drop an entry whose filename fails `IsValidManifestRouteName()`'s character set (real names are `seg_<digits>.ts`).
+
+#### Guide channel ids that collide in the C++ string hash make the XMLTV parse quadratic
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; hardening (denial of service); unit-testable (a Catch2
+case with generated colliding keys and a work bound).** `XmlTvParser::Parse()` keys two hash tables on the `channel`
+attribute (the per-channel count and the result map). libstdc++'s `std::hash` for strings is unseeded MurmurHash64A, for
+which two 16-byte blocks can be built that collide whatever the running state, so n of them give 2^n equal-length ids
+with one hash value, all in one bucket. Reproduced with the real parser on 64-bit libstdc++: 65,536 such ids in a 20 MiB
+guide took 175 s against 0.2 s for ordinary ids of the same size (about 4-6x per doubling); the guide-load thread spins,
+checks no stop request, and repeats on every refresh (by reading). The existing caps (about 4.2 million programmes, 512
+MiB) allow far more. libc++ (Android), MSVC and 32-bit libstdc++ are also unseeded but were not attacked. Attacker: the
+Dispatcharr server, or on-path on a plain-HTTP setup (Dispatcharr writes the `channel` attribute itself, so not an EPG
+provider). Fix: do not key a hash table on these strings (group with `std::map` or sort and group, or skip programmes
+whose channel is not a known guide key); a seed does not help and an id cap only lowers the ceiling. The same class, not
+demonstrated, applies to the hash containers keyed on channel-number text in `ChannelRenumbering.h` and
+`PVRDispatcharr.h` (formatted doubles, much harder to collide).
+
+#### An in-progress recording's playlist is bounded in bytes but not in entries
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; hardening (memory); unit-testable (exactly the cap passes,
+one more fails).** The 2026-11-30 fix bounded what the JSON and XMLTV parses build, not only what they read;
+`ParseNewM3u8SegmentEntries()`, called from `RefreshInProgressRecordingManifest()`, was not covered. Under
+`kMaxPlaylistResponseBytes` (64 MiB on 64-bit, 32 MiB on 32-bit) a body of `a\n` lines makes one entry, with its own
+heap string, per two bytes: reproduced locally, 8 MiB built 4.2 million entries and 490 MiB, 64 MiB built 33.5 million
+and 3.9 GiB (61x the body); the list is rebuilt on every refresh while the probes fail. On a 2-4 GiB Kodi box the OOM
+killer is likely to act first (not run on a device). Attacker: the server, or on-path on plain HTTP, answering the
+recording's `hls/index.m3u8` while it is played in progress. Fix: cap the entries the parser returns and fail the
+refresh past it (a whole day of recording is tens of thousands of segments, so a few hundred thousand fails nothing
+real).
+
+
 ### Architectural / concurrency
 
 #### A destroy waits about half a second for its abort to reach a request in flight
@@ -326,6 +470,33 @@ whatever `python3` `ubuntu-latest` ships (3.12 today) and pins no version, and t
 request handling, `shutil`, `pathlib`) would not show in CI. Fix: run the plugin tests on 3.13 too, with
 `actions/setup-python` pinned by SHA like the other actions (a matrix of the runner's Python and 3.13, or 3.13 only),
 and move `ruff.toml`'s target if 3.13 becomes the floor.
+
+#### The addon is built with no exploit-mitigation flags of its own
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; hardening (defence in depth); live-only for the flags
+(each platform's build and a load test), unit-testable for a gate check.** The addon's `CMakeLists.txt` sets no
+hardening flag, so each shipped library gets its toolchain's defaults. On `Piers`'s published 0.14.7 zips (this branch's
+`CMakeLists.txt` sets no flag either): CoreELEC aarch64 has no stack protector, no fortify and no `BIND_NOW` (confirmed
+with `readelf`), Linux x86-64 from CI has the stack protector and fortify but no `BIND_NOW`, Android has the stack
+protector and `BIND_NOW`, and the Windows DLL has ASLR and NX but not Control Flow Guard. Not a bug by itself: it is
+what stands behind a memory-safety bug in the code that parses server data, on CoreELEC especially. Fix: set
+`-fstack-protector-strong -D_FORTIFY_SOURCE=2 -D_GLIBCXX_ASSERTIONS` and `-Wl,-z,relro,-z,now` for GCC/Clang and
+`/guard:cf` for MSVC in the addon's own `CMakeLists.txt`; optionally have the release gate fail an ELF library without
+`BIND_NOW` or a stack-protector import.
+
+#### The Windows release runner's guard against outside pull requests is in a file a pull request can change
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; hardening, documentation.** The `build-windows` job's
+`if:` skips a pull request from another repository, and the closed entry "A pull request could run its own build steps
+on the Windows runner" reads as if that condition were the protection. A `pull_request` run uses the workflow file from
+the pull request's own commit, so a hostile one can drop the `if:` or add a job with `runs-on: windows-latest`, and its
+steps then run on the machine that builds the release DLL, which keeps state between runs; the Linux runner that builds
+the Linux and plugin zips has no such guard at all. What actually protects both is on the forge: no outside accounts, or
+approval required before an outside pull request's run, neither recorded in the repository (the forge's handling was not
+checked; reasoning from the trigger's semantics). Fix: record the real control in `docs/BUILDING.md`'s CI section and
+the closed entry (outside runs need approval; a pull request touching `.github/` is never approved to run before
+review); optionally give the release runners a label only push and tag jobs use.
+
 
 ### Upstream (Dispatcharr) or documentation accuracy
 
@@ -479,6 +650,41 @@ same file as `a/addon.xml` (a stream suffix, a trailing dot or space is dropped)
 check. Needs a hostile zip, which only the release's own build produces; whether Kodi's Windows extraction honours those
 names was not tested. Fix: refuse a `:` anywhere, a path component ending in `.` or a space, and the reserved device
 names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, with or without an extension).
+
+#### The release gate does not hold an addon zip's addon.xml to the tag beyond its id, version and library
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; hardening; unit-testable
+(`tools/tests/test_check_release_zip.py`).** `check_release_zip.py` compares `resources/` with the tag and the
+`kodi.binary.*` imports across zips, but reads `addon.xml` only for the id, version, library attribute and those
+imports, so a hand-built zip from a tree with an edited `addon.xml.in` passes with an extra required `<import>` (which
+Kodi installs from the user's repositories) or a different `<source>`, and `build_kodi_repo.py` copies that `addon.xml`
+into the index as it is. Reproduced on `Piers`'s eight real 0.14.7 zips (the gate is the same here but for six lines):
+after both edits to the Windows zip the gate's output was byte-identical. The id, version and library are also read by
+regular expression from the raw bytes, comments included, so a commented-out `<addon ...>` before the real one is what
+the gate checks (hand-crafted only). Fix: parse `addon.xml` with an XML parser and compare it with the tree's
+`addon.xml.in`, the build-substituted parts masked.
+
+#### The release gate's plain-HTTP check on the repository addon matches one spelling only
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; hardening; unit-testable.** `plain_http_urls()` is
+case-sensitive, knows only `http://`, and recognises the repository extension only as `point="xbmc.addon.repository"` in
+double quotes. Reproduced with a repository zip built by `build_kodi_repo.py`'s own helpers: lowercase `http://` fails
+the gate, but `HTTP://`, `Http://`, `ftp://` and `http://` with a single-quoted `point=` all pass. `fill_template`
+accepts lowercase `https://` only, so today only a URL written into the template itself or a hand-made repository zip
+gets there; with hashes off, a man in the middle would then choose what Kodi installs. Fix: parse the `addon.xml` and
+require every `info`, `checksum`, `datadir` and `artdir` value of a repository addon to start with lowercase `https://`
+(an allow-list, not a deny pattern).
+
+#### The plugin and repository zip tools pack whatever a symbolic link in the tree points at
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; hardening; unit-testable.** `zip_plugins.py` and
+`build_kodi_repo.py` walk the tree and read each name by path, so a tracked symbolic link (git mode 120000) is packed as
+an ordinary member holding its target's contents; `check_release_zip.py` reads the tree the same way, so its comparison
+agrees with the zip. Reproduced: a link to a file outside the tree was packed into a plugin zip and passed the gate, and
+a link to `/proc/self/environ` packed the zipping process's environment. No symbolic link is tracked today. Needs a
+merged pull request adding one that review missed. Fix: refuse anything that is not a regular file in `plugin_members()`
+and `build_repository()`, and add a `tools/tests` check that no tracked path has mode 120000.
+
 
 ### Refactoring and optimization
 
