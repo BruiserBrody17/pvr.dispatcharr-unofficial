@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**45 open, 516 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**60 open, 516 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -26,6 +26,9 @@ confirmed. The open ones came from:
 - Sixteen from the 2026-12-17 security sweep (five read-only reviews by attack surface on `Piers` against Dispatcharr
   0.34.1's source, each finding checked against this branch's code too): ten with a known fix, three in `tools/` and two
   on the build and CI (the addon's hardening flags, the Windows runner's guard), and one sweep note (`.gitignore`).
+- Fifteen from the 2026-12-17 performance sweep (five read-only reviews by area on `Piers` against Dispatcharr
+  0.34.1's source, each proposal checked against this branch's code too), all under Refactoring and
+  optimization; two need a design decision first (the guide-fetch skip, the shorter ffmpeg probe).
 
 Every sweep, audit and live check not named above has nothing left open (most were made on `Piers` and checked against
 this branch's code); what each one found and how it was resolved here is in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
@@ -40,7 +43,7 @@ this branch's code); what each one found and how it was resolved here is in [CLO
 | Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
-| Open: Refactoring and optimization | 0 |
+| Open: Refactoring and optimization | 15 |
 | Closed (in CLOSED_ITEMS.md): Fixed | 458 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 48 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
@@ -721,3 +724,214 @@ areas (CI left out, after the two CI speed sweeps), told not to repeat the 2026-
 against the code before it was filed. None of its 14 entries is open: all were fixed between 2026-11-29 and 2026-12-01
 (`CLOSED_ITEMS.md`). Its measurements were from out-of-tree builds and micro-benchmarks on one x86 Linux machine (g++
 -O2, Python 3.12); nothing was measured on an ARM box.
+
+Proposals, not bugs, from the 2026-12-17 performance sweep: five read-only reviews by area on `Piers`
+(DispatcharrClient; PVRDispatcharr and WebSocketClient; the other `src/` modules and the Catch2 suite;
+`timeshift_buffer`; `recording_edl`, `tools/`, the glue harness and the Python suite) against Dispatcharr 0.34.1's
+source, told not to repeat the two earlier sweeps, each proposal checked against the code before it was filed, each also
+checked against this branch's code. Fifteen entries, ranked by expected payoff; the first two need a decision before any
+work. Measurements are from out-of-tree builds and benchmarks on one x86 Linux machine shared with the other reviewers
+(g++ -O2, Python 3.12, ffmpeg 6.1); nothing was measured on ARM or against a real server. Looked at and not worth it
+there: a key-filtered or SAX parse of the JSON lists (about 25% of a parse that runs hours apart), conditional GETs or
+gzip (0.34.1 offers neither on these endpoints), the timeshift file server's per-request path (0.9 ms a manifest poll,
+1.0 ms a 256 KiB segment read), the WebSocket idle wake-ups, `recording_edl`'s scrub walks and staging-folder lookups,
+and storing an entry's categories as one string.
+
+#### Server-side timeshift waits out ffmpeg's full default input probe before the first playlist on a cold start
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; HIGH payoff, MEDIUM-HIGH risk; design decision needed, then
+a live check.** `_build_ffmpeg_command()` passes no input options before `-i`, so for MPEG-TS ffmpeg keeps probing for
+its default 5 s of stream time even after every stream is found, and nothing is muxed until the probe ends. Measured
+with the plugin's own argv on ffmpeg 6.1 against a paced 4.5 Mbit/s 720p source with a 2 s GOP, seconds from spawn to
+`live.m3u8`: 5.2 with no initial burst, 3.2 with a 2 s burst, 1.2 with a 4 s burst; with `-analyzeduration 3M` 3.2, 1.2
+and 0.06. The lab's 3.0-4.5 s from `start_buffer` to the first listed segment (`docs/TIMESHIFT.md`) fits the 2 s burst
+row. The cost: the same option also shortens the wait for a stream still lacking parameters (7 s by default), so a
+mid-GOP join whose next keyframe is further away than the new value exits 234 and restarts on the `hls` fallback (one
+audio track, no subtitles); every 6 s GOP case measured at 2 s and two of three at 3 s did. Options: accept that for
+GOPs over 3 s; retry once on the mapped argv with the default probe before the fallback and remember the channel; or a
+setting that defaults to today. Live checks before choosing: Dispatcharr's own ffmpeg (8.1 on 0.33, 9.0 on 0.34) may
+already end the probe early; the first manifest would list one segment, not two or three (a thinner tail cushion); DVB
+subtitle and teletext streams must still be found; the start-timing constants tuned to today's probe. Tests: an argv
+test for the flag, plus a decision test beside `_should_restart_without_audio_map()` if the retry is chosen; the
+real-ffmpeg mid-GOP tests need re-timing. Plugin version bump.
+
+#### The periodic whole-guide fetch runs even when no EPG source was refreshed on the server
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; potentially HIGH payoff, MEDIUM-HIGH risk; design decision
+needed (changes what a setting means).** With realtime updates on, a finished EPG refresh already schedules a guide
+fetch 330 s later, yet the `epg_refresh_hours` poll (gate: `ShouldAttemptGuideFetch`) still downloads and parses the
+whole guide on top; with realtime off (the default) the poll is the only signal. `docs/EPG.md` records the guide export
+taking 24 s against a real instance, and each client repeats it six times a day at defaults. Two variants, neither
+tried: stretch the periodic staleness (to a day, say) while the realtime session is healthy, falling back to
+`epg_refresh_hours` when it is not; or, with realtime off, read the EPG sources list first and skip the guide when no
+source's `updated_at` moved since the last good load. Caveats: dummy-EPG channels are generated only 3 days ahead, so
+some periodic fetch must stay; re-pointing a channel at other EPG data moves no source's `updated_at`; `updated_at` also
+moves on a failed refresh (an extra fetch only); whether a non-admin account may read the sources list is unchecked.
+Found by reading the code and 0.34.1's source, nothing measured. The staleness decision is pure (`Staleness.h`); the
+sources check is live-only.
+
+#### Every guide load makes Kodi re-import every channel's guide, changed or not
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; MEDIUM payoff, MEDIUM risk; pure compare unit-testable,
+trigger loop live/glue.** After any successful `EnsureEpgLoaded()` the refresh thread calls `TriggerEpgUpdate()` for
+every channel. Read in Kodi 22's source: each becomes a forced update, a full `GetEPGForChannel()` for that channel and
+an `UpdateEntries()` pass that reads the channel's stored tags from SQLite and scans them once per new tag. This comes
+on top of Kodi's own `epg.epgupdate` pass, so at defaults the whole lineup is re-imported up to 18 times a day instead
+of 12, and far more with a short `epg_refresh_hours`; `docs/BUILDING.md` already records an old Android device still in
+its first all-channels round after 28 minutes. Proposal: after the swap the old guide belongs to the worker, so compare
+each channel's old and new entries (under `m_dataMutex` one channel at a time) and trigger only channels whose guide
+changed, are new, or changed guide key or ambiguity, always on the first load, with a maximum-silence fallback like
+`kChannelSyncMaxSilenceHours`. The compare must drop old entries that merely aged out (the server filters on end time
+against now minus the past days, so every list's head moves on every fetch) and then require equality on every field
+`GetEPGForChannel()` emits. Measured (x86): 12.8 ms for 200,000 entries, 53 ms for 800,000, off Kodi's threads. Tests:
+Catch2 table for the compare (aged-out head, new tail entry, changed title, new past entries with catch-up on, empty to
+non-empty), a glue scenario counting triggers over two identical loads and one with a single channel changed, and a live
+check that an edited programme still shows promptly.
+
+#### The guide parse keeps the whole XML tree alive while it builds the guide map
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; MEDIUM payoff, LOW risk; unit-testable (`XmlTvParser`).**
+`XmlTvParser` builds the per-channel map beside a pugixml DOM that lives until the parse returns, and glibc then cannot
+give the DOM's freed pages back because the map's allocations sit above them. Proposal: in the second `programme` loop
+take the next sibling first and `remove_child()` each node once converted (the skip paths too); pugixml frees a page
+once its nodes are gone, so the map reuses the DOM's memory. The count pass's keys point into the document buffer, not
+the nodes, so they are unaffected. Measured with synthetic guides shaped like Dispatcharr's export, peak and retained
+RSS on the largest, 64-bit: 795/614 MB today against 585/404 MB; 32-bit 563/382 against 383/202 MB; on the smallest,
+64-bit, 111/86 against 82/57 MB. About 3% more parse time, on the background thread; output identical and the existing
+parser tests pass unmodified against a prototype. The code already names this parse as where a large guide runs out of
+memory on small boxes. Test: add a case with skipped programmes interleaved among good ones on several channels; record
+the numbers in `docs/TEST_COVERAGE.md`'s XmlTvParser section. Android and Windows allocators not measured.
+
+#### The bundled pugixml is built without its compact mode
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; MEDIUM on 64-bit, LOW on 32-bit payoff, MEDIUM risk; build
+configuration; suite plus a live smoke per platform.** Every element costs a 64-byte node and every attribute 40 bytes
+on 64-bit, which is why the largest synthetic guide's DOM is about 400 MB. Setting pugixml's `PUGIXML_COMPACT` option
+before `FetchContent_MakeAvailable` in `CMakeLists.txt` and `tests/CMakeLists.txt` measured (that guide, 64-bit):
+peak/retained 795/614 MB today, 470/289 MB compact alone (parse time unchanged), 401/212 MB with the entry above (11%
+slower). On 32-bit it adds little to that entry (383 to 366 MB peak) for 24% more parse time. The parser tests pass with
+it. The option changes pugixml's ABI, which is safe because every build, the CoreELEC package included, links the
+addon's own static FetchContent copy; but nothing in `CMakeLists.txt` hides symbols, so whether another loaded addon's
+non-compact pugixml could interpose on Linux needs checking first, and it needs a live smoke test on at least one device
+per platform family.
+
+#### The last viewer's Stop waits for the whole timeshift buffer directory to be deleted
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; MEDIUM payoff, LOW-MEDIUM risk; unit-testable teardown
+order; the latency is live-only.** `_teardown_buffer()` stops ffmpeg, then `_remove_channel_files()` renames the
+directory aside (`_move_aside_and_remove()`, 0.5 ms) and removes the tombstone inline (or in `_deferred_removals()`,
+still inside the action) before `stop_buffer` answers, and the addon waits for that answer before Kodi opens the next
+channel. Measured: about 0.25 ms per file, so 0.9 s after two hours at defaults and about 3.6 s at the segment cap,
+against the addon's 5 s stop bound. Proposal: after the rename, hand the tombstone to one module-level daemon worker
+with a queue; `stop_buffer` then answers once ffmpeg is stopped and the state deleted, which is all the next start
+needs. A worker that dies mid-removal is already covered by `_scrub_tombstones()`; keep the in-place fallback (rename
+failed) synchronous. A real gain on 0.34 (prefork worker, real threads); neither better nor worse on gevent (0.33 and
+earlier). Tests: a slowed removal with teardown returning before it and the name free at once, a drain helper for the
+tests that assert the directory is gone, and a queued tombstone left behind taken by `_scrub_tombstones()`. Plugin
+version bump.
+
+#### The release gate searches for blocklist terms one regular expression at a time
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; LOW-MEDIUM payoff, MEDIUM (privacy gate) risk; unit-testable
+(`tools/tests/test_check_release_zip.py`).** `scan_member()` runs every term as its own case-insensitive search over
+three or four views of each member (latin-1, UTF-16LE at both alignments, NFC UTF-8 with a non-ASCII term), and `main()`
+checks the zips one after another. Measured on a real eight-zip release set with a synthetic 52-term list: 28 s with an
+ASCII list, 46 s with one non-ASCII term, about 80% of it in those searches. Four independent steps: (a) one process per
+zip, results in argument order (27 to 11 s, identical output; needs spawn-safe top-level functions for Windows and
+macOS); (b) the byte view by lowering each member once and a plain substring test per byte form, running the regex only
+on a hit for the report text (3.3 to 0.16 s on the largest member); (c) the wide views through a case-fold table derived
+from `re` itself plus `str.translate`, again with the regex only on a hit, so the table can only rule a search out; (d)
+skip a path pattern whose required literal is absent. (b)+(c)+(d) prototype: 26 to 6 s ASCII, 45 to 16 s non-ASCII,
+identical output including 240 planted hits in mixed case and every encoding. A single combined alternation was tried:
+no gain. Because a missed term is a leak, (b) and (c) need differential tests against the regex-only path over planted
+encodings and cases, and a test that the fold table matches what `re.IGNORECASE` accepts over all code points; (a) needs
+pooled equals serial, in order, with a failing zip in the middle.
+
+#### A live cold start polls for the first segment every 500 ms
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; MEDIUM-LOW payoff, LOW-MEDIUM risk; pure delay helper
+unit-testable, the gain live-only.** After `start_buffer`, `OpenLiveTimeshiftStream()` calls `RefreshLiveManifest()` up
+to 30 or 60 times, sleeping `kColdStartSleepMs` (500 ms) between tries, so it notices the first segment 0-500 ms late,
+about 250 ms on every channel switch that starts a new buffer (`docs/TIMESHIFT.md` records six "not ready" polls on a
+live cold start). Proposal: when the plugin's file-server route answered "not ready" (0.8.19+), sleep 100 ms, optionally
+keeping 500 ms for the first segment length; keep 500 ms when the try went to the `get_live_manifest` action (a Celery
+task, and 0.34's per-action connection leak); make the give-up purely wall-clock (`ColdStartWallClockBudgetMs` exists).
+About 15-20 small polls instead of six; a warm route poll measured 0.92 ms on loopback. The in-progress recording cold
+start uses the same constant but its tries can run segment HEAD probes; leave it. Tests: a pure delay helper and the
+time-based give-up in `RequestTimeout.h`, a glue scenario counting route polls.
+
+#### _stop_ffmpeg() always sleeps 200 ms before its first useful check
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; LOW-MEDIUM payoff, LOW risk; unit-testable (the poll
+schedule).** `_stop_ffmpeg()` checks right after SIGTERM, when ffmpeg is always still alive, then sleeps 0.2 s per loop.
+Measured on ffmpeg 6.1 copying a paced stream: gone 48-55 ms after SIGTERM, `_stop_ffmpeg()` returned at 200-201 ms,
+four runs of four. About 140 ms on every Stop, channel switch, reaper teardown and audio-map or stream-switch restart.
+Proposal: poll every 10-20 ms for the first 200 ms, then 100-200 ms up to the unchanged 2 s deadline (each check is one
+`/proc/<pid>/stat` read), with the schedule as a pure generator and a table test; the existing tests stub
+`_is_process_alive()` and `time.sleep()`. ffmpeg 9 not measured. Plugin version bump.
+
+#### Independent list requests run one after another
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; LOW-MEDIUM payoff, LOW-MEDIUM risk; glue or live for the
+concurrency; a small pure helper for the renewal.** `EnsureChannelsLoaded()` waits for the channel list, then the group
+list, both heavy for an admin account on 0.34.1 (channels with six joins and a streams prefetch, groups with every
+provider group and a count over the whole streams table) and neither filterable; `EnsureTimerRulesLoaded()` fetches
+series rules, then recurring rules, on every timers refresh; and `RenewRecurringRules()` fetches the recurring list,
+then triggers the timer update that fetches it again moments later. Proposal: run the first two pairs concurrently and
+commit as now (wall time becomes the slower of the two; two more transfers is within what the client already runs at
+once, with the connection cache still unshared); have the renewal hand its list to the cache, or skip the refetch when
+nothing was renewed (12 small GETs an hour at defaults). Not the rejected handle pool: that saved connection setup, this
+removes waiting on the server. Server cost read from source, not timed.
+
+#### The access token is treated as stale after 4 minutes against a 30-minute server lifetime
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; LOW payoff, LOW risk; unit-testable (a JWT lifetime
+decoder).** `StoreTokens()` sets the freshness hint to 4 minutes (chosen when SimpleJWT's 5-minute default was assumed);
+Dispatcharr 0.34.1 issues 30-minute tokens. The only periodic authenticated traffic on an idle Kodi is the 5-minute
+recordings cycle, so the token is always stale when it runs and for the last minute of each cycle: about one user action
+in five (Stop, channel switch, catch-up Play, the EDL fetch, timer edits) pays a refresh POST first, some on Kodi's main
+thread, and an idle client sends 12 refreshes an hour instead of about 2. Proposal: derive the hint from the token's own
+`exp` minus `iat` (both server-stamped, so the client clock does not matter), for example the smaller of the lifetime
+less a minute and 80% of it, falling back to 4 minutes when it does not decode or is under 5 minutes. The reactive 401
+path and the wake-time invalidation stay. Tests: Catch2 for the decoder (valid, missing claims, bad base64, huge or
+negative lifetime, segment count) and a glue count of refresh hits over two cycles. `docs/TIMESHIFT.md` and
+`docs/API_NOTES.md` cite the 4 minutes and need a note.
+
+#### The recordings and series-rule caches are stamped with the fetch's start time
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; LOW payoff, LOW risk; glue-testable.**
+`EnsureRecordingsLoaded()` and `EnsureTimerRulesLoaded()` set `m_recordingsCachedAt` and `m_seriesRulesCachedAt` to the
+`now` taken on entry, against a 2 s TTL (`kRecordingsAndTimersCacheTtlSeconds`). Kodi runs `GetTimers()` (three GETs)
+and then `GetRecordings()`, which reuses the list only if all of that fits inside 2 s of the first GET's start, so a
+slow server, a WAN link or a very large recordings list fetches and parses the largest DVR response twice per cycle (the
+2026-11-24 live count of four requests a cycle was on a LAN). Proposal: stamp with the commit time, as
+`EnsureChannelsLoaded()` and `EnsureEpgLoaded()` do; the generation checks already guard an invalidation landing
+mid-fetch. Found independently by two reviewers; code reading only. Test: the glue `refresh_fetches` scenario with a
+per-request delay on the fake, asserting one recordings GET per cycle.
+
+#### Genre and series detection lowercases and rescans every category of every guide entry
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; LOW payoff, LOW risk; unit-testable (`EpgTagUtil`).**
+`MapCategoriesToGenreType()` lowercases each category and runs up to 33 keyword searches, each building a `std::string`
+keyword, and `CategoriesIndicateSeries()` lowercases again, for every entry `GetEPGForChannel()` emits, under
+`m_dataMutex`. Measured (x86): 175 ms per 200,000 entries, 772 ms per 800,000; with each distinct category classified
+once per guide load (a few hundred values, kept as a genre mask and a says-series flag per entry or in a small map built
+on the worker), 40 ms and 139 ms. Matters only on full-lineup passes on ARM, which the re-import entry above would make
+rarer. Test: the existing cases plus one asserting the memoized result equals the direct one over the keyword table.
+
+#### The audio-map probe tries first the spelling current Dispatcharr's ffmpeg rejects
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; LOW payoff, LOW risk; unit-testable.**
+`_AUDIO_MAP_SPELLINGS` lists `0:a:u?` first, which ffmpeg 8.1 and later (Dispatcharr 0.33 and 0.34) refuse, as the
+comment above it says, so every current install runs the probe twice: one extra ffmpeg run, about 40 ms measured on x86
+and more on an ARM server, per worker process (Celery's autoscaled children come and go). Proposal: swap the order; on
+ffmpeg 6.1 the new first spelling exits 0 but maps no audio, which `_audio_map_maps_audio()` already rejects, so 6.1
+takes two runs instead of one. The tests that index the tuple by position need flipping. Plugin version bump.
+
+#### The documented local C++ test command runs the suite serially
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; LOW payoff, LOW risk; docs only.** `CLAUDE.md` and
+`CONTRIBUTING.md` give `ctest --test-dir build-tests --output-on-failure`, one process per case in turn: 26 s measured
+on 8 cores, against 3.8 s for `tools/run_catch2_shards.py` with one shard per core and 5.4 s for `ctest -j`. CI and the
+Stop hook already shard (2026-11-27). Proposal: document the sharded runner or `ctest -j` as the everyday command,
+noting that the WebSocketClient cases assert wall-clock bounds and can flake under load.
