@@ -353,6 +353,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `f9a82aa` | `1764daf` (`git cherry-pick -x`; `docs/BUILDING.md` by hand: `Omega`'s has no "Which Kodi" section beside the new one; committed straight to `Omega`, docs only) | `CLAUDE.md` gives the test commands, and the CI job gating moves to `docs/BUILDING.md`. |
 | `74ce473` | `190696b` (by hand, the same entries applied with `Omega`'s own counts and its recording read's name, `ReadRecordingStream()`; all sixteen apply, the code they cite being the same on both branches) | The 2026-12-12 bug, security and hardening sweep filed |
 | `95fcbee` | `43356af` (by hand, the same two entries with `Omega`'s own counts; both apply, the plugins and `tools/` being the same files on both branches) | Two notes from the 2026-12-12 sweep filed: the plugins' Python version in CI, the release gate's Windows-alias entry names |
+| `36d3d6c` | `024ea8f` (by hand, the same entries applied with `Omega`'s own counts, its two zip-evidence lines naming `Piers`'s 0.14.7 zips; all fifteen apply, the code they cite being the same on both branches) | The 2026-12-17 security sweep filed |
 
 ## Dependencies that differ by Kodi release
 
