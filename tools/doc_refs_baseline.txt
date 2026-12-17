@@ -142,7 +142,9 @@ docs/OPEN_ITEMS.md|function|ftruncate
 docs/OPEN_ITEMS.md|function|is_relative_to
 docs/OPEN_ITEMS.md|function|plain_http_urls
 docs/OPEN_ITEMS.md|function|plugin_members
+docs/OPEN_ITEMS.md|function|remove_child
 docs/OPEN_ITEMS.md|function|resolve_safe_local_data_path
+docs/OPEN_ITEMS.md|function|scan_member
 docs/OPEN_ITEMS.md|setting|dvr_settings
 docs/PVR_HTS_COMPARISON.md|function|SendSubscribe
 docs/PVR_HTS_COMPARISON.md|function|SwitchToChannel
