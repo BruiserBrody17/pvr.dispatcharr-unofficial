@@ -1321,6 +1321,23 @@ TEST_CASE("ComputeRecurringRuleDisplayTimes resolves a start time inside a sprin
   CHECK(startTime == kSpringDate + 9 * 3600 + 1800);
 }
 
+TEST_CASE("ComputeRecurringRuleDisplayTimes resolves an end time inside a spring-forward gap to the offset before it",
+          "[RecurringRuleUtil]")
+{
+  // The end's own refinement, mirroring the start's case above: 02:30 on the spring-forward day oscillates between the
+  // two offsets, and the second refinement lands on the pre-transition one. Only the start's loop had a case
+  // (the 2026-12-18 test-effectiveness sweep).
+  constexpr time_t kSpringDate = 1772928000;
+  constexpr time_t kSpringChange = 1772960400;
+  auto spring = [](time_t at) { return at >= kSpringChange ? -360 : -420; };
+  time_t startTime, endTime, firstDay;
+  int dayShift;
+  ComputeRecurringRuleDisplayTimes(kSpringDate, 1 * 3600, 2 * 3600 + 1800, spring, FixedOffset(-420), startTime,
+                                   endTime, firstDay, dayShift);
+  CHECK(startTime == kSpringDate + 8 * 3600);
+  CHECK(endTime == kSpringDate + 9 * 3600 + 1800);
+}
+
 #if !defined(_WIN32)
 // ---------------------------------------------------------------------
 // A rule typed across a clock change, converted the way Kodi really does it (the sixteenth sweep's review of a first

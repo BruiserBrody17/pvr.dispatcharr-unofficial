@@ -163,6 +163,10 @@ const TextMatchCase kCases[] = {
     // the term before an AND-group keeps its first character
     {SeriesTextMode::kContains, "news AND (sport)", "ews sport", SeriesTextMatch::kNoMatch},
     {SeriesTextMode::kContains, "news AND (sport)", "news sport", SeriesTextMatch::kMatches},
+    // a term directly before a group with no operator is ANDed with it, as parse_text_query() does (0.34.1,
+    // apps/epg/query_utils.py: before_op stays '&'), not read as a cut-off OR (the 2026-12-18 test-effectiveness sweep)
+    {SeriesTextMode::kContains, "news (late)", "late show", SeriesTextMatch::kNoMatch},
+    {SeriesTextMode::kContains, "news (late)", "late news", SeriesTextMatch::kMatches},
     // an operator the text ends in the middle of stays literal text
     {SeriesTextMode::kContains, "rock and", "rock music", SeriesTextMatch::kNoMatch},
     {SeriesTextMode::kContains, "rock and", "rock and roll", SeriesTextMatch::kMatches},

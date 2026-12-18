@@ -82,6 +82,10 @@ and the segment-duration-estimate/catch-up-attempt-count math shared by
 live-timeshift and in-progress-recording playback, each with real
 documented incidents behind them) is unit-testable standalone.
 
+`DateTimeFormat`, from the 2026-12-18 test-effectiveness sweep: `TimeFromIso()` reads a 19-character time with no zone suffix as UTC and
+refuses one a character shorter (`tests/test_date_time_format.cpp`); with the length check at 18 or 20 it fails. Checked
+by mutation.
+
 ### `ApiKeyRecovery`
 
 `ApiKeyRecovery` is `ParseApiKeyListResponse()`,
@@ -151,6 +155,10 @@ account's new key picked up within seconds, which the branch's first version mis
 `rec_key_throttled` (a read through four 429s: the old code failed it at the first), both in CI. On 2026-11-30 429 joined
 `IsTransientReadFailure()`'s statuses, with a row in its own case and in both read classifiers' transient loops
 (`SegmentFetchFailure`, `RecordingHttpUtil`).
+
+From the 2026-12-18 test-effectiveness sweep: the next refusal after a keyless one still withholds the key
+(`tests/test_api_key_refusal.cpp`, a check between the two existing ones): with the empty-key guard in `NoteRefused()`
+removed it fails. Checked by mutation.
 
 ### `AuthBackoff`
 
@@ -289,6 +297,9 @@ a 2xx probe letting the call go ahead with the held token; every other probe ans
 still transient), and another `ShouldLoginAfterHeldTokenRefused()` (at most one such login per 5 minutes); the wiring is
 the glue scenario `auth_refresh_500` in five modes (refused, `lapsed`, `outage`, `works`, `expired`; in CI), the first
 two failing on the old code and the last two on the branch's first probe version.
+
+From the 2026-12-18 test-effectiveness sweep: `ClassifyRefreshTokenFailure()` treats a 300 or 302 from the probe as an outage and a 299
+as the held token working (`tests/test_auth_backoff.cpp`): with the 2xx bound at 400 it fails. Checked by mutation.
 
 ### `CatchupSessionCache`
 
@@ -511,6 +522,12 @@ EPG matching for that channel entirely, not just its displayed number).
 2026-10-19: `ParseRecurringRuleJson()` reads a 100000-deep value inside `days_of_week` on a 1 MiB thread stack; it crashed
 when `days_of_week` was bound through `cond ? x : json()` (see `RecordingParser` below for the mechanism).
 
+From the 2026-12-18 test-effectiveness sweep: `ParseRecurringRuleJson()` keeps Sunday (6) from a parsed answer, which nlohmann holds as unsigned
+(`tests/test_timer_rule_parser.cpp`; the existing case built a signed 6, so the unsigned branch's bound was untested), and
+`ParseChannelJson()`/`ParseChannelGroupJson()` default a missing `id` and `catchup_days` to 0
+(`tests/test_channel_parser.cpp`). The first fails with the unsigned bound at `< 6`, the second with any default moved
+to 1. Checked by mutation.
+
 ### `ChannelRenumbering`
 
 `ChannelRenumbering` is `HaveChannelNumbersChanged()` (added 2026-09-26,
@@ -627,6 +644,12 @@ finish the curl RAII conversion"). One case, through the callers' own `kApiRespo
 `kXmlTvGuideFetchText` and `kInProgressPlaylistFetchText`, holds each form word for word (`docs/API_NOTES.md` quotes
 the API's limit message): curl's error with its prefix (and a null error), the ceiling in MiB with and without the
 API's suffix, and running out of memory winning over `exceeded`, which an allocation failure also sets.
+
+From the 2026-12-18 test-effectiveness sweep: `IsUsableEntityTag()` refuses a bad byte as the first, last or only character of the tag, DEL,
+and a missing closing quote, and `EtagHeaderCallback()` skips a tab after the colon (`tests/test_curl_callbacks.cpp`);
+the byte ceilings gained upper bounds per address width (128/64, 512/256 and 64/32 MiB). They fail with the
+character loop's start or end moved by one, the 0x7E bound at 0x7F, the closing-quote check removed, a space-only
+skip after the colon and a 64-bit JSON ceiling ten times larger. Checked by mutation.
 
 ### `DvrAccess`
 
@@ -746,6 +769,10 @@ that never goes through `RecordingSerializer.validate()`'s own padding
 logic at all -- so preferring the programme window there is a no-op for
 that case, not a behavior change.
 
+From the 2026-12-18 test-effectiveness sweep: `FindEpgEntryIndexCoveringRecording()` keeps the larger overlap when the next programme comes
+second (`tests/test_epg_program_match.cpp`; every earlier case had it first): with the overlap comparison always true it
+fails. Checked by mutation.
+
 ### `EpgTagUtil`
 
 `EpgTagUtil` also gained `ShouldIncludeEpisodeDates()`,
@@ -792,6 +819,9 @@ to run. Re-enabling and restarting confirmed `hasarchive: true` and real
 catch-up playback both working normally again.
 
 `EpgTagUtil` also gained `ComputeGuidePrevDays()` (added 2026-10-02): the guide fetch sends `?prev_days=N`, N the longest catch-up window among channels that offer catch-up (capped at the server's 30, none when no channel does), so catch-up works on a fresh install or guide reset instead of only for what Kodi cached before a programme aired. Measured: +25% guide traffic for any N >= 1, and 3/7/30 identical because the source only holds ~2 days of history; confirmed live that the request carries it.
+
+From the 2026-12-18 test-effectiveness sweep: episode 1 alone sets `IS_SERIES` and `BuildXmlTvQuery(1)` asks for one day back
+(`tests/test_epg_tag_util.cpp`); both fail with their `> 0` changed to `> 1`. Checked by mutation.
 
 ### `ExceptionGuard`
 
@@ -875,6 +905,10 @@ recording's shared segment cache can mix two streams' byte offsets"); an append 
 where the entry ends is now a reseed. The tests pin a hole and an overlap becoming a reseed, a joining append staying
 one, and the count-only cases unchanged. The wiring is the glue harness's `ip_cache_diverge` (in CI, about 45 s): it
 fails without the fix (read answered 0 at 118656 of 676776) and passes with it.
+
+From the 2026-12-18 test-effectiveness sweep: `PlanInProgressSegmentCacheUpdate()` appends when more segments were probed than the stream
+holds (`tests/test_in_progress_segment_cache.cpp`): without the guard on the subtraction the count wraps and it fails.
+Checked by mutation.
 
 ### `JsonFieldUtil`
 
@@ -1111,6 +1145,10 @@ their part of the fix taken out, `moved`, `unsaved`, `early` and `late` each fai
 harness, so `CreateInstance()`'s call is emulated. Kodi's own delivery order, re-delivery and restart are
 live-checked.
 
+From the 2026-12-18 test-effectiveness sweep: a handoff with only post-padding set survives the round trip
+(`tests/test_padding_handoff.cpp`; the existing case set pre only): with the read of `post` removed it fails. Checked by
+mutation.
+
 ### `PendingTitleLookup`
 
 `PendingTitleLookup` is `PruneExpiredPendingTitles()`/
@@ -1216,6 +1254,11 @@ play and the length to carry on once the buffer grows; it fails with the addon s
 route runs (which keep the byte compare covered, the path the new addon takes against plugin 0.8.20), and `live_manifest_route` now requires no `If-None-Match` to a
 route that sent no tag.
 
+From the 2026-12-18 test-effectiveness sweep: "never answered" and "never tried" are still read as such a few seconds after the steady
+clock's zero, as on a box that has just booted (`tests/test_timeshift_file_server_keep_alive.cpp`):
+`DecideTailWaitFileServerCheck()` probes and then waits, and `ShouldSendTimeshiftHeartbeatAction()` sends. Each fails
+with its explicit "never" check removed. Checked by mutation.
+
 ### `PluginUrlUtil`
 
 2026-11-22: the playlist URL builder and its five tests were removed (the 2026-11-22 refactoring sweep): the
@@ -1316,6 +1359,9 @@ size); this mirrors that, via the same `RecordingHeaderCallback`
 
 `RecordingHttpUtil` also gained `ServerIgnoredRangeRequest()` (added 2026-10-02): a plain 200 to a ranged read past offset 0 means the server dropped `Range`; the recording reader ends the stream (EOF, once, notified) and the live-timeshift reader goes fatal instead of splicing the wrong bytes in (confirmed live behind a Range-dropping proxy).
 
+From the 2026-12-18 test-effectiveness sweep: a 204 is a permanent read failure like any status other than 200 and 206
+(`tests/test_recording_http_util.cpp`): with every 2xx accepted it fails. Checked by mutation.
+
 ### `RecordingParser`
 
 `RecordingParser` is the pure field-mapping core of
@@ -1374,6 +1420,10 @@ The deep values are moved into the test's items, not written in an initializer l
 larger frames it overflowed the main thread's 8 MiB before the parser ran. The same test shape covers `TimerRuleParser`
 (`days_of_week`) and `PluginRunResult`; the three `DispatcharrClient.cpp` sites use the same `FieldRefOrNull()` and
 run in the glue harness.
+
+From the 2026-12-18 test-effectiveness sweep: `ParseRecordingFields()` reads comskip's result from `custom_properties`
+(`tests/test_recording_parser.cpp`; `ParseComskipInfo()` was tested only on its own): with the call removed it fails.
+Checked by mutation.
 
 ### `RecordingVisibility`
 
@@ -1566,6 +1616,10 @@ the ownership marker kept on an owned rule's rename and not added to one that is
 not change), the shown-as-reported times kept against re-derived ones and a moved start sent alone, an open-ended rule
 given an end date (from today, or from a start date still ahead) and none for a rule without the field, and every
 field sent with no cached rule.
+
+From the 2026-12-18 test-effectiveness sweep: `RecurringRulePatch::IsEmpty()` is false for each of the eight fields set alone, whatever
+its value (`tests/test_recurring_rule_edit.cpp`): it fails with `IsEmpty()` always true, with a field dropped from it, or
+with an `&&` changed to `||`. Checked by mutation.
 
 ### `RecurringRuleRenewal`
 
@@ -1792,6 +1846,10 @@ carried on a new recurring rule's start and end time, which reached Dispatcharr 
 start/end pair that differed into an equal one, because Dispatcharr reads
 `end <= start` as an overnight rule.
 
+From the 2026-12-18 test-effectiveness sweep: an end time inside a spring-forward gap resolves to the offset before it, as the start's
+case already did (`tests/test_recurring_rule_util.cpp`): with the end's refinement loop run once or three times it fails
+(both give 08:30 for the 09:30 end). Checked by mutation.
+
 ### `RecurringRuleWeekdays`
 
 `RecurringRuleWeekdays` is `ComputeRecurringRuleWeekdaysBitmask()`,
@@ -1819,6 +1877,13 @@ when the zone setting changes). The glue harness wires the last two in CI: `refr
 2026-10-12: `ColdStartTryLimit()` (`RequestTimeout.h`, `tests/test_request_timeout.cpp`: the base count without a plugin answer, the extended one for a "not ready" answer, never below the base) lets the live cold-start loop wait up to about 30 s while the plugin keeps answering "live playlist not found" without `fatal`. The glue harness gained `live_late_start` (the fake's `manifest_not_ready_ms` knob; in CI's glue run): it fails on the pre-change code at 15.0 s with the reporter's symptom and passes at 25 s on the new code; `live_silent_open` is unchanged (a try with no plugin answer keeps the 15 s allowance and the 45 s budget).
 
 2026-10-13: `ColdStartWallClockBudgetMs()` now adds `ShortRequestTimeoutMs()` instead of a full timeout (`tests/test_request_timeout.cpp`: the budgets at the default, and at 30, 60, 90 and 180 s the budget is under the timeout, so a try that used the whole timeout is the last). The glue harness's silent-server scenario also runs at the 30 s timeout (`ci.sh`) with an assertion stated against a fixed 20 s rather than the budget function's own value, because the driver derived its budget from the function under test and so excused a mutant; with the old formula the scenario fails at 60.5 s, with the new one it passes at 30.0 s. Checked live (`docs/CLOSED_ITEMS.md`).
+
+From the 2026-12-18 test-effectiveness sweep: the case for the clock-change skip in `CrossCheckServerOffset()` was vacuous: its samples agreed
+with the table, so it passed with the skip removed. It now uses samples an hour off on each side of a change (just inside
+the day before, and up to a second short of a day after), which the skip must ignore and a table without the change must
+not (`tests/test_server_offset_cross_check.cpp`). It fails with either half of the skip removed, with the skip removed
+whole, and with its one-day reach a second short on either side or pointed the wrong way. Checked by mutation;
+`docs/CLOSED_ITEMS.md`'s entry on checking the table against the server carries the correction.
 
 ### `ReusableAnswer`
 
@@ -1937,6 +2002,11 @@ materialized recording carries only a `program` snapshot, never a reference
 to its rule, so linking means re-running the rule's filters against it, and
 this used to re-implement only `title__iexact` and only for ASCII.
 
+From the 2026-12-18 test-effectiveness sweep: `MatchRecordingsToSeriesRules()` reads the rule's `description_mode` (regex is unsupported,
+search is a whole-word match, empty or exact is a substring) and keeps a link to rule 0 and an earliest recording at
+index 0 (`tests/test_series_rule_matching.cpp`). They fail with the mode line removed or parsed as a title's, and with
+the "not yet linked" and "no earliest yet" checks at `<= 0`. Checked by mutation.
+
 ### `SeriesRuleTextMatch` and `UnicodeText`
 
 `SeriesRuleTextMatch` is `MatchSeriesText()` and `ParseSeriesTextMode()`,
@@ -1990,6 +2060,11 @@ sweep's other repros.
 behaviours). An eleven-phrase query expands its two-digit key `\0P10\0` (one-digit keys only fails it), and `P01`
 between the keys of phrases 2 and 3 is evaluated while `P1` there is declined (dropping the leading-zero rule fails it).
 
+From the 2026-12-18 test-effectiveness sweep: two rows in the curated table: a term directly before a group with no operator is ANDed with
+it, as Dispatcharr 0.34.1's `parse_text_query()` does (its `before_op` stays `&`), so `news (late)` matches "late news"
+and not "late show" (`tests/test_series_rule_text_match.cpp`). With every such term read as an OR it fails. Checked by
+mutation.
+
 ### `SettingsDuringConstruction`
 
 `ConstructionDeliveryTracker`, the bookkeeping behind re-delivering a settings save that arrived while a PVR instance
@@ -2012,6 +2087,10 @@ the load check. `redelivery_destroy` (2026-11-29, the 2026-11-28 bug sweep's "A 
 released re-delivery is inside `RunSettingsSyncs()`'s zone request: nothing may be written during the destroy, which
 fails on the code before the fix. `addon.cpp` is not built by the glue harness, so `CreateInstance()`/`SetSetting()` and Kodi's
 re-delivery, restart dialog and restart are live-checked.
+
+From the 2026-12-18 test-effectiveness sweep: the older of two constructions may end first and still reports the delivery it missed
+(`tests/test_settings_during_construction.cpp`; every case ended the newest first): with `EndConstruction()` searching
+only the last entry it fails. Checked by mutation.
 
 ### `SocketWait`
 
@@ -2339,6 +2418,11 @@ as plain parameters.
 
 2026-10-15 (`Piers` branch): Off and Local mode start the channel before Kodi 22 plays it. `StreamWarmUp.h` (`tests/test_stream_warm_up.cpp`: which modes are warmed, the URL without Kodi's `|options`, the budget (four times the short request bound, 20 s to 60 s), when to keep trying (503, 502, 504, a plain 500 and a transport failure) and when to give up (404, 401, 403, a 200 with no body, the spent budget), and the hold time (`kWarmHoldMs`, 10 to 30 s, stopped at once by a stop request)) holds the decisions; `DispatcharrClient::StartLiveStreamWarmUp()` is the thread and the curl transfer. The wiring is the glue harness's `pvr_harness warm_up`: the fake serves `/proxy/ts/stream/<uuid>` (HEAD 405 until 2026-12-01, then HEAD 200 as Dispatcharr 0.34.1 answers it, a slow first request, 503s, a stream that runs until the client leaves, and `proxy_open_now` in `/__stats`), and the scenario checks through the C function table that the call returns within 300 ms while the channel takes 1.5 s to start (it runs on Kodi's main thread: a version that waited froze the interface for 2.7 to 6.2 s per cold open, measured live), that the connection attaches and stays attached, that a second call replaces it, that a 404 is asked once and leaves nothing attached, that 503s and a 500 are retried a second apart and the warm-up attaches once the proxy lets it, that server-side mode makes no request, and that destroying the client releases the connection. With the warm-up disabled six checks fail, and with the hold time at zero the stays-attached check fails; run under ThreadSanitizer by hand without a report. What no test reaches is Dispatcharr's own proxy and Kodi 22's probing, which are the live results in `docs/CLOSED_ITEMS.md` ("Kodi 22: the first attempt to play a channel nobody is watching failed in Off mode (HTTP 503)").
 
+From the 2026-12-18 test-effectiveness sweep: `DecideWarmStreamStep()` lost its `gotData` parameter and `kReady` answer. The only caller
+passed a literal `false` (a request that brought data has attached the hold and returned before asking), so the branch
+could not be reached and its test pinned nothing the addon did; the case for a 200 that ended with no data giving up
+stays. No behaviour change.
+
 ### `TimerIdentity`
 
 `TimerIdentity` is `ComputeSeriesRuleClientIndex()`, the hash-based
@@ -2448,6 +2532,10 @@ after "sibling" fails the first; dropping the `foundOldRule` guard, or checking 
 refusal, fails the second. The glue harness's `functional` scenario checks the wiring by return codes and the fake's
 effects (no POST or DELETE sent, the rules left); that each refusal's log line, notification and error text moved over
 unchanged was checked by reading the diff, not by any test.
+
+From the 2026-12-18 test-effectiveness sweep: `ShouldReplaceSeriesRuleOnEdit()` treats EPG source 1 as pinned and
+`ComputeRecordingExtendMinutes()` turns an hour into 60 minutes (`tests/test_timer_identity.cpp`); they fail with the
+source check at `> 1` and the division by 59. Checked by mutation.
 
 ### `TimerRequestBuilder`
 
@@ -2590,6 +2678,10 @@ string `id`, an object `sub_title`) are dropped; the old code crashed the test b
 
 2026-10-13: `SeriesRuleTitleModeForSetting()` and the `kSeriesTitleMode*` values (`TimerRequestBuilder.h`, `tests/test_timer_request_builder.cpp`: the three choices, Exact being "" so the key is omitted and the request is unchanged, any value outside the list sending nothing, the values matching the `settings.xml` options, and the body a new rule carries). The glue harness's `functional` scenario creates series rules under each setting value through `OnAddonSettingChanged()` and reads what reached the fake server; with the wiring reverted to an empty mode it fails for Contains and Whole words. The cross-file test `tools/tests/test_settings_ids_sync.py` covers the setting's id and its strings.
 
+From the 2026-12-18 test-effectiveness sweep: the series-rule body, the series-rule delete query and the one-time recording patch
+each send an id of 1 (`tests/test_timer_request_builder.cpp`; every case used larger ids): each fails with its `> 0`
+changed to `> 1`. Checked by mutation.
+
 ### `TimeZoneUtil`
 
 `TimeZoneUtil` also has an alias table and `CanonicalKnownZoneName()` (added
@@ -2615,6 +2707,11 @@ checks fail.
 2026-11-29: `America/New_York` at its 2040 transitions, a second either side of each plus mid-winter and mid-summer,
 the first case past 2037 to reach `NthWeekdayOfMonth()` (skipped on a 32-bit `time_t`; a wrong year after 2037 fails
 it; the 2026-11-28 bug sweep).
+
+From the 2026-12-18 test-effectiveness sweep: Europe/Paris's 2040 transitions (25 March and 28 October, 01:00 UTC; the instants from Python's
+`zoneinfo`) (`tests/test_timezone_util.cpp`, skipped with a 32-bit `time_t`): with `LastWeekdayOfMonth()` clamping the
+year to 2037 it fails; the US helper's case from the 2026-11-28 bug sweep
+was the only one past 2037. Checked by mutation.
 
 ### `UnprobeableSegment`
 
@@ -2653,6 +2750,17 @@ scenarios pass unchanged.
 
 2026-10-09: `WebSocketClient` gained a test for a stop during a blocked send (a server that floods pings and never reads fills the
 client's pong sends until one blocks; the stop must end it within a slice; skipped on a kernel whose buffers absorb the flood). 2026-10-13: the test failed on CI (the 64-bit and 32-bit jobs of one push) and, reproduced, in about 3% of runs with twelve copies running on eight cores: the jam is real and the stop is honoured within a tenth of a second, but the client has momentarily drained its receive buffer and the loop that sees the stop is its read wait, so the error reads "read abandoned" instead of "send abandoned". The test now accepts either shutdown message and keeps the time bound; with the stop check removed from `SendAll()` it still fails (3 of 3, the client stays blocked until the 60 s deadline), and with the change 180 of 180 loaded runs pass.
+
+From the 2026-12-18 test-effectiveness sweep: five failure paths gained tests against the local server: a peer that closes without a close
+frame ends the read at once with "closed by peer", a handshake never answered fails at the connect timeout, a pong send
+blocked with no stop request ends at the send deadline (skipped like the stop test when the kernel absorbs the flood), a
+continuation with a 64-bit length is refused before it can wrap the running total, and a new text frame inside a
+fragmented message is a protocol error. Each fails with, in turn, the zero-byte read check removed, the handshake
+deadline sixty times longer, the send deadline removed or a hundred times longer, the per-frame size check removed, and
+the fragmentation error ignored. Checked by mutation. Not tested: the TLS options (`CURLOPT_SSL_VERIFYPEER` and
+`CURLOPT_SSL_VERIFYHOST` from `verifySsl`); the local server speaks plain TCP, and a TLS one would need a certificate the
+client either trusts or is told not to check, which is more harness than the two lines are worth. A mutant there
+survives; use_https with and without verification stays a live check.
 
 ### `WebSocketFrame`
 
@@ -2711,6 +2819,9 @@ live: a proxy rewriting `Sec-WebSocket-Accept` still made the old build report
 "connected"): an exact, case-sensitive comparison against base64(SHA-1(key + the
 RFC's GUID)). `Sha1` is the small dependency-free SHA-1 behind it, tested against the
 FIPS vectors, a million `a`s and every padding-boundary length against a reference.
+
+From the 2026-12-18 test-effectiveness sweep: a `101` status line with no reason phrase is accepted (`tests/test_web_socket_handshake.cpp`):
+without the bare-status match it fails. Checked by mutation.
 
 ### `XmlTvParser`
 
@@ -2792,6 +2903,9 @@ elements; each of the four fields alone allocates them with only that field set;
 pointer, `Set()` of an empty value releasing it); programmes keyed by their `channel` attribute. The consumer block in
 `GetEPGForChannel()` is checked by the glue `functional` scenario (the fake's guide carries each kind by the title's
 last digit).
+
+From the 2026-12-18 test-effectiveness sweep: `ParseXmlTvTime()` refuses a 13-digit time (`tests/test_xmltv_parser.cpp`): with the length
+check at 13 it fails. Checked by mutation.
 
 ### Glue and threading notes (not unit-tested)
 
@@ -3206,6 +3320,10 @@ failure answer; the first version of the change returned early on it, caught bef
 `DumpJson()`. `tests/test_series_rule_text_match.cpp` runs every curated case through `MatchFoldedSeriesText()` on the
 folded text and expects the same answers.
 
+`JsonResponse`, from the 2026-12-18 test-effectiveness sweep: the keys of an object left out past the depth bound are not counted toward the
+value bound (`tests/test_json_response.cpp`; the existing case used arrays, which have no keys): with the count taken
+before the skip check it fails. Checked by mutation.
+
 ### What the C++ suite does not test
 
 `PVRDispatcharr`/`DispatcharrClient`/`WebSocketClient`'s actual PVR API
@@ -3301,6 +3419,31 @@ check 2, the early return's old form 1.
 `iterdir()` plus a stat per file (`docs/CLOSED_ITEMS.md`, "Small leftovers to fold into a later change"). A test
 builds names the two could read differently (a bare `.ts`, `..ts`, `.TS`, `d..ts`, `e.ts.`, `.ts.part`, a directory named
 `dir.ts`, links to a file, to a directory and to nothing) and requires the new count to equal the old expression's.
+
+2026-12-18, still the unreleased 0.2.6, from the 2026-12-18 test-effectiveness sweep (one deliberate break at a time
+against the whole suite; each test below was checked to fail on the break it targets and pass on the real code). The
+scrub's walk:
+- `test_scrub_opens_each_child_through_the_parent_it_listed_when_that_parent_is_swapped`: the parent is swapped for a
+  link to a look-alike tree after it is listed and before its child is opened. It pins the 2026-11-28 fix's open
+  relative to the parent's descriptor; until now only the removal through it was pinned.
+- One `/proc/self/fd` count each: around an ordinary scrub (a nested tree, one child refused as the recordings root
+  under another name, one root that cannot be opened), and around `_open_dir_nofollow()` failing part-way. It pins the
+  three normal-path `os.close()` calls; only a visit that raises was counted before.
+- The 32-level cap at its boundary: a sidecar 32 levels down is removed and one 33 levels down is not, and
+  `_MAX_SCAN_DEPTH` is asserted to be 32.
+- One error, not two, for a child that cannot be listed or cannot be opened. Both the sidecar pass and the
+  empty-directory pass walk it.
+- A link sidecar whose target the same pass already removed: no error, the link is left. An orphaned link sidecar to an
+  owned sidecar: the link is removed, the target kept. This pins `os.stat()` following the link and the
+  `FileNotFoundError` clause.
+- `_recordings_root_alias_refusal()` refuses a descriptor it cannot `fstat()` (fail closed).
+- `_sidecar_base_name()` and the scrub leave `X.edl.bak`, `X.logo.txt.old` and `notes.edl.mkv` alone. A substring
+  test in place of `endswith()` made them deletable sidecars.
+- `_is_under_any_root()` accepts a root that is a symlink to the real directory: with `/data/recordings` a link,
+  dropping its `realpath()` refused every EDL.
+
+Left as equivalent: dropping `_remove_orphaned_sidecars_in()`'s `S_ISREG` check. The listing reports only regular
+files and links to them, so the check matters only in a race between the listing and the removal.
 
 ### `timeshift_buffer`
 
@@ -4038,6 +4181,36 @@ dropped the connection before. `tests/test_timeshift_buffer.py` makes the state 
 expects the error to propagate with that pid stopped and both start locks released, and runs the stream-switch restart
 thread inline (returning and raising) and expects `_close_thread_db_connections()` after it both times.
 
+2026-12-18, still the unreleased 0.8.22, from the 2026-12-18 test-effectiveness sweep (each test checked to fail on the
+break it targets):
+- `/<A>/../<B>/seg.ts`. Both `_resolve_url_path()` directly and the file server, with A's token, refuse it (404). The
+  token is checked against the first component and the path resolves inside `storage_path`, so the literal `..` guard
+  is the only thing stopping one channel's token from reading another channel's segments. Removing it passed the whole
+  suite. Its docstring, which called it redundant with `resolve()`, now says why it is not.
+- The log redaction with a real token's shape (`token_urlsafe`, with `-` and `_`), compared exactly. The handler's
+  log test also requires nothing after `token=REDACTED`: a redaction stopping at a non-word character, or after eight
+  characters, passed before.
+- The file server refuses a prefix of the token, its first character, and the token with a character added (403).
+- A `Range` answer read to EOF on a raw socket carries exactly the range's bytes. `http.client` stops at
+  `Content-Length`, so the existing tests could not see a server sending the whole file after a 10-byte header.
+- The shipped `request_deadline_seconds` (10), `max_connections` (256) and `max_connections_per_client` (64). The
+  server tests subclass with small values.
+- `_iter_buffer_states()` skips a key whose value vanished between the listing and the read. `json.loads(None)` raises
+  `TypeError`, which the `ValueError` clause does not catch.
+- Tombstone near misses (`.<uuid>.removing-<hex>.bak`, 36 dashes in place of a uuid): `_is_tombstone_name()` rejects
+  them and the scrub keeps them. The scrub `rmtree()`s what it takes for a tombstone.
+- `start_buffer` on a dead buffer whose conditional state delete answers `contended` (as well as `replaced`) backs off
+  retryable, without removing files or starting ffmpeg.
+- `_parse_earlier_segments()` skips a four-field entry (unpacking raised) and a repeated sequence.
+  `_merge_listed_segments()` drops a carried-over entry with live.m3u8's first sequence.
+- `_write_owner_file()` stays best effort when the rename is refused (`PermissionError`).
+
+Left untested on purpose:
+- The body deadline's `remaining / body_min_rate_bytes_per_second` term. Only a timed slow reader shows it, which would
+  be a flaky test.
+- The `%zone` strip in `_client_key()`. Python 3.9 and later parse a scoped IPv6 address and drop the scope from the
+  /64, so the case in `test_the_per_client_key_groups_an_ipv6_host_by_its_64` passes either way.
+
 ## Tools
 
 ### `tools/tests/`
@@ -4339,6 +4512,46 @@ same library, and a damaged table failing rather than passing. The gate fails th
 each library with the C library's dynamic loader: the `0.14.7` library fails against a libcurl that defines another version with exactly the reporter's
 message, and the library built through the harness against the stand-in loads against that one, an unversioned one and
 Ubuntu's (`LD_DEBUG=bindings`: its curl calls bind to Ubuntu's libcurl).
+
+2026-12-18, from the 2026-12-18 test-effectiveness sweep (each test checked to fail on the break it targets).
+
+`test_check_release_zip.py`:
+- Blocklist terms with regex metacharacters (`first.last+tag`, `name(1)`, `a[b`) match literally, in content and in an
+  entry name. Without `re.escape()` in the byte view they never matched, or raised `re.error`.
+- Each non-ASCII view is read with the right term set:
+  - a Cyrillic term in UTF-16LE content;
+  - an NFD-written term in UTF-16 text;
+  - an entry name stored as UTF-8 without flag 0x800, in another case than the term;
+  - one stored in cp1252 (0x9C);
+  - one stored in cp437 (Greek letters no 8-bit view holds).
+  Swapping a view's term set, or dropping NFC from the UTF-16 views, passed before.
+- `--expect-release` rejects an `addon.xml` version that only starts with the release's (`9.9.9.1`, `9.9.91`,
+  `9.9.9-1`), and a CoreELEC one with two revisions (`9.9.9.1.2`). `re.match()` in place of `re.fullmatch()` passed
+  before.
+- An addon zip holding a sibling folder named like its own (`pvr.dispatcharr-unofficial.bak/`,
+  `pvr.dispatcharr-unofficial-extra/`) fails as "outside its folder".
+- Every `ARCHIVE_SUFFIXES` entry and `ARCHIVE_MAGIC` mark (bzip2, xz, 7z, zstd).
+- Both other spellings of the CI-runner path (`/runner/_work`, `/runners/_work`).
+- A plain `__MACOSX/` entry.
+- A zip64 end record (zipfile writes one with `ZIP_FILECOUNT_LIMIT` patched to 1).
+- A single stray byte between entries.
+- A deflated directory entry, which has `file_size` 0 and `compress_size` 2.
+- Each allowed upstream string, alone, in a member only named like its library (`notlibcurl.dll.txt`,
+  `libcurl.dll.txt`, `xzlib.dll`, `notlibssl.dll.txt`). Each must be flagged, which pins the anchors of both
+  `ALLOWED_PATH_STRINGS` member-name regexes.
+
+`test_check_doc_refs.py`:
+- Checks 4 and 5 are run over a `src/*.cpp`, a `src/*.h` and a `plugin.py` citing file. Only a header was exercised
+  before, so dropping either of the other two kinds from either check passed.
+- `main()` is run with each of the five `check_*()` functions returning its own finding, and must print all five.
+  Before, four could be dropped from it unnoticed, and CI's own run would still pass.
+- The real `EXTRA_CITING_FILES` and `README_FILES` are read from a freshly loaded, unpatched copy of the module, since
+  the autouse fixture replaces them in every other test:
+  - `CLAUDE.md`, `CONTRIBUTING.md`, the workflows and `tests/glue/`;
+  - `README.md` and both plugin READMEs.
+
+`test_scrub_zip_paths.py`:
+- `check_prefix()` refuses a five-character prefix (`/home`) and takes a six-character one.
 
 ### `kodi_smoke_test.py`
 

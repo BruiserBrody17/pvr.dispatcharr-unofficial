@@ -64,3 +64,17 @@ TEST_CASE("ConstructionDeliveryTracker: ending a construction never begun change
   CHECK_FALSE(tracker.EndConstruction(3));
   CHECK(tracker.EndConstruction(1));
 }
+
+TEST_CASE("ConstructionDeliveryTracker: the older of two constructions may end first", "[settings_during_construction]")
+{
+  // Every case above ends the newest construction first; a search of the last entry only lost construction 1's missed
+  // delivery (the 2026-12-18 test-effectiveness sweep).
+  ConstructionDeliveryTracker<int> tracker;
+  tracker.BeginConstruction(1);
+  tracker.BeginConstruction(2);
+  tracker.OnDelivery(3);
+  CHECK(tracker.EndConstruction(1));
+  CHECK(tracker.Constructing());
+  CHECK(tracker.EndConstruction(2));
+  CHECK_FALSE(tracker.Constructing());
+}

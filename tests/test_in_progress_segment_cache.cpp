@@ -237,3 +237,11 @@ TEST_CASE("PlanInProgressSegmentCacheUpdateFor leaves the count-only cases as th
   CHECK(PlanInProgressSegmentCacheUpdateFor(Segs({100}), Segs({100, 200, 300, 400}), 1).action ==
         SegmentCacheAction::kReseed);
 }
+
+TEST_CASE("PlanInProgressSegmentCacheUpdate appends when more were probed than the stream holds",
+          "[InProgressSegmentCache]")
+{
+  // newlyProbedCount above streamCount must not wrap streamCount - newlyProbedCount to a huge "previous count" and
+  // force a reseed (the 2026-12-18 test-effectiveness sweep: no case reached that guard).
+  CHECK(PlanInProgressSegmentCacheUpdate(2, 5, 9).action == SegmentCacheAction::kAppend);
+}

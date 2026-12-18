@@ -273,6 +273,12 @@ def test_sidecar_base_name_not_a_sidecar():
     assert recording_edl_plugin._sidecar_base_name("MyShow.S01E01.txt") is None
 
 
+@pytest.mark.parametrize("name", ["MyShow.edl.bak", "MyShow.logo.txt.old", "notes.edl.mkv"])
+def test_sidecar_base_name_needs_the_suffix_at_the_end(name):
+    # A suffix in the middle is some other file: a backup of a sidecar, or a video that owns one.
+    assert recording_edl_plugin._sidecar_base_name(name) is None
+
+
 # ---------------------------------------------------------------------
 # _is_under_dotted_dir
 # ---------------------------------------------------------------------
@@ -2033,3 +2039,177 @@ class _CollectingLogger:
 
     def info(self, fmt, *args):
         pass
+
+
+# ---------------------------------------------------------------------
+# The 2026-12-18 test-effectiveness sweep: what a deliberate break of the scrub's walk left unnoticed
+# ---------------------------------------------------------------------
+
+
+def test_scrub_opens_each_child_through_the_parent_it_listed_when_that_parent_is_swapped(tmp_path, monkeypatch):
+    # Show is listed, then moved away and a link to a look-alike tree put in its place before S01 is opened: S01 must
+    # be opened relative to the Show that was listed (the 2026-11-28 fix), never by its path name through the link.
+    root = tmp_path / "TV"
+    (root / "Show" / "S01").mkdir(parents=True)
+    (root / "Show" / "S01" / "o.edl").write_text("judged orphan")
+    decoy = tmp_path / "decoy"
+    (decoy / "S01").mkdir(parents=True)
+    (decoy / "S01" / "o.edl").write_text("must survive")
+    real_list = recording_edl_plugin._list_scan_dir
+
+    def list_scan_dir(fd, path):
+        listing = real_list(fd, path)
+        if path == root / "Show" and not (root / "Show").is_symlink():
+            (root / "Show").rename(tmp_path / "moved")
+            (root / "Show").symlink_to(decoy)
+        return listing
+
+    monkeypatch.setattr(recording_edl_plugin, "_list_scan_dir", list_scan_dir)
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [root])
+
+    removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert errors == []
+    assert removed_files == [str(root / "Show" / "S01" / "o.edl")]
+    assert not (tmp_path / "moved" / "S01" / "o.edl").exists()
+    assert (decoy / "S01" / "o.edl").read_text() == "must survive"
+
+
+def test_scrub_leaves_a_sidecar_backup_alone(tmp_path, monkeypatch):
+    (tmp_path / "Show.edl.bak").write_text("0 10 3\n")
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [tmp_path])
+
+    removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert removed_files == [] and errors == []
+    assert (tmp_path / "Show.edl.bak").exists()
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="counts descriptors through /proc")
+def test_scrub_closes_every_descriptor_on_its_normal_path(tmp_path, monkeypatch):
+    # The Celery worker lives on between scrubs: one descriptor left per directory per scrub adds up.
+    root = tmp_path / "TV"
+    for d in ("A/S01", "A/S02", "B", "refused/inner"):
+        (root / d).mkdir(parents=True)
+    (root / "A" / "S01" / "o.edl").write_text("x")
+    (root / "A" / "S02" / "ep.mkv").write_text("video")
+    refused = os.stat(root / "refused")
+    # "refused" stands in for the recordings root under another name, so the walk opens it and turns it away.
+    monkeypatch.setattr(
+        recording_edl_plugin, "_recordings_root_identities", lambda: ((refused.st_dev, refused.st_ino), frozenset())
+    )
+    (tmp_path / "plainfile").write_text("not a directory")
+    monkeypatch.setattr(
+        recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [tmp_path / "plainfile" / "under", root]
+    )
+
+    before = _open_fds()
+    removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+    assert _open_fds() == before
+    assert removed_files == [str(root / "A" / "S01" / "o.edl")]
+    assert any("refused" in e for e in errors)
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="counts descriptors through /proc")
+def test_open_dir_nofollow_closes_what_it_opened_when_a_component_fails(tmp_path):
+    (tmp_path / "plainfile").write_text("not a directory")
+    before = _open_fds()
+    with pytest.raises(OSError):
+        recording_edl_plugin._open_dir_nofollow(tmp_path / "plainfile" / "under")
+    assert _open_fds() == before
+
+
+def test_the_scan_depth_cap_is_32_levels_below_the_root(tmp_path, monkeypatch):
+    assert recording_edl_plugin._MAX_SCAN_DEPTH == 32
+    at_cap = tmp_path / "at_cap"
+    past_cap = tmp_path / "past_cap"
+    for root, levels in ((at_cap, 32), (past_cap, 33)):
+        deepest = root.joinpath(*[f"d{i}" for i in range(levels)])
+        deepest.mkdir(parents=True)
+        (deepest / "o.edl").write_text("x")
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [at_cap, past_cap])
+
+    removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert [Path(f).parent.name for f in removed_files] == ["d31"]
+    assert errors and all(str(past_cap) in e and "not scanned" in e for e in errors)
+    assert past_cap.joinpath(*[f"d{i}" for i in range(33)], "o.edl").exists()
+
+
+def test_is_under_any_root_accepts_a_root_given_as_a_symlink_to_the_real_directory(tmp_path):
+    # /data/recordings itself a link (to a NAS mount): a file under its target is under the root.
+    real = tmp_path / "nas" / "recordings"
+    real.mkdir(parents=True)
+    link = tmp_path / "recordings"
+    link.symlink_to(real)
+    assert recording_edl_plugin._is_under_any_root(real / "Show" / "x.edl", [link])
+
+
+def test_scrub_reports_a_child_that_cannot_be_listed_once(tmp_path, monkeypatch):
+    # The sidecar pass and the empty-directory pass both walk the root; only one of them reports.
+    (tmp_path / "Show").mkdir()
+    real_list = recording_edl_plugin._list_scan_dir
+
+    def list_scan_dir(fd, path):
+        if path == tmp_path / "Show":
+            raise PermissionError(13, "Permission denied")
+        return real_list(fd, path)
+
+    monkeypatch.setattr(recording_edl_plugin, "_list_scan_dir", list_scan_dir)
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [tmp_path])
+
+    _removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert len([e for e in errors if str(tmp_path / "Show") in e]) == 1
+
+
+def test_scrub_reports_a_child_that_cannot_be_opened_once(tmp_path, monkeypatch):
+    (tmp_path / "Show").mkdir()
+    real_open = recording_edl_plugin.os.open
+
+    def refusing_open(path, flags, *args, dir_fd=None, **kwargs):
+        if path == "Show" and dir_fd is not None:
+            raise PermissionError(13, "Permission denied")
+        return real_open(path, flags, *args, dir_fd=dir_fd, **kwargs)
+
+    monkeypatch.setattr(recording_edl_plugin.os, "open", refusing_open)
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [tmp_path])
+
+    _removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert len([e for e in errors if str(tmp_path / "Show") in e]) == 1
+
+
+def test_scrub_removes_a_symlinked_sidecar_whose_target_it_already_removed_without_an_error(tmp_path, monkeypatch):
+    # a.edl is removed first (sorted order); b.edl, a link to it, is then dangling: left as it is, and no error.
+    (tmp_path / "a.edl").write_text("0 10 3\n")
+    (tmp_path / "b.edl").symlink_to(tmp_path / "a.edl")
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [tmp_path])
+
+    removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert errors == []
+    assert removed_files == [str(tmp_path / "a.edl")]
+    assert (tmp_path / "b.edl").is_symlink()
+
+
+def test_scrub_removes_an_orphaned_symlinked_sidecar_but_not_the_owned_file_it_points_to(tmp_path, monkeypatch):
+    # The link is the orphan, judged by what it points to (a regular file); unlinking it leaves the target alone.
+    (tmp_path / "a.mkv").write_text("video")
+    (tmp_path / "a.edl").write_text("0 10 3\n")
+    (tmp_path / "b.edl").symlink_to(tmp_path / "a.edl")
+    monkeypatch.setattr(recording_edl_plugin, "_dvr_sidecar_scan_roots", lambda: [tmp_path])
+
+    removed_files, _removed_dirs, errors = recording_edl_plugin._scrub_orphaned_recording_sidecars(logger=None)
+
+    assert errors == []
+    assert removed_files == [str(tmp_path / "b.edl")]
+    assert (tmp_path / "a.edl").read_text() == "0 10 3\n"
+
+
+def test_alias_refusal_refuses_a_directory_it_cannot_fstat():
+    # Fail closed: a directory that cannot be compared with the recordings root is not walked into.
+    fd = os.open("/", os.O_RDONLY)
+    os.close(fd)
+    refusal = recording_edl_plugin._recordings_root_alias_refusal(fd, ((1, 2), frozenset()))
+    assert refusal is not None and "could not be compared" in refusal

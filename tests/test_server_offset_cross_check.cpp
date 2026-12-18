@@ -32,6 +32,12 @@ std::function<bool(time_t, int&)> Always(int minutes)
     return true;
   };
 }
+// The local time of day at `at` in a zone `offsetMinutes` from UTC.
+int LocalTimeOfDay(time_t at, int offsetMinutes)
+{
+  const long long tod = (static_cast<long long>(at) + offsetMinutes * 60LL) % kDay;
+  return static_cast<int>(tod < 0 ? tod + kDay : tod);
+}
 std::function<bool(time_t, int&)> Changing(time_t changeAt, int before, int after)
 {
   return [=](time_t at, int& out)
@@ -137,10 +143,21 @@ TEST_CASE("CrossCheckServerOffset ignores a sample within a day of a clock chang
   // reads as the other offset without anything being wrong, so the samples on and next to that day say nothing.
   const time_t change = kMidYear + 12 * 3600;
   const auto table = Changing(change, -360, -300);
-  for (time_t at : {change - kDay + 1, change - 3600, change, change + 3600, change + kDay - 1})
+  // Each sample implies the offset on the other side of the change: an hour from the table's, so inside the plausible
+  // range and a disagreement if it were read. (The first version of this test used a sample many hours off, which the
+  // plausibility filter drops anyway, so it passed with the skip removed; the 2026-12-18 test-effectiveness sweep.)
+  // The instants sit at both ends of the day either side of the change, which is what pins the +/-86400 look.
+  for (time_t at : {change - kDay, change - kDay + 1, change - 3600, change - 1})
   {
-    const auto verdict = CrossCheckServerOffset(table, {{hm(20, 30), at}}); // an offset the table does not have
-    CHECK(verdict.kind == ServerOffsetVerdict::Kind::kNoEvidence);
+    const OffsetSample sample{LocalTimeOfDay(at, -300), at};
+    CHECK(CrossCheckServerOffset(Always(-360), {sample}).kind == ServerOffsetVerdict::Kind::kDisagrees);
+    CHECK(CrossCheckServerOffset(table, {sample}).kind == ServerOffsetVerdict::Kind::kNoEvidence);
+  }
+  for (time_t at : {change, change + 3600, change + kDay - 1})
+  {
+    const OffsetSample sample{LocalTimeOfDay(at, -360), at};
+    CHECK(CrossCheckServerOffset(Always(-300), {sample}).kind == ServerOffsetVerdict::Kind::kDisagrees);
+    CHECK(CrossCheckServerOffset(table, {sample}).kind == ServerOffsetVerdict::Kind::kNoEvidence);
   }
   // Two days either side, the same sample counts.
   // (12:30 UTC at -240 is 08:30; at -420 it is 05:30.)

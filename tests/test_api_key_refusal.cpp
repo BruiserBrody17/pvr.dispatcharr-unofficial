@@ -58,6 +58,9 @@ TEST_CASE("RefusedApiKeyCooldown ignores a request sent without a key, and a clo
   cooldown.NoteRefused("K1", At(5000));
   // The keyless request a withheld key leaves behind is refused too; that must not restart the cooldown.
   cooldown.NoteRefused("", At(30000));
+  // Still withheld in between: without the empty-key guard the keyless refusal replaced the withheld key, which put
+  // K1 straight back on the wire (the 2026-12-18 test-effectiveness sweep; the check at the end alone cannot tell).
+  CHECK(cooldown.KeyToSend("K1", At(40000)).empty());
   CHECK(cooldown.KeyToSend("K1", At(5000 + 60000)) == "K1");
   cooldown.NoteRefused("K1", At(5000));
   CHECK(cooldown.KeyToSend("K1", At(4999)) == "K1");

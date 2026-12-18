@@ -791,3 +791,16 @@ TEST_CASE("ComputeRecordingExtendMinutes takes end times at the parse bounds wit
   REQUIRE(ComputeRecordingExtendMinutes(now, now + 61, minutes));
   CHECK(minutes == 2);
 }
+
+// The 2026-12-18 test-effectiveness sweep: boundary values no case above used.
+TEST_CASE("ShouldReplaceSeriesRuleOnEdit treats EPG source 1 as pinned", "[TimerIdentity]")
+{
+  CHECK(ShouldReplaceSeriesRuleOnEdit("News", "tvg.news", 1, "News", "tvg.news", 0));
+}
+
+TEST_CASE("ComputeRecordingExtendMinutes converts an hour to 60 minutes", "[TimerIdentity]")
+{
+  int extraMinutes = 0;
+  CHECK(ComputeRecordingExtendMinutes(1000, 1000 + 3600, extraMinutes));
+  CHECK(extraMinutes == 60);
+}

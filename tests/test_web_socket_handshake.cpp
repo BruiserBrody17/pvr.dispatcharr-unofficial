@@ -197,3 +197,10 @@ TEST_CASE("FindWebSocketAcceptHeader trims a tab after the colon and mixed-case 
   CHECK(FindWebSocketAcceptHeader("HTTP/1.1 101 Switching Protocols\r\nsEc-WebSocket-AcCePt:\tabc=\r\n\r\n") == "abc=");
   CHECK(FindWebSocketAcceptHeader("Sec-WebSocket-Accept:\t \r\n") == "");
 }
+
+TEST_CASE("IsWebSocketHandshakeAccepted accepts a 101 status line with no reason phrase", "[WebSocketHandshake]")
+{
+  // The reason phrase is optional (RFC 9112 section 4); every case above had one (the 2026-12-18 test-effectiveness
+  // sweep).
+  CHECK(IsWebSocketHandshakeAccepted("HTTP/1.1 101\r\nUpgrade: websocket\r\n"));
+}

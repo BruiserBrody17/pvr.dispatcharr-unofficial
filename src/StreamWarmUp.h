@@ -64,22 +64,18 @@ inline bool ShouldKeepWarmHold(bool stopRequested, long heldMs)
 
 enum class WarmStreamStep
 {
-  kReady,  // the proxy sent the first bytes: the channel is running
   kRetry,  // not yet: the channel is still coming up, or the answer was lost
   kGiveUp, // an answer that will not change (not found, refused), or the budget is spent
 };
 
-// What to do after one warm-up request. `transferFailed` is a transport-level failure (refused, reset, timed out) that
-// we did not cause; the request is ended by the addon itself once the first bytes arrive, which is `gotData`.
+// What to do after a warm-up request that brought no data (one that did has attached the hold, and its caller is done
+// before asking). `transferFailed` is a transport-level failure (refused, reset, timed out) that we did not cause.
 // 503 is the proxy saying the channel is not ready yet (it sends `Retry-After: 1`); 502 and 504 are a gateway in front
 // of it saying the same; and a plain 500 from the proxy was seen once in a live run of twenty cold starts, answered at
 // once while the channel was being set up, with the next attempt fine. Any other status, 401, 403 and 404 included, is
 // the server's answer to the channel itself and asking again changes nothing.
-inline WarmStreamStep DecideWarmStreamStep(bool transferFailed, long httpCode, bool gotData, long elapsedMs,
-                                           long budgetMs)
+inline WarmStreamStep DecideWarmStreamStep(bool transferFailed, long httpCode, long elapsedMs, long budgetMs)
 {
-  if (!transferFailed && httpCode == 200 && gotData)
-    return WarmStreamStep::kReady;
   if (elapsedMs >= budgetMs)
     return WarmStreamStep::kGiveUp;
   if (transferFailed || httpCode == 503 || httpCode == 502 || httpCode == 504 || httpCode == 500 || httpCode == 0)

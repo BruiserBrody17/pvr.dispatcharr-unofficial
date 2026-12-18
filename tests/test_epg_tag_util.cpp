@@ -434,3 +434,10 @@ TEST_CASE("IsWithinCatchupWindow refuses a start at the parse floor", "[EpgTagUt
   CHECK_FALSE(IsWithinCatchupWindow(true, 0, kEarliestRepresentableTime, now));
   CHECK_FALSE(IsWithinCatchupWindow(true, 7, kEarliestRepresentableTime, kLatestRepresentableTime));
 }
+
+// The 2026-12-18 test-effectiveness sweep: the smallest values each check accepts.
+TEST_CASE("Episode 1 alone marks a series, and one day back is asked for", "[EpgTagUtil]")
+{
+  CHECK(ComputeEpgTagFlags(false, false, false, 0, 1, false) == (1u << 0));
+  CHECK(BuildXmlTvQuery(1) == "?tvg_id_source=channel_number&prev_days=1");
+}

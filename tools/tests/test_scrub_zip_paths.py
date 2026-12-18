@@ -204,6 +204,13 @@ def test_a_prefix_that_is_not_a_real_absolute_path_is_refused(bad):
         scrub.check_prefix(bad)
 
 
+def test_the_shortest_prefix_is_six_characters():
+    # "/build" is the replacement, so a shorter prefix could not be overwritten in place.
+    with pytest.raises(ValueError):
+        scrub.check_prefix("/home")
+    assert scrub.check_prefix("/homes") == b"/homes"
+
+
 def test_a_trailing_slash_is_ignored():
     assert scrub.check_prefix(_HOME.decode() + "/") == _HOME
 

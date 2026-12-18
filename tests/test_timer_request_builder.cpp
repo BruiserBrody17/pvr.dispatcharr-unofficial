@@ -479,3 +479,13 @@ TEST_CASE("A new rule's body carries the chosen title mode and nothing for exact
   CHECK(search["title_mode"] == "search");
   CHECK(search["mode"] == "new");
 }
+
+// The 2026-12-18 test-effectiveness sweep: id 1 is the first id a server hands out (the only EPG source on a server
+// with one), and every case above used larger ids, so a "> 1" in place of "> 0" went unnoticed.
+TEST_CASE("The request builders send an id of 1", "[TimerRequestBuilder]")
+{
+  CHECK(BuildSeriesRuleRequestBody(0, "", "My Show", false, "", "", "", false, /*epgSourceId=*/1)["epg_source_id"] ==
+        1);
+  CHECK(BuildSeriesRuleDeleteQuery("My Show", "", 1) == "?title=My%20Show&epg_source_id=1");
+  CHECK(BuildOneTimeRecordingPatchBody(1000, 2000, /*channelId=*/1)["channel"] == 1);
+}

@@ -1241,7 +1241,7 @@ void DispatcharrClient::RunWarmHold(WarmHold& hold, const std::string& url, long
     lastError =
         "HTTP " + std::to_string(httpCode) + (transferFailed ? std::string(", ") + curl_easy_strerror(res) : "");
     if (hold.stop.load() || m_abortRequests.load() ||
-        DecideWarmStreamStep(transferFailed, httpCode, false, elapsedMs, budgetMs) != WarmStreamStep::kRetry)
+        DecideWarmStreamStep(transferFailed, httpCode, elapsedMs, budgetMs) != WarmStreamStep::kRetry)
       break;
     // The proxy asks for a second (Retry-After: 1); a transport failure gets the same pause rather than a tight loop.
     for (int i = 0; i < 10 && !hold.stop.load() && !m_abortRequests.load(); ++i)

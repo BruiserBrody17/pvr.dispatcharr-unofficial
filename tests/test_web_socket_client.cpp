@@ -714,4 +714,124 @@ TEST_CASE("a stop request ends a pong send that is blocked on a full send buffer
   CHECK(afterStop < 2.0); // one 500 ms slice, with room for a loaded runner
 }
 
+// The 2026-12-18 test-effectiveness sweep: the failure paths below were each removable with no test failing (a peer
+// that drops the connection with no close frame, both deadlines when nothing asks the client to stop, a 64-bit
+// continuation length, and a fragmentation error from DecideWebSocketDataFrameAction() that the client ignored).
+
+TEST_CASE("a peer that drops the connection without a close frame ends the read at once", "[WebSocketClient]")
+{
+  // The server finishes the handshake and closes. curl_easy_recv() then answers OK with no bytes; without the check for
+  // that, the read loop spun without ever reaching its stop or deadline checks.
+  LocalWebSocketServer server([](int, const std::atomic<bool>&) {});
+  WebSocketClient client;
+  std::string error;
+  REQUIRE(client.Connect("127.0.0.1", server.port(), false, "/ws/", false, 5, error));
+  std::string message;
+  const auto start = Clock::now();
+  CHECK(client.ReceiveTextMessage(message, 3, error) == -1);
+  CHECK(SecondsSince(start) < 2.0);
+  CHECK(error.find("closed by peer") != std::string::npos);
+}
+
+TEST_CASE("a handshake the server never answers fails at the connect timeout", "[WebSocketClient]")
+{
+  LocalWebSocketServer server(
+      [](int, const std::atomic<bool>& stop)
+      {
+        while (!stop)
+          std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      },
+      [](const std::string&) { return std::string(); });
+  WebSocketClient client;
+  std::string error;
+  const auto start = Clock::now();
+  CHECK_FALSE(client.Connect("127.0.0.1", server.port(), false, "/ws/", false, 1, error));
+  CHECK(SecondsSince(start) < 4.0);
+  CHECK(error.find("Timed out waiting for the WebSocket handshake response") != std::string::npos);
+}
+
+TEST_CASE("a pong send blocked on a full send buffer ends at the send deadline with no stop request",
+          "[WebSocketClient]")
+{
+  // The same flood as the stop-request test above, with no stop: the pong send's own deadline (the read's timeout)
+  // must end it. Without that deadline the send waited for ever.
+  std::atomic<bool> jammed{false};
+  LocalWebSocketServer server(
+      [&jammed](int fd, const std::atomic<bool>& stop)
+      {
+        const int small = 2048;
+        setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &small, sizeof(small));
+        const auto ping = Frame(0x9, std::string(125, 'p'));
+        auto blockedSince = Clock::time_point{};
+        size_t offset = 0;
+        while (!stop)
+        {
+          const ssize_t n = send(fd, ping.data() + offset, ping.size() - offset, MSG_NOSIGNAL | MSG_DONTWAIT);
+          if (n > 0)
+          {
+            offset = (offset + static_cast<size_t>(n)) % ping.size();
+            blockedSince = Clock::time_point{};
+            continue;
+          }
+          if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
+            return;
+          if (blockedSince == Clock::time_point{})
+            blockedSince = Clock::now();
+          else if (Clock::now() - blockedSince > std::chrono::milliseconds(1000))
+            jammed = true;
+          std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+      });
+  WebSocketClient client;
+  std::string error;
+  REQUIRE(client.Connect("127.0.0.1", server.port(), false, "/ws/", false, 5, error));
+  std::string message;
+  const auto start = Clock::now();
+  const int result = client.ReceiveTextMessage(message, 2, error);
+  const double took = SecondsSince(start);
+  if (!jammed)
+    SKIP("this kernel's socket buffers absorbed the whole flood, so no send ever blocked");
+  CAPTURE(result, error);
+  CHECK(took < 10.0);
+}
+
+TEST_CASE("a continuation whose 64-bit length would wrap the running total is refused", "[WebSocketClient]")
+{
+  // The per-frame half of the size check is what stops a length near 2^64 wrapping m_assembledMessage.size() + len to
+  // something small; an unfragmented frame alone cannot tell the two halves apart.
+  LocalWebSocketServer server(
+      [](int fd, const std::atomic<bool>& stop)
+      {
+        SendBytes(fd, Frame(0x1, "a", /*fin=*/false));
+        SendBytes(fd, {0x80, 127, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF});
+        while (!stop)
+          std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      });
+  WebSocketClient client;
+  std::string error;
+  REQUIRE(client.Connect("127.0.0.1", server.port(), false, "/ws/", false, 5, error));
+  std::string message;
+  CHECK(client.ReceiveTextMessage(message, 2, error) == -1);
+  CHECK(error.find("sanity limit") != std::string::npos);
+}
+
+TEST_CASE("a new text frame in the middle of a fragmented message ends the read as a protocol error",
+          "[WebSocketClient]")
+{
+  LocalWebSocketServer server(
+      [](int fd, const std::atomic<bool>& stop)
+      {
+        SendBytes(fd, Frame(0x1, "a", /*fin=*/false));
+        SendBytes(fd, Frame(0x1, "b", /*fin=*/true));
+        while (!stop)
+          std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      });
+  WebSocketClient client;
+  std::string error;
+  REQUIRE(client.Connect("127.0.0.1", server.port(), false, "/ws/", false, 5, error));
+  std::string message;
+  CHECK(client.ReceiveTextMessage(message, 1, error) == -1);
+  CHECK(error.find("fragmentation") != std::string::npos);
+}
+
 #endif

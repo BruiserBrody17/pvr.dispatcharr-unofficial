@@ -146,7 +146,9 @@ TEST_CASE("ClassifyRefreshTokenFailure reads a 5xx refresh by what a probe with 
   CHECK(ClassifyRefreshTokenFailure(500, 200) == RefreshTokenFailure::kHeldTokenWorks);
   CHECK(ClassifyRefreshTokenFailure(502, 204) == RefreshTokenFailure::kHeldTokenWorks);
   // The probe failed too, or was not made: still an outage.
-  for (long probe : {0L, -1L, 403L, 500L, 502L})
+  // A redirect is not the token working either: only a 2xx is (the 2026-12-18 test-effectiveness sweep).
+  CHECK(ClassifyRefreshTokenFailure(503, 299) == RefreshTokenFailure::kHeldTokenWorks);
+  for (long probe : {0L, -1L, 300L, 302L, 403L, 500L, 502L})
     CHECK(ClassifyRefreshTokenFailure(500, probe) == RefreshTokenFailure::kTransient);
   // No response to the refresh is never probed, whatever a probe would have said.
   CHECK(ClassifyRefreshTokenFailure(0, 401) == RefreshTokenFailure::kTransient);

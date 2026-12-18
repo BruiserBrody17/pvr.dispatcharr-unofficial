@@ -978,3 +978,9 @@ TEST_CASE("Programmes are keyed by their channel attribute, in document order pe
   CHECK(out.at("2")[0].title == "B1");
   CHECK(out.at("2")[1].title == "B2");
 }
+
+TEST_CASE("ParseXmlTvTime refuses a time one digit short", "[XmlTvParser]")
+{
+  // The 2026-12-18 test-effectiveness sweep: 14 digits is the shortest the parser takes.
+  CHECK(ParseXmlTvTime("2026010112000") == 0);
+}

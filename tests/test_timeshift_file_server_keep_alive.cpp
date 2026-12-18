@@ -139,3 +139,15 @@ TEST_CASE("A live open probes the file server unless the manifest route has just
   CHECK_FALSE(ShouldProbeTimeshiftFileServerOnOpen("", ""));
   CHECK_FALSE(ShouldProbeTimeshiftFileServerOnOpen("", base));
 }
+
+TEST_CASE("Never answered and never tried read as such just after the steady clock's epoch", "[timeshift_keep_alive]")
+{
+  // The steady clock's zero is boot on Linux, so a stream opened seconds after boot has "now" close to the
+  // value-initialised time point that means "never". Without the explicit "never" checks, never answered read as
+  // answered just now (the 2026-12-18 test-effectiveness sweep; the same trap Staleness.h's tests pin).
+  const Clock::time_point now = Clock::time_point{} + std::chrono::seconds(3);
+  CHECK(DecideTailWaitFileServerCheck(false, Clock::time_point{}, Clock::time_point{}, now) ==
+        TailWaitFileServerCheck::kProbe);
+  CHECK(DecideTailWaitFileServerCheck(false, Clock::time_point{}, now, now) == TailWaitFileServerCheck::kUnknown);
+  CHECK(ShouldSendTimeshiftHeartbeatAction(true, Clock::time_point{}, now, std::chrono::seconds(10)));
+}

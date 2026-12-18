@@ -247,6 +247,19 @@ def test_resolve_url_path_rejects_dotdot_component():
     assert (channel_uuid, path) == (None, None)
 
 
+def test_resolve_url_path_rejects_a_dotdot_into_another_channel(tmp_path):
+    """The token is checked against the first path component, so `/<A>/../<B>/seg.ts` would be authorised with A's
+    token and served from B's directory: both resolve under storage_path, so the later containment check passes it.
+    The literal ".." guard is the only thing refusing it (2026-12-18 test-effectiveness sweep)."""
+    other = "99999999-8888-7777-6666-555555555555"
+    for channel in (_UUID, other):
+        (tmp_path / channel).mkdir()
+        (tmp_path / channel / "seg_00001.ts").write_bytes(b"x")
+
+    channel_uuid, path = _resolve_request(f"/{_UUID}/../{other}/seg_00001.ts", str(tmp_path))
+    assert (channel_uuid, path) == (None, None)
+
+
 def test_resolve_url_path_rejects_missing_filename():
     channel_uuid, path = _resolve_request(f"/{_UUID}", "/data/timeshift")
     assert (channel_uuid, path) == (None, None)
@@ -296,6 +309,16 @@ def test_redact_token_query_param_stops_at_the_next_query_param():
     text = "GET /uuid/seg0.ts?viewer_id=v1&token=abc123&other=1 HTTP/1.1"
     redacted = timeshift_buffer_plugin._redact_token_query_param(text)
     assert redacted == "GET /uuid/seg0.ts?viewer_id=v1&token=REDACTED&other=1 HTTP/1.1"
+
+
+def test_redact_token_query_param_redacts_a_real_tokens_dashes_and_underscores():
+    """A real token is secrets.token_urlsafe(24): 32 characters from [A-Za-z0-9_-]. Nothing of it may survive."""
+    token = "Ab-_9xYz_Q-1234567890abcdefGHIJ_"
+    text = f'"GET /uuid/seg0.ts?token={token}&viewer_id=v1 HTTP/1.1" 200 -'
+    assert (
+        timeshift_buffer_plugin._redact_token_query_param(text)
+        == '"GET /uuid/seg0.ts?token=REDACTED&viewer_id=v1 HTTP/1.1" 200 -'
+    )
 
 
 def test_redact_token_query_param_leaves_text_with_no_token_unchanged():
@@ -3604,6 +3627,26 @@ def test_run_start_buffer_cleans_up_dead_buffer_and_starts_fresh(monkeypatch, tm
     assert deleted == [_UUID]
 
 
+@pytest.mark.parametrize("outcome", ["replaced", "contended"])
+def test_run_start_buffer_backs_off_when_a_dead_buffers_state_changes_under_it(monkeypatch, tmp_path, outcome):
+    """The dead buffer's state is deleted only while it is still that instance; a state that was replaced, or kept
+    changing (contended), may belong to a start that took the lock since, so its files are left alone and the caller
+    retries."""
+    dead_state = {"channel_uuid": _UUID, "pid": 999, "http_port": 9192}
+    monkeypatch.setattr(timeshift_buffer_plugin, "_get_buffer_state", lambda uuid: dict(dead_state))
+    monkeypatch.setattr(timeshift_buffer_plugin, "_is_process_alive", lambda pid, *_a: False)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_delete_buffer_state_if_instance", lambda uuid, state: outcome)
+    monkeypatch.setattr(
+        timeshift_buffer_plugin, "_remove_channel_files", lambda state, logger: pytest.fail("must not remove files")
+    )
+    monkeypatch.setattr(timeshift_buffer_plugin, "_start_ffmpeg", lambda *a, **k: pytest.fail("must not start"))
+
+    result, _logger = _run(monkeypatch, "start_buffer", {"channel_uuid": _UUID}, {}, tmp_path)
+
+    assert result["status"] == "error"
+    assert result["retryable"] is True
+
+
 def test_run_start_buffer_tears_down_and_restarts_a_buffer_with_a_stale_http_port(monkeypatch, tmp_path):
     """The real bug this fixes: a settings change to http_port left an
     already-running buffer's own stored port stale -- reattaching would
@@ -4833,6 +4876,22 @@ def test_iter_buffer_states_skips_a_channel_that_is_not_a_string(monkeypatch):
 
     assert [state["channel_uuid"] for state in timeshift_buffer_plugin._iter_buffer_states()] == [_UUID]
     assert logged == ["k1", "k2"]
+
+
+def test_iter_buffer_states_skips_a_key_that_vanished_between_listing_and_read(monkeypatch):
+    """A buffer torn down between the key listing and its read: get() answers None, which json.loads() raises TypeError
+    on, not the ValueError caught for an unreadable state."""
+    values = {"k1": None, "k2": json.dumps({"channel_uuid": _UUID})}
+
+    class _Client:
+        def get(self, key):
+            return values[key]
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: _Client())
+    monkeypatch.setattr(timeshift_buffer_plugin, "_list_buffer_keys", lambda: list(values))
+    monkeypatch.setattr(timeshift_buffer_plugin, "_log_unreadable_state_once", lambda key: None)
+
+    assert [state["channel_uuid"] for state in timeshift_buffer_plugin._iter_buffer_states()] == [_UUID]
 
 
 def test_ensure_reaper_running_updates_settings_even_when_already_running(monkeypatch):
@@ -9066,22 +9125,31 @@ def test_scrub_removes_an_idle_tombstone_and_keeps_a_busy_one_and_other_dot_dire
     idle = tmp_path / f".{_UUID}.removing-0123abcd"
     busy = tmp_path / ".22222222-2222-2222-2222-222222222222.removing-89abcdef"
     other = tmp_path / ".snapshots"
-    for d in (idle, busy, other):
+    near_misses = [tmp_path / f".{_UUID}.removing-0123abcd.bak", tmp_path / f".{'-' * 36}.removing-0123abcd"]
+    for d in (idle, busy, other, *near_misses):
         d.mkdir()
         (d / "seg_00001.ts").write_bytes(b"x")
     old_mtime = time.time() - 3600
-    for d in (idle, other):
+    for d in (idle, other, *near_misses):
         os.utime(d, (old_mtime, old_mtime))
 
     removed = timeshift_buffer_plugin._scrub_orphaned_dirs(str(tmp_path), min_age_seconds=60, logger=_FakeLogger())
 
     assert removed == [idle.name]
-    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([busy.name, other.name])
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([busy.name, other.name, *(d.name for d in near_misses)])
 
 
 def test_is_tombstone_name():
     assert timeshift_buffer_plugin._is_tombstone_name(f".{_UUID}.removing-0123abcd")
-    for name in (_UUID, f"{_UUID}.removing-0123abcd", f".{_UUID}.removing-0123", ".X.removing-0123abcd", ".git"):
+    for name in (
+        _UUID,
+        f"{_UUID}.removing-0123abcd",
+        f".{_UUID}.removing-0123",
+        ".X.removing-0123abcd",
+        ".git",
+        f".{_UUID}.removing-0123abcd.bak",  # a near miss: only the whole name is a tombstone's
+        f".{'-' * 36}.removing-0123abcd",  # 36 characters of the class, but not a uuid
+    ):
         assert not timeshift_buffer_plugin._is_tombstone_name(name)
 
 
@@ -9735,6 +9803,20 @@ def test_an_owner_file_naming_another_running_ffmpeg_is_not_replaced(tmp_path, m
     assert timeshift_buffer_plugin._read_owner_file(tmp_path)["pid"] == 5555
     assert not list(tmp_path.glob("*.tmp"))
     assert any(level == "warning" and "another running ffmpeg" in msg for level, msg in logger.calls)
+
+
+def test_an_owner_file_that_cannot_be_written_does_not_fail_the_start(tmp_path, monkeypatch):
+    monkeypatch.setattr(timeshift_buffer_plugin, "_is_process_alive", lambda pid, ticks=None: False)
+
+    def refuse(*_a, **_k):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(timeshift_buffer_plugin.os, "replace", refuse)
+    logger = _FakeLogger()
+
+    timeshift_buffer_plugin._write_owner_file(tmp_path, 4242, 777, 2.0, logger)
+
+    assert any(level == "exception" and "owner file" in msg for level, msg in logger.calls)
 
 
 def test_an_owner_file_naming_a_dead_ffmpeg_or_the_same_one_is_replaced(tmp_path, monkeypatch):
@@ -10627,10 +10709,23 @@ def test_a_second_restart_carries_both_earlier_runs_over(tmp_path):
                      id="out-of-order"),
         pytest.param('[[true, "seg_00001.ts", 2000], [2, "seg_00002.ts", "2000"], [3, "seg_00003.ts"]]', [],
                      id="wrong-types"),
+        pytest.param('[[1, "seg_00001.ts", 2000, "x"], [2, "seg_00002.ts", 2000]]', [(2, "seg_00002.ts", 2000)],
+                     id="too-many-fields"),
+        pytest.param('[[1, "seg_00001.ts", 2000], [1, "seg_00001.ts", 2000]]', [(1, "seg_00001.ts", 2000)],
+                     id="repeated-sequence"),
     ],
 )  # fmt: skip
 def test_parse_earlier_segments(text, expected):
     assert timeshift_buffer_plugin._parse_earlier_segments(text) == expected
+
+
+def test_merge_listed_segments_drops_a_carried_over_entry_live_m3u8_already_lists():
+    """Before the new ffmpeg writes its own playlist, live.m3u8 is still the old one's and earlier.json repeats its
+    entries: one with live's first sequence is the same segment, listed once."""
+    live = [(5, "seg_00005.ts", 2000), (6, "seg_00006.ts", 2000)]
+    earlier = [(4, "seg_00004.ts", 2000), (5, "seg_00005.ts", 2000)]
+
+    assert timeshift_buffer_plugin._merge_listed_segments(earlier, live, None) == [(4, "seg_00004.ts", 2000), *live]
 
 
 @pytest.mark.parametrize(

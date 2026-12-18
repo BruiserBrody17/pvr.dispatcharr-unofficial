@@ -250,7 +250,13 @@ TEST_CASE("EtagHeaderCallback keeps nothing that could not go back in a request 
   for (const std::string& value :
        {std::string("abc"), std::string("\"a\"b\""), std::string("\"a b\""), std::string("\"a\rb\""),
         std::string("\"a\nIf-Match: x\""), std::string("\"\xc3\xa9\""), std::string("W/abc"), std::string("\""),
-        std::string(""), "\"" + std::string(kMaxEntityTagBytes, 'a') + "\""})
+        std::string(""), "\"" + std::string(kMaxEntityTagBytes, 'a') + "\"",
+        // The 2026-12-18 test-effectiveness sweep: a bad byte as the first, last or only character, DEL, and a missing
+        // closing quote (every case above had the bad byte in the middle).
+        std::string("\"\rab\""), std::string("\" \""), std::string("\"ab\n\""),
+        std::string("\"a\x7F"
+                    "b\""),
+        std::string("\"abc"), std::string("W/\"abc")})
   {
     CAPTURE(value);
     CHECK_FALSE(IsUsableEntityTag(value));
@@ -261,6 +267,15 @@ TEST_CASE("EtagHeaderCallback keeps nothing that could not go back in a request 
   CHECK(IsUsableEntityTag("\"\""));
   CHECK(IsUsableEntityTag("W/\"\""));
   CHECK(IsUsableEntityTag("\"" + std::string(kMaxEntityTagBytes - 2, 'a') + "\""));
+}
+
+TEST_CASE("EtagHeaderCallback skips a tab after the colon", "[CurlCallbacks]")
+{
+  // Optional whitespace after a header's colon may be a tab (RFC 9110 section 5.6.3); the sweep's mutant that skipped
+  // spaces only went unnoticed (the 2026-12-18 test-effectiveness sweep).
+  std::string etag;
+  CallHeader(EtagHeaderCallback, "ETag:\t\"x\"\r\n", &etag);
+  CHECK(etag == "\"x\"");
 }
 
 // ---------------------------------------------------------------------
@@ -381,6 +396,12 @@ TEST_CASE("The per-call-site ceilings leave real payloads plenty of room", "[Cur
   CHECK(kMaxJsonResponseBytes >= 64u * 1024u * 1024u);
   CHECK(kMaxXmlTvResponseBytes >= 256u * 1024u * 1024u);
   CHECK(kMaxPlaylistResponseBytes >= 32u * 1024u * 1024u);
+  // And no more than the address space allows: a body near a ceiling needs one contiguous allocation of up to twice
+  // its size, so the 32-bit values are lower (the 2026-12-18 test-effectiveness sweep: only lower bounds were pinned).
+  constexpr size_t kMiB = 1024u * 1024u;
+  CHECK(kMaxJsonResponseBytes <= (sizeof(void*) >= 8 ? 128u : 64u) * kMiB);
+  CHECK(kMaxXmlTvResponseBytes <= (sizeof(void*) >= 8 ? 512u : 256u) * kMiB);
+  CHECK(kMaxPlaylistResponseBytes <= (sizeof(void*) >= 8 ? 64u : 32u) * kMiB);
 }
 
 // ---------------------------------------------------------------------
