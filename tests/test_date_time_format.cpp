@@ -285,3 +285,10 @@ TEST_CASE("SecondsSinceMidnightFromString ignores everything after the third fie
   CHECK(SecondsSinceMidnightFromString("01:02:03:04") == 3723);
   CHECK(SecondsSinceMidnightFromString("01:02:03") == 3723);
 }
+
+TEST_CASE("TimeFromIso reads a time with no zone suffix as UTC, and refuses one a character short", "[DateTimeFormat]")
+{
+  // 19 characters is the shortest time the parser takes (the 2026-12-18 test-effectiveness sweep).
+  CHECK(TimeFromIso("2026-01-01T00:00:00") == 1767225600);
+  CHECK(TimeFromIso("2026-01-01T00:00:0") == 0);
+}

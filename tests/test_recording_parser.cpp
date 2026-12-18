@@ -797,3 +797,17 @@ TEST_CASE("ClampedDurationSeconds takes a start or end at the parse bounds witho
   CHECK(ClampedDurationSeconds(kEarliestRepresentableTime, kLatestRepresentableTime) == 2147483647);
   CHECK(ClampedDurationSeconds(now, kEarliestRepresentableTime) == 0);
 }
+
+TEST_CASE("ParseRecordingFields reads comskip's result from custom_properties", "[RecordingParser]")
+{
+  // ParseComskipInfo() is tested on its own (test_edl_decision.cpp); this pins that the recording parser calls it,
+  // since GetRecordingEdl() reads the result off the parsed recording (the 2026-12-18 test-effectiveness sweep).
+  json item = {{"id", 1},
+               {"start_time", "2026-01-01T00:00:00Z"},
+               {"end_time", "2026-01-01T01:00:00Z"},
+               {"custom_properties", {{"comskip", {{"status", "completed"}, {"skipped", true}}}}}};
+  Recording r = ParseRecordingFields(item, kEnd + 60);
+  CHECK(r.comskip.present);
+  CHECK(r.comskip.status == "completed");
+  CHECK(r.comskip.noCommercials);
+}

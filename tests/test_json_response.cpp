@@ -261,6 +261,11 @@ TEST_CASE("ParseJsonResponseBody fails a document with more values than the boun
   CHECK(out == nlohmann::json({{"a", 1}}));
   // A left-out subtree builds nothing and does not count.
   CHECK(ParseJsonResponseBody("[1," + NestedArrayText(100) + "]", out, error, nullptr, 1, 2));
+  // Nor do the keys of a left-out object (the 2026-12-18 test-effectiveness sweep: arrays have no keys, so the case
+  // above could not see keys being counted before the depth check).
+  bool dropped = false;
+  CHECK(ParseJsonResponseBody(R"({"a":{"b":1,"c":2,"d":3}})", out, error, &dropped, 1, 2));
+  CHECK(dropped);
   // The default bound follows the byte ceiling: at 3 bytes a value, a body at the ceiling would pass it.
   CHECK(kMaxJsonResponseValues == kMaxJsonResponseBytes / 10);
 }

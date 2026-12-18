@@ -499,3 +499,28 @@ TEST_CASE("BuildRecurringRuleEditPatch assembles UpdateTimer()'s PATCH", "[Recur
     c.check(BuildRecurringRuleEditPatch(request));
   }
 }
+
+TEST_CASE("a patch with any one field set is not empty", "[RecurringRuleEdit]")
+{
+  // UpdateTimer() sends nothing for an empty patch, so a field IsEmpty() forgot would be an edit dropped while Kodi is
+  // told it succeeded. Every other test here only asserts the empty case (the 2026-12-18 test-effectiveness sweep).
+  RecurringRuleEditPatch p;
+  CHECK(p.IsEmpty());
+  const std::vector<std::function<void(RecurringRuleEditPatch&)>> setters = {
+      [](RecurringRuleEditPatch& q) { q.channelId = 7; },
+      [](RecurringRuleEditPatch& q) { q.name = "Evening News"; },
+      [](RecurringRuleEditPatch& q) { q.daysOfWeek = std::vector<int>{1}; },
+      [](RecurringRuleEditPatch& q) { q.startTimeOfDaySeconds = 0; },
+      [](RecurringRuleEditPatch& q) { q.endTimeOfDaySeconds = 0; },
+      [](RecurringRuleEditPatch& q) { q.startDate = 0; },
+      [](RecurringRuleEditPatch& q) { q.enabled = false; },
+      [](RecurringRuleEditPatch& q) { q.endDate = 0; },
+  };
+  for (std::size_t i = 0; i < setters.size(); ++i)
+  {
+    CAPTURE(i);
+    RecurringRuleEditPatch one;
+    setters[i](one);
+    CHECK_FALSE(one.IsEmpty());
+  }
+}

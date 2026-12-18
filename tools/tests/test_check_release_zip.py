@@ -73,6 +73,8 @@ def _unix_path(top):
         _unix_path(b"root"),
         _unix_path(b"var/folders"),
         b"/actions-runner/_work/x",
+        b"/home/x/runner/_work/repo",
+        b"/opt/runners/_work/repo",
         b"/__w/repo/repo",
         b"C:\\build\\obj\\x.pdb",
         b"c:\\anything",
@@ -134,6 +136,89 @@ def test_a_non_ascii_blocklist_term_matches_utf8_content(tmp_path):
     assert gate.check_zip(path, ["Zurich"]) == []
 
 
+@pytest.mark.parametrize("term", ["first.last+tag", "name(1)", "a[b"])
+def test_a_blocklist_term_with_regex_metacharacters_matches_literally(term):
+    # An e-mail sub-address or a bracketed name is a plain string to block, never a pattern.
+    data = b"... " + term.encode() + b"@example.invalid ..."
+    assert len(gate.scan_member("addon/f.txt", data, [term])) == 1
+    assert gate.scan_member("addon/f.txt", b"nothing here", [term]) == []
+
+
+def test_a_blocklist_term_with_regex_metacharacters_matches_an_entry_name_literally(tmp_path):
+    path = _zip(tmp_path / "a.zip", {"addon/first.last+tag.txt": b"x"})
+    assert any("entry name" in p for p in gate.check_zip(path, ["first.last+tag"]))
+
+
+def test_a_non_ascii_term_beyond_cp1252_is_found_in_utf16_content(tmp_path):
+    # Only the UTF-16 views can see it: no 8-bit code page holds the term, so the byte view has no form of it.
+    path = _zip(
+        tmp_path / "a.zip",
+        {"addon/lib.dll": b"\x00" + "xx \u043f\u0440\u0438\u043c\u0435\u0440 yy".encode("utf-16-le")},
+    )
+    assert any("blocklist" in p for p in gate.check_zip(path, ["\u041f\u0420\u0418\u041c\u0415\u0420"]))
+
+
+def test_a_term_in_utf16_text_written_decomposed_is_found(tmp_path):
+    # macOS writes "u" plus a combining diaeresis (NFD); the term is typed as one character (NFC).
+    path = _zip(tmp_path / "a.zip", {"addon/lib.dll": "xx Zu\u0308rich-Box yy".encode("utf-16-le")})
+    assert any("blocklist" in p for p in gate.check_zip(path, ["Z\u00fcrich-Box"]))
+
+
+def test_an_entry_name_stored_as_utf8_without_the_flag_is_read_as_utf8(tmp_path):
+    # Info-ZIP's zip on Linux writes a UTF-8 name without flag 0x800; unzip and Kodi show it as UTF-8. The case differs
+    # from the term, which only the character views fold beyond ASCII.
+    name = "addon/\u043f\u0440\u0438\u043c\u0435\u0440.txt".encode("utf-8")
+    path = _raw_zip(tmp_path / "a.zip", name, b"x", b"")
+    problems = gate.check_zip(path, ["\u041f\u0420\u0418\u041c\u0415\u0420"])
+    assert any("entry name" in p and "UTF-8" in p for p in problems), problems
+
+
+def test_an_entry_name_stored_in_cp1252_is_read_as_its_bytes(tmp_path):
+    # A Windows tool stores the name in its code page; 0x9C is cp1252's "oe" ligature, a control character elsewhere.
+    path = _raw_zip(tmp_path / "a.zip", b"addon/c\x9cur.txt", b"x", b"")
+    problems = gate.check_zip(path, ["c\u0153ur"])
+    assert any("entry name" in p and "stored bytes" in p for p in problems), problems
+
+
+def test_an_entry_name_stored_in_cp437_is_read_as_zipfile_reads_it(tmp_path):
+    # Without the UTF-8 flag zipfile decodes a name as cp437, where 0xE2 0xE0 0xE3 are three Greek letters no 8-bit
+    # code page of the byte view holds.
+    path = _raw_zip(tmp_path / "a.zip", b"addon/\xe2\xe0\xe3.txt", b"x", b"")
+    problems = gate.check_zip(path, ["\u0393\u03b1\u03c0"])
+    assert any("entry name" in p and "as zipfile reads it" in p for p in problems), problems
+
+
+def test_an_allowed_upstream_string_is_allowed_only_in_a_member_named_exactly_like_its_library(tmp_path):
+    kodi_path = b"C:\\code\\kodi-deps\\Build\\x64"
+    openssl = b"C:\\Program Files\\Common Files\\SSL"
+    for member in ("addon/notlibcurl.dll.txt", "addon/libcurl.dll.txt", "addon/xzlib.dll", "addon/notlibssl.dll.txt"):
+        for allowed in (kodi_path, openssl):  # one at a time: each has its own member-name rule
+            path = _zip(tmp_path / "a.zip", {member: allowed})
+            assert gate.check_zip(path, []), (member, allowed)
+
+
+def test_a_single_stray_byte_between_entries_fails(tmp_path):
+    problems = gate.check_zip(_two_entry_zip(tmp_path / "a.zip", between=b"x"), [])
+    assert any("1 byte(s)" in p and "belong to no entry" in p for p in problems), problems
+
+
+def test_a_deflated_directory_entry_fails(tmp_path):
+    # Deflating nothing still stores two bytes: data, though its uncompressed size is 0.
+    path = tmp_path / "a.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr(zipfile.ZipInfo("addon/", date_time=_STAMP), b"", compress_type=zipfile.ZIP_DEFLATED)
+    assert any("directory entry addon/ carries data" in p for p in gate.check_zip(str(path), []))
+
+
+def test_a_zip64_end_record_fails(tmp_path, monkeypatch):
+    # zipfile writes the zip64 end record and its locator once there are more entries than ZIP_FILECOUNT_LIMIT; a
+    # release zip never comes near 65535, so a smaller limit stands in for it.
+    monkeypatch.setattr(zipfile, "ZIP_FILECOUNT_LIMIT", 1)
+    path = _zip(tmp_path / "a.zip", {"addon/a.txt": b"a", "addon/b.txt": b"b"})
+    monkeypatch.undo()
+    assert any("no plain end-of-directory record" in p for p in gate.check_zip(path, []))
+
+
 def test_a_blocklist_term_in_an_entry_name_fails(tmp_path):
     path = _zip(tmp_path / "a.zip", {"addon/secrethost.txt": b"x"})
     assert any("entry name" in p for p in gate.check_zip(path, ["secrethost"]))
@@ -159,7 +244,8 @@ def _raw_zip(path, name, data, local_extra, local_time=None):
     """A one-entry stored zip, written byte by byte, whose local header carries `local_extra` while the central
     directory carries none (zipfile writes the same extra field to both), and `local_time` (DOS time and date) in
     place of the central directory's when given."""
-    encoded, crc, dos_time, dos_date = name.encode(), zlib.crc32(data), 0, (46 << 9) | (10 << 5) | 7
+    encoded = name if isinstance(name, bytes) else name.encode()  # stored as given, without the UTF-8 flag
+    crc, dos_time, dos_date = zlib.crc32(data), 0, (46 << 9) | (10 << 5) | 7
     local_dos_time, local_dos_date = local_time or (dos_time, dos_date)
     local = struct.pack(
         "<4sHHHHHIIIHH",
@@ -339,6 +425,12 @@ def test_a_symlink_within_the_zip_passes(tmp_path):
         ("addon/payload.bin", b"PK\x03\x04rest"),
         ("addon/payload.bin", b"\x1f\x8b\x08rest"),
         ("addon/payload.bin", b"\x00" * 257 + b"ustar\x0000"),
+        *[("addon/inner" + suffix, b"anything") for suffix in (".jar", ".apk", ".whl", ".tar", ".tgz", ".bz2")],
+        *[("addon/inner" + suffix, b"anything") for suffix in (".xz", ".7z", ".zst")],
+        ("addon/payload.bin", b"BZh91AY&SY"),
+        ("addon/payload.bin", b"\xfd7zXZ\x00rest"),
+        ("addon/payload.bin", b"7z\xbc\xaf\x27\x1crest"),
+        ("addon/payload.bin", b"\x28\xb5\x2f\xfdrest"),  # zstd
     ],
 )
 def test_an_archive_inside_the_zip_fails(tmp_path, name, data):
@@ -389,6 +481,7 @@ def test_a_debug_or_log_member_fails(tmp_path, name):
         "addon/resources/.ds_store",
         "addon/._plugin.py",
         "__MACOSX/addon/._addon.xml",
+        "__MACOSX/addon/addon.xml",  # the folder alone, without an AppleDouble name in it
         "addon/Thumbs.db",
         "addon/desktop.ini",
     ],
@@ -725,11 +818,25 @@ def test_a_stale_zip_renamed_to_the_new_version_fails(tmp_path):
     assert any("9.9.8" in p and "linux" in p for p in problems)
 
 
-@pytest.mark.parametrize("found", ["9.9.9", "9.9.8.1", "9.9.9.x"])
+@pytest.mark.parametrize("found", ["9.9.10", "9.9.9.1", "9.9.91", "9.9.9-1"])
+def test_an_addon_xml_version_that_only_starts_with_the_release_fails(tmp_path, found):
+    linux = gate.PREFIX + "9.9.9-linux.zip"
+    problems = _contents(tmp_path, _release(tmp_path, "9.9.9", {linux: found}), "9.9.9")
+    assert any("linux" in p and "addon.xml says version" in p for p in problems), problems
+
+
+@pytest.mark.parametrize("found", ["9.9.9", "9.9.8.1", "9.9.9.x", "9.9.9.1.2"])
 def test_the_coreelec_zip_must_carry_the_version_plus_its_revision(tmp_path, found):
     coreelec = next(n for n in _concrete("9.9.9") if "-coreelec-" in n)
     problems = _contents(tmp_path, _release(tmp_path, "9.9.9", {coreelec: found}), "9.9.9")
     assert any("coreelec" in p for p in problems)
+
+
+@pytest.mark.parametrize("stray", ["pvr.dispatcharr-unofficial.bak/addon.xml", "pvr.dispatcharr-unofficial-extra/x"])
+def test_an_addon_zip_with_a_sibling_folder_named_like_its_own_fails(tmp_path, stray):
+    linux = gate.PREFIX + "9.9.9-linux.zip"
+    problems = _contents(tmp_path, _release(tmp_path, "9.9.9", members={linux: {stray: b"x"}}), "9.9.9")
+    assert any("linux" in p and "outside its" in p for p in problems), problems
 
 
 def test_a_plugin_zip_whose_two_versions_disagree_fails(tmp_path):

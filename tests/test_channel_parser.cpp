@@ -219,3 +219,13 @@ TEST_CASE("ParseChannelJson treats a channel from a server without the radio fla
   CHECK_FALSE(ParseChannelJson(json::parse(R"({"id": 1})")).isRadio);
   CHECK_FALSE(ParseChannelJson(json::parse(R"({"id": 1, "is_radio": null, "effective_is_radio": null})")).isRadio);
 }
+
+TEST_CASE("ParseChannelJson and ParseChannelGroupJson default a missing id and catch-up days to 0", "[ChannelParser]")
+{
+  // 0 is "no id" everywhere the parsed channel is used; the 2026-12-18 test-effectiveness sweep found the defaults
+  // could change unnoticed.
+  const Channel ch = ParseChannelJson(json{{"name", "Channel A"}});
+  CHECK(ch.id == 0);
+  CHECK(ch.catchupDays == 0);
+  CHECK(ParseChannelGroupJson(json{{"name", "Group A"}}).id == 0);
+}

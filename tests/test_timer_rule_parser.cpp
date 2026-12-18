@@ -158,3 +158,11 @@ TEST_CASE("ParseRecurringRuleJson reads a deeply nested days_of_week on a 1 MiB 
   CHECK(rule.name == "Rule A");
   CHECK(rule.daysOfWeek == std::vector<int>{1});
 }
+
+TEST_CASE("ParseRecurringRuleJson keeps Sunday (6) from a parsed answer", "[TimerRuleParser]")
+{
+  // nlohmann stores a parsed non-negative integer as unsigned, so a server's answer takes the unsigned branch of the
+  // range check; a 6 built from a C++ int (the test above) takes the signed one. Nothing pinned the unsigned branch's
+  // upper bound (the 2026-12-18 test-effectiveness sweep).
+  CHECK(ParseRecurringRuleJson(json::parse(R"({"days_of_week":[0,6]})")).daysOfWeek == std::vector<int>{0, 6});
+}

@@ -478,3 +478,39 @@ TEST_CASE("A pinned rule never matches another channel's recording by guide id",
   std::vector<Recording> recordings = {MakeRecordingWithTvgId(8, "My Show", 1000, "guide.id.1")};
   CHECK(MatchRecordingsToSeriesRules(recordings, {pinned}).recordingRuleIndex[0] == -1);
 }
+
+// The 2026-12-18 test-effectiveness sweep: the regex case above passes even if description_mode is never read
+// ("fin.*" is not a substring of "finale" either), and no other case sets a description mode, so these pin that the
+// rule's own description mode is read, and read with the description's defaults rather than the title's.
+TEST_CASE("MatchRecordingsToSeriesRules reads the rule's description_mode", "[SeriesRuleMatching]")
+{
+  const auto linked = [](const std::string& description, const std::string& mode, const std::string& recDescription)
+  {
+    std::vector<TimerRule> rules = {MakeRule(1, "My Show", "exact", description, mode)};
+    std::vector<Recording> recordings = {MakeRecording(1, "My Show", 1000, true, false, 0, recDescription)};
+    return MatchRecordingsToSeriesRules(recordings, rules).recordingRuleIndex[0] == 0;
+  };
+  // A regex is not evaluated, even one that would match as plain text.
+  CHECK_FALSE(linked("finale", "regex", "finale"));
+  // A missing mode, and "exact" (a title-only mode), are a substring search for a description.
+  CHECK(linked("night", "", "Late night news"));
+  CHECK(linked("night", "exact", "Late night news"));
+  // "search" wants the term on word boundaries.
+  CHECK_FALSE(linked("nig", "search", "Late night news"));
+  CHECK(linked("night", "search", "Late night news"));
+}
+
+TEST_CASE("MatchRecordingsToSeriesRules keeps a link to rule 0 and an earliest recording at index 0",
+          "[SeriesRuleMatching]")
+{
+  // Index 0 is a real answer, not "unset" (-1): a pinned rule listed first is not overridden by the channel-less pass,
+  // and a later recording does not replace an earlier one that sits at index 0 (the 2026-12-18 test-effectiveness
+  // sweep: the tests above only ever had the winner at index 1).
+  std::vector<TimerRule> rules = {MakeRule(5, "My Show"), MakeChannelLessRule("My Show", "")};
+  std::vector<Recording> recordings = {MakeRecordingWithTvgId(5, "My Show", 1000, "g"),
+                                       MakeRecordingWithTvgId(5, "My Show", 2000, "g")};
+  SeriesRuleMatchResult result = MatchRecordingsToSeriesRules(recordings, rules);
+  CHECK(result.recordingRuleIndex[0] == 0);
+  CHECK(result.recordingRuleIndex[1] == 0);
+  CHECK(result.ruleEarliestRecordingIndex[0] == 0);
+}

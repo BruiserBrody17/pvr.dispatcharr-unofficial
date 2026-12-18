@@ -15,6 +15,7 @@ test_timeshift_buffer.py is (recording_edl's plugin.py shares the filename).
 import http.client
 import importlib.util
 import json
+import re
 import threading
 from pathlib import Path
 
@@ -109,7 +110,15 @@ def test_get_serves_a_playlist_with_the_hls_content_type(served):
 
 
 def test_a_missing_token_a_wrong_token_and_a_non_ascii_token_are_all_403(served):
-    for path in (_url(token=None), _url(token="wrong"), _url(token="%C3%A9"), _url(token="")):
+    for path in (
+        _url(token=None),
+        _url(token="wrong"),
+        _url(token="%C3%A9"),
+        _url(token=""),
+        _url(token=_TOKEN[:-1]),  # a prefix of the real token
+        _url(token=_TOKEN[:1]),
+        _url(token=_TOKEN + "x"),
+    ):
         status, _, _ = _request(served, "GET", path)
         assert status == 403, path
         status, _, _ = _request(served, "HEAD", path)
@@ -186,6 +195,18 @@ def test_a_buffer_state_that_cannot_be_read_is_503_logged_once(served, monkeypat
     assert len([line for line in served.logger.lines if "couldn't read the buffer state" in line]) == 1
     assert not [line for line in served.logger.lines if "error while serving" in line]
     assert served.heartbeats == []
+
+
+def test_one_channels_token_cannot_read_another_channels_segment_through_dotdot(served):
+    """`/<A>/../<B>/...` is authorised against A's token but would resolve into B's directory."""
+    other = "99999999-8888-7777-6666-555555555555"
+    (served.root / other).mkdir()
+    (served.root / other / "seg_00001.ts").write_bytes(b"another channel's segment")
+
+    status, _, body = _request(served, "GET", f"/{_UUID}/../{other}/seg_00001.ts?token={_TOKEN}")
+
+    assert status == 404
+    assert b"another channel" not in body
 
 
 def test_a_file_that_does_not_exist_is_404_and_does_not_count_as_a_viewer(served):
@@ -304,6 +325,18 @@ def test_the_content_length_describes_the_file_that_was_opened_not_an_earlier_st
     assert int(headers["Content-Length"]) == len(body)
 
 
+def test_a_range_body_is_exactly_the_range_on_the_wire(served):
+    """http.client stops reading at Content-Length, so it cannot see a server that sends more: read to EOF instead."""
+    with socket.create_connection(("127.0.0.1", served.port), timeout=10) as sock:
+        sock.sendall(f"GET {_url()} HTTP/1.1\r\nHost: x\r\nRange: bytes=0-9\r\nConnection: close\r\n\r\n".encode())
+        raw = b""
+        while chunk := sock.recv(65536):
+            raw += chunk
+    head, _, body = raw.partition(b"\r\n\r\n")
+    assert b" 206 " in head.split(b"\r\n", 1)[0]
+    assert body == _SEGMENT[0:10]
+
+
 def test_the_token_never_reaches_the_log(served):
     _request(served, "GET", _url())
     _request(served, "GET", _url(token="wrong"))
@@ -312,6 +345,9 @@ def test_the_token_never_reaches_the_log(served):
     assert _TOKEN not in logged
     assert "wrong" not in logged
     assert "token=REDACTED" in logged
+    # Nothing of either token after the marker: a real token contains "-" and "_", which a redaction that stops at a
+    # non-word character would leave behind ("token=REDACTED-token").
+    assert re.findall(r"token=REDACTED([^\s&\"']*)", logged) == [""] * logged.count("token=")
 
 
 def test_a_heartbeat_failure_does_not_fail_the_response(served, monkeypatch):
@@ -335,6 +371,13 @@ def test_a_heartbeat_failure_does_not_fail_the_response(served, monkeypatch):
 
 import socket  # noqa: E402
 import time  # noqa: E402
+
+
+def test_the_shipped_connection_limits_and_deadlines():
+    """The tests here subclass the server and handler with small limits, so nothing else pins the shipped values."""
+    assert plugin._BufferRequestHandler.request_deadline_seconds == 10
+    assert plugin._BufferHTTPServer.max_connections == 256
+    assert plugin._BufferHTTPServer.max_connections_per_client == 64
 
 
 def _wait_until(predicate, seconds=5):

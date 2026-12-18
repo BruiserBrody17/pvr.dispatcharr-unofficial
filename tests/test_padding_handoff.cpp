@@ -34,6 +34,20 @@ TEST_CASE("a handoff survives the round trip through its file", "[PaddingHandoff
   CHECK_FALSE(PaddingHandoff{}.Any());
 }
 
+TEST_CASE("a post-padding-only handoff survives the round trip", "[PaddingHandoff]")
+{
+  // The case above only carries pre; a post edit handed to the next instance must not come back as no edit (the
+  // 2026-12-18 test-effectiveness sweep).
+  PaddingHandoff h = Sample();
+  h.pre = false;
+  h.post = true;
+  PaddingHandoff parsed;
+  REQUIRE(ParsePaddingHandoff(SerializePaddingHandoff(h), parsed));
+  CHECK_FALSE(parsed.pre);
+  CHECK(parsed.post);
+  CHECK(parsed.Any());
+}
+
 TEST_CASE("a damaged or foreign handoff file is dropped whole", "[PaddingHandoff]")
 {
   PaddingHandoff out = Sample();

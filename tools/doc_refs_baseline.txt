@@ -214,6 +214,7 @@ docs/TEST_COVERAGE.md|function|_release
 docs/TEST_COVERAGE.md|function|_time_to_seconds
 docs/TEST_COVERAGE.md|function|add_internal
 docs/TEST_COVERAGE.md|function|check_doc_files
+docs/TEST_COVERAGE.md|function|check_prefix
 docs/TEST_COVERAGE.md|function|gmtime_r
 docs/TEST_COVERAGE.md|function|source_time
 docs/TEST_COVERAGE.md|setting|dvr_settings

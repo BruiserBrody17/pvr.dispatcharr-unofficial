@@ -631,6 +631,26 @@ def test_main_returns_one_and_prints_new_findings(tmp_path, monkeypatch, capsys)
     assert "MissingFunction" in out
 
 
+def test_main_runs_every_check(tmp_path, monkeypatch, capsys):
+    # Only a function reference reached main() in the tests above, so four of its five checks could be dropped from it
+    # unnoticed, and CI's own run would still pass.
+    _empty_repo(tmp_path, monkeypatch)
+    checks = (
+        "check_section_titles",
+        "check_possessive_citations",
+        "check_doc_files",
+        "check_functions",
+        "check_settings",
+    )
+    for name in checks:
+        monkeypatch.setattr(check_doc_refs, name, lambda name=name: [(f"key|{name}", f"finding from {name}")])
+    monkeypatch.setattr(check_doc_refs.sys, "argv", ["check_doc_refs.py"])
+
+    assert check_doc_refs.main() == 1
+    out = capsys.readouterr().out
+    assert all(f"finding from {name}" in out for name in checks), out
+
+
 def test_main_update_baseline_writes_current_findings_and_returns_zero(tmp_path, monkeypatch, capsys):
     _empty_repo(tmp_path, monkeypatch)
     docs_dir = tmp_path / "docs"
@@ -734,6 +754,23 @@ def test_possessive_citation_needs_no_trailing_word_section_in_docs(tmp_path, mo
         citing_doc='Compare docs/TARGET.md\'s "Missing one" for why.\n',
     )
     assert len(check_doc_refs.check_possessive_citations()) == 1
+
+
+@pytest.mark.parametrize("citing", ["src/Thing.cpp", "src/Thing.h", "dispatcharr-plugin/some_plugin/plugin.py"])
+def test_heading_and_file_citations_are_checked_in_every_kind_of_source_file(tmp_path, monkeypatch, citing):
+    # Checks 4 and 5 read src/*.cpp, src/*.h and each plugin.py; until the 2026-12-18 test-effectiveness sweep only a
+    # header was exercised, so dropping either of the other two kinds passed.
+    _possessive_layout(tmp_path, monkeypatch, "#### A real heading\n")
+    path = tmp_path / citing
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('# docs/TARGET.md\'s "No such heading" entry, and docs/GONE.md\n')
+    if citing.endswith("plugin.py"):
+        monkeypatch.setattr(check_doc_refs, "PLUGIN_FILES", [path])
+
+    assert [key for key, _ in check_doc_refs.check_possessive_citations()] == [
+        f"{citing}|possessive|No such heading|docs/TARGET.md"
+    ]
+    assert [key for key, _ in check_doc_refs.check_doc_files()] == [f"{citing}|file|docs/GONE.md"]
 
 
 def test_possessive_citation_to_a_missing_file_is_skipped(tmp_path, monkeypatch):
@@ -869,6 +906,26 @@ def test_possessive_citation_is_checked_in_claude_md_and_contributing_md(tmp_pat
     assert any(k.startswith("CLAUDE.md|") for k in keys)
     assert any(k.startswith("CONTRIBUTING.md|") for k in keys)
     assert len(keys) == 2
+
+
+def test_the_real_citing_file_lists_name_the_files_they_are_meant_to():
+    # The tests here replace EXTRA_CITING_FILES and README_FILES (the autouse fixture), so nothing else checks what the
+    # shipped lists hold. A fresh copy of the module, loaded from the file, has them as CI uses them.
+    spec = importlib.util.spec_from_file_location("check_doc_refs_unpatched", _MODULE_PATH)
+    real = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(real)
+    root = real.REPO_ROOT
+    extra = set(real.EXTRA_CITING_FILES)
+    assert {root / "CLAUDE.md", root / "CONTRIBUTING.md"} <= extra
+    assert set((root / ".github" / "workflows").glob("*.yml")) <= extra
+    assert any(path.parent == root / ".github" / "workflows" for path in extra)
+    assert any(path.parent == root / "tests" / "glue" for path in extra)
+    readmes = set(real.README_FILES)
+    assert root / "README.md" in readmes
+    assert {
+        root / "dispatcharr-plugin" / "timeshift_buffer" / "README.md",
+        root / "dispatcharr-plugin" / "recording_edl" / "README.md",
+    } <= readmes
 
 
 def test_get_headings_joins_a_bold_lead_that_wraps_across_lines(tmp_path):

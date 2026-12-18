@@ -281,3 +281,13 @@ TEST_CASE("The 4/5 coverage rule is exact at the boundary", "[EpgProgramMatch]")
   CHECK(FindEpgEntryIndexCoveringRecording({MakeEntry(0, 4)}, 0, 6) == -1);
   CHECK(FindEpgEntryIndexCoveringRecording({MakeEntry(0, 5)}, 0, 6) == 0);
 }
+
+TEST_CASE("FindEpgEntryIndexCoveringRecording keeps the larger overlap when the next programme comes second",
+          "[EpgProgramMatch]")
+{
+  // The order real guide data comes in: a recording with post-padding overlaps its own programme first and the next
+  // one second. A scan that let a later overlap win would end on the next programme's sliver and link nothing (the
+  // test above lists the sliver first, so it cannot tell the two apart; the 2026-12-18 test-effectiveness sweep).
+  std::vector<EpgEntry> entries = {MakeEntry(1000, 1900), MakeEntry(1900, 3000)};
+  CHECK(FindEpgEntryIndexCoveringRecording(entries, 1000, 2000) == 0);
+}

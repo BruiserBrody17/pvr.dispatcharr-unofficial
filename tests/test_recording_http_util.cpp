@@ -134,7 +134,8 @@ TEST_CASE("ClassifyRecordingReadResponse retries what may clear and fails the re
   CHECK(ClassifyRecordingReadResponse(false, 200, true, 0, 100, -1) == RecordingReadOutcome::kRetryTransient);
   for (long status : {429L, 500L, 502L, 503L, 504L})
     CHECK(ClassifyRecordingReadResponse(true, status, false, 0, 100, -1) == RecordingReadOutcome::kRetryTransient);
-  for (long status : {301L, 400L, 403L, 404L, 416L, 501L, 505L})
+  // A 2xx other than 200 and 206 has no file bytes either (the 2026-12-18 test-effectiveness sweep: no such row).
+  for (long status : {204L, 301L, 400L, 403L, 404L, 416L, 501L, 505L})
     CHECK(ClassifyRecordingReadResponse(true, status, false, 0, 100, -1) == RecordingReadOutcome::kFailPermanently);
 }
 

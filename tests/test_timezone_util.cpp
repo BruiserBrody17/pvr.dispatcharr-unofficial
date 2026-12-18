@@ -112,6 +112,32 @@ TEST_CASE("US/Canada zone (America/New_York) transitions at the correct instants
   }
 }
 
+TEST_CASE("EU zone (Europe/Paris) transitions at the correct instants after 2038", "[TimeZoneUtil]")
+{
+  // 2040: summer time from Sunday 25 March to Sunday 28 October, both at 01:00 UTC. The dates come from
+  // LastWeekdayOfMonth(), which went through the same move off timegm() as the US helper above but had no case past
+  // 2037 (the 2026-12-18 test-effectiveness sweep).
+  if (sizeof(time_t) < 8)
+    SKIP("a 32-bit time_t cannot hold a date past 2038");
+  int offset = 0;
+  const struct
+  {
+    time_t when;
+    int expected;
+  } cases[] = {
+      {static_cast<time_t>(2216249999LL), 60},  // just before spring-forward
+      {static_cast<time_t>(2216250000LL), 120}, // exactly at spring-forward
+      {static_cast<time_t>(2234998799LL), 120}, // just before fall-back
+      {static_cast<time_t>(2234998800LL), 60},  // exactly at fall-back
+  };
+  for (const auto& c : cases)
+  {
+    INFO("at " << static_cast<long long>(c.when));
+    REQUIRE(ComputeKnownZoneOffsetMinutes("Europe/Paris", c.when, offset));
+    CHECK(offset == c.expected);
+  }
+}
+
 TEST_CASE("EU zone (Europe/Paris) transitions at the correct instants", "[TimeZoneUtil]")
 {
   int offset = 0;

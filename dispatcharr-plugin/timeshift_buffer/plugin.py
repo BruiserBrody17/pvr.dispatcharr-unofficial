@@ -751,9 +751,12 @@ def _resolve_url_path(raw: str, storage_path: str):
     (channel_uuid, resolved_filesystem_path), or (None, None) if the
     request doesn't map to a real location under storage_path.
 
-    Manual traversal guard even though .resolve() below would also catch
-    it -- fail fast and obviously rather than relying solely on path
-    resolution semantics for something serving network requests."""
+    The literal ".." guard is not redundant with .resolve() below: the
+    token is checked against the first path component, and
+    `/<A>/../<B>/seg_1.ts` resolves inside storage_path (into B's
+    directory), so the containment check passes it. Only this guard keeps
+    one channel's token from reading another channel's files (2026-12-18
+    test-effectiveness sweep)."""
     # A percent-encoded null byte (e.g. "%00") decodes to a literal "\x00"
     # here, which Path(...).resolve() below raises an uncaught ValueError
     # on -- found via a project-wide review, confirmed by reproduction
@@ -765,8 +768,7 @@ def _resolve_url_path(raw: str, storage_path: str):
     # design, since it must be reachable from outside the container --
     # could trigger a dropped connection and a traceback logged for every
     # such request, with no token needed. Checked here rather than left to
-    # .resolve() to reject, matching this function's own existing
-    # "fail fast and obviously" convention for the traversal guard below.
+    # .resolve() to reject, like the traversal guard below.
     if "\x00" in raw:
         return None, None
     parts = raw.strip("/").split("/")
