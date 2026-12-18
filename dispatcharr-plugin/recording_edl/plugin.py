@@ -307,12 +307,10 @@ def _read_edl_text(path: Path, max_bytes: int = _MAX_EDL_BYTES) -> str:
 def _edl_result(entries: list) -> dict:
     """The get_edl action's own success response shape -- pulled out
     specifically so it's unit-testable standalone; see
-    tests/test_recording_edl.py. "message" is what actually shows up in
-    Dispatcharr's own result toast -- confirmed against its frontend
-    (PluginCard.jsx's handlePluginRun()) that nothing else in an
-    action's response is ever rendered anywhere in that UI, same finding
-    that led to timeshift_buffer's own diagnostic actions all getting
-    one too."""
+    tests/test_recording_edl.py. "message" is what Dispatcharr's
+    plugin page shows in its result notification (before 0.34 nothing else
+    of a response was visible; 0.34's task history can download the whole
+    result)."""
     message = (
         "No EDL entries found" if not entries else f"{len(entries)} EDL entr{'y' if len(entries) == 1 else 'ies'} found"
     )
@@ -1103,7 +1101,7 @@ def _list_dvr_hls_staging_dirs():
 
 def _staging_dirs_message(dirs: list) -> str:
     """The list_dvr_hls_staging_dirs action's own "message" -- the one part of
-    its result Dispatcharr's Plugins page shows (see _edl_result()). Counts per
+    its result Dispatcharr's plugin page shows in its notification (see _edl_result()). Counts per
     classification in first-seen order, then each directory by name with its
     segment count, "?" when the directory couldn't be listed. Pure, so it is
     unit-tested directly; see tests/test_recording_edl.py."""
@@ -1163,7 +1161,7 @@ def _delete_orphaned_dvr_hls_dirs(logger):
 
 class Plugin:
     name = "Recording EDL"
-    version = "0.2.5"
+    version = "0.2.6"
     description = (
         "Exposes a completed recording's comskip .edl (commercial break "
         "markers) over the plugin run/ API, for clients with no direct "
@@ -1184,10 +1182,8 @@ class Plugin:
             "label": "About",
             "type": "info",
             "description": (
-                "Called by a client (e.g. pvr.dispatcharr-unofficial's recording "
-                "playback) via the plugin run/ API, not usually by hand -- "
-                "the field below is only for manually testing the action "
-                "button."
+                "Used by a client such as the pvr.dispatcharr-unofficial Kodi addon to show commercial-break "
+                "markers. The actions are for testing and cleanup."
             ),
         },
         {
@@ -1195,42 +1191,25 @@ class Plugin:
             "label": "Test recording ID",
             "type": "string",
             "default": "",
-            "help_text": (
-                "Only used by the manual-test button below (plugin action "
-                "buttons can't take click-time input) -- paste a "
-                "recording's numeric id here, save, then use Get Recording "
-                "EDL. The real integration (a client calling run/ over the "
-                "REST API) passes recording_id directly and ignores this "
-                "field."
-            ),
+            "help_text": "Recording id that Get Recording EDL uses when run from this page. Clients ignore it.",
         },
     ]
 
+    # A client passes get_edl a recording_id param (required; run from the page, the Test recording ID setting stands
+    # in). The other three actions take no params.
     actions = [
         {
             "id": "get_edl",
             "label": "Get Recording EDL",
-            "description": (
-                "Returns the comskip EDL entries for a recording. Params: "
-                "recording_id (required, pass it as a param, or paste one "
-                "into the test_recording_id setting for manual testing)."
-            ),
+            "description": "Shows how many commercial-break entries comskip found for the test recording.",
         },
         {
             "id": "scrub_orphaned_sidecars",
             "label": "Scrub Orphaned EDL/Logo Files",
             "description": (
-                "Removes comskip .edl and .logo.txt files left behind by "
-                "a deleted recording (Dispatcharr's own recording delete "
-                "never removes them), then removes any now-or-already-"
-                "empty directory under DVR Settings' TV/Movie Path and "
-                "Fallback Template locations. Only ever removes a "
-                "sidecar when no other file in its folder shares its "
-                "base name, and never descends into or removes a "
-                "dot-prefixed directory (.dvr_*_hls staging dirs, "
-                "Dispatcharr/plugin-internal directories) -- scoped "
-                "strictly to where your own DVR path templates point, "
-                "nothing else under /data/recordings."
+                "Deletes .edl and .logo.txt files with no recording of the same name beside them, then removes "
+                "empty folders, only inside the folders your DVR path templates point at. Never touches "
+                "dot-prefixed folders."
             ),
             "confirm": {
                 "required": True,
@@ -1248,30 +1227,16 @@ class Plugin:
             "id": "list_dvr_hls_staging_dirs",
             "label": "List DVR HLS Staging Directories",
             "description": (
-                "Read-only diagnostic: finds every .dvr_*_hls staging "
-                "directory under /data/recordings and under any library an "
-                "absolute DVR path template points at, and reports its best-"
-                'effort classification -- "active" (a recording in '
-                'progress), "preserved_failure" (concat failed, kept as '
-                'the only surviving copy), "referenced" (a Recording row '
-                "points at it but neither of the above is confirmed -- "
-                'needs manual review), or "orphaned" (no Recording row '
-                "with that id exists at all). Never deletes anything -- "
-                "for manual review before deciding what, if anything, is "
-                "actually safe to clean up."
+                "Lists every .dvr_*_hls staging folder (under /data/recordings and any library an absolute DVR "
+                "path template points at) as active, preserved_failure, referenced or orphaned. Changes nothing."
             ),
         },
         {
             "id": "delete_orphaned_dvr_hls_dirs",
             "label": "Delete Orphaned DVR HLS Directories",
             "description": (
-                "Deletes only the .dvr_*_hls directories List DVR HLS "
-                'Staging Directories classifies as "orphaned" -- no '
-                "Recording row with that id exists at all. Never touches "
-                '"active", "preserved_failure", or "referenced" '
-                "directories, empty or not. Does not prune parent "
-                "directories left empty by a deletion -- run Scrub "
-                "Orphaned EDL/Logo Files for that."
+                "Deletes only the .dvr_*_hls folders listed as orphaned (no recording with that id exists). Run "
+                "Scrub Orphaned EDL/Logo Files afterwards to remove folders left empty."
             ),
             "confirm": {
                 "required": True,

@@ -30,7 +30,7 @@ msgid "Use HTTPS"
 msgstr ""
 
 msgctxt "#30006"
-msgid "Enable if Dispatcharr is served over HTTPS (e.g. behind a reverse proxy)."
+msgid "Enable if Dispatcharr is served over HTTPS (e.g. behind a reverse proxy), and set Port to the HTTPS port (usually 443)."
 msgstr ""
 
 msgctxt "#30007"
@@ -74,7 +74,7 @@ msgid "EPG refresh interval (hours)"
 msgstr ""
 
 msgctxt "#30022"
-msgid "How often the addon downloads the whole guide from Dispatcharr; this is the step that costs the server something. Kodi's own Guide > Update interval is separate: it only sets how often Kodi re-reads the guide from the addon (no server traffic), and the addon tells Kodi to re-read right after each download, so that setting does not delay new data."
+msgid "How often the addon downloads the whole guide from Dispatcharr. Kodi's own Guide > Update interval is separate: it only re-reads the guide from the addon (no server traffic), and does not delay new data."
 msgstr ""
 
 msgctxt "#30023"
@@ -102,7 +102,7 @@ msgid "Recordings/timers refresh interval (minutes)"
 msgstr ""
 
 msgctxt "#30039"
-msgid "How often to ask Kodi to re-check its recordings and timers list on its own, without waiting for a local action (like starting or deleting a recording from this Kodi) to prompt it. Without this, a change made another way -- from a different Kodi install sharing this Dispatcharr account, directly through Dispatcharr itself, or a recording finishing on its own with nothing local to react to it -- would only ever show up after restarting Kodi."
+msgid "How often the addon checks Dispatcharr for recordings and timers changed elsewhere (another Kodi, Dispatcharr's web UI, a recording finishing by itself)."
 msgstr ""
 
 msgctxt "#30040"
@@ -110,7 +110,7 @@ msgid "Enable real-time recording/timer updates (experimental)"
 msgstr ""
 
 msgctxt "#30041"
-msgid "Connects to Dispatcharr's own real-time update feed so changes (new/edited recordings and timers) show up in Kodi immediately instead of waiting for the refresh interval above, which still runs as a fallback. It also tells the addon when Dispatcharr has finished refreshing an EPG source or an M3U account, so the new guide or channel list is fetched within minutes instead of at the next scheduled refresh. Experimental: newer, less-tested networking code -- leave off if unsure. Takes effect when the addon restarts, which Kodi does by itself when you save (it tells you first)."
+msgid "Connects to Dispatcharr's real-time update feed, so recording and timer changes show up in Kodi at once instead of at the refresh interval above (which still runs as a fallback), and a finished EPG or M3U refresh in Dispatcharr is fetched within minutes. Experimental; leave off if unsure. Kodi restarts the addon when you save this."
 msgstr ""
 
 msgctxt "#30049"
@@ -138,7 +138,7 @@ msgid "Recording padding: start early (minutes)"
 msgstr ""
 
 msgctxt "#30055"
-msgid "Mirrors Dispatcharr's own global recording padding (Settings -> DVR) -- there's no per-timer equivalent, so this changes it for every EPG-based recording at once: one started from Kodi's own guide, Dispatcharr's own web UI, a series rule's recordings. Not applied to a manual timer you set by time with no guide programme behind it, nor to recurring (day-of-week) timers. Kept in sync with Dispatcharr's real value on every Kodi restart. Changing it needs a Dispatcharr admin account; with a lesser account this setting is greyed out."
+msgid "Dispatcharr's global recording padding (its Settings -> DVR): changing it here changes it for every guide-based recording, wherever it was scheduled. Not applied to a manual timer with no guide programme, nor to recurring (day-of-week) timers. Read from Dispatcharr each time the addon starts. Needs a Dispatcharr admin account; otherwise greyed out."
 msgstr ""
 
 msgctxt "#30056"
@@ -382,7 +382,7 @@ msgid "Dispatcharr account is an admin"
 msgstr ""
 
 msgctxt "#30118"
-msgid "Read-only: whether the configured Dispatcharr account has admin-level access, kept in sync on every restart. Recording pre/post padding below can only be changed by an admin account -- Dispatcharr rejects the write otherwise -- so this addon greys those settings out automatically when this reads No."
+msgid "Read-only: whether the configured Dispatcharr account has admin-level access, kept in sync on every restart. Recording pre/post padding below can only be changed by an admin account -- Dispatcharr rejects the write otherwise -- so this addon greys those settings out automatically when this is off."
 msgstr ""
 
 msgctxt "#30047"

@@ -3791,8 +3791,8 @@ def _buffer_failed_message(ffmpeg_log_lines) -> str:
     )
     if any(_FFMPEG_HTTP_403_RE.search(line) for line in ffmpeg_log_lines):
         cause = (
-            "the stream was refused with HTTP 403 -- if Settings -> Network Access -> Streams is narrowed, it must "
-            "allow this Kodi device's address and loopback (127.0.0.1, or on a modular install the Celery "
+            "the stream was refused with HTTP 403 -- if Settings -> Network Access -> Stream Endpoints is narrowed, it "
+            "must allow this Kodi device's address and loopback (127.0.0.1, or on a modular install the Celery "
             "container's address); for a channel whose stream profile is Redirect, the provider itself may have "
             "refused it"
         )
@@ -4908,9 +4908,9 @@ def _get_live_manifest(state: dict, logger) -> dict:
 
 
 def _buffers_summary(buffers: list) -> str:
-    """The list_buffers action's "message": the one part of its result
-    Dispatcharr's Plugins page shows (PluginCard.jsx's handlePluginRun() renders
-    nothing else). Each buffer by the first eight characters of its channel
+    """The list_buffers action's "message": the part of its result
+    Dispatcharr's plugin page shows in its notification (0.34's task history
+    can also download the whole result). Each buffer by the first eight characters of its channel
     uuid, with its viewer count and age. Pure, so it is unit-tested directly."""
     if not buffers:
         return "No active buffers"
@@ -5640,7 +5640,7 @@ def _manifest_route_fields(channel_uuid: str) -> dict:
 
 class Plugin:
     name = "Timeshift Buffer"
-    version = "0.8.21"
+    version = "0.8.22"
     description = (
         "Server-side rolling live-TV buffer per channel, so clients can "
         "pause/rewind live playback without a local on-device buffer."
@@ -5666,10 +5666,8 @@ class Plugin:
             "label": "About",
             "type": "info",
             "description": (
-                "Started/stopped per channel by a client (e.g. "
-                "pvr.dispatcharr-unofficial's live-timeshift setting) via the plugin "
-                "run/ API, not usually by hand. The buttons below are for "
-                "manual testing and emergency cleanup."
+                "Buffers are started and stopped by a client such as the pvr.dispatcharr-unofficial Kodi addon. "
+                "The actions are for testing and cleanup."
             ),
         },
         {
@@ -5678,11 +5676,8 @@ class Plugin:
             "type": "string",
             "default": _SETTING_SPECS["storage_path"][1],
             "help_text": (
-                "Container path where segment files are written. Point this "
-                "at a Docker volume mapped to real storage (the same way "
-                "you'd map /data/recordings) -- do NOT leave this under "
-                "Dispatcharr's own app directory, since continuous rolling "
-                "writes don't belong on a small/fast appdata volume."
+                "Folder inside the container where buffers are written. Needs free space for every buffered "
+                "channel: about 9 GB each at 10 Mbit/s with the default 60 minutes."
             ),
         },
         {
@@ -5691,12 +5686,8 @@ class Plugin:
             "type": "number",
             "default": _SETTING_SPECS["buffer_minutes"][1],
             "help_text": (
-                "How far back a viewer can rewind. Drives both how many "
-                "segments the playlist lists and when old segment files are "
-                "deleted. "
-                "At most 1440 (a day), and at most 7200 segments: past 240 "
-                "minutes at the default 2-second segments the buffer stops "
-                "there, and a day needs 12-second segments."
+                "How far back a viewer can rewind. At most 1440. A buffer holds at most 7200 segments, so above "
+                "240 minutes raise Segment length too (a day needs 12-second segments)."
             ),
         },
         {
@@ -5705,11 +5696,8 @@ class Plugin:
             "type": "number",
             "default": _SETTING_SPECS["segment_seconds"][1],
             "help_text": (
-                "ffmpeg -segment_time. A client only sees new content once a "
-                "segment closes, so shorter segments mean less stalling/"
-                "rebuffering during ordinary playback, at the cost of more, "
-                "smaller files on disk and more requests to this plugin's own "
-                "file server. At most 20."
+                "Length of each buffer file. Shorter starts a channel faster and closer to live; longer allows a "
+                "longer buffer. At most 20."
             ),
         },
         {
@@ -5718,14 +5706,8 @@ class Plugin:
             "type": "number",
             "default": _SETTING_SPECS["idle_timeout_seconds"][1],
             "help_text": (
-                "Stops a channel's buffer if no heartbeat arrives for this "
-                "long -- only a backstop for a client that disappears without "
-                "cleanly closing (a crash, a network drop), not a normal "
-                "Stop, which tears the buffer down immediately regardless. "
-                "Kept short so an abandoned buffer doesn't occupy one of a "
-                "provider's concurrent-stream slots for long. See "
-                "pvr.dispatcharr-unofficial's docs/TIMESHIFT.md for details. "
-                "At most 300."
+                "Stops a buffer when its client vanishes without stopping it (a crash, a network drop); a normal "
+                "stop ends it at once. Short values free a provider stream slot sooner. At most 300."
             ),
         },
         {
@@ -5743,11 +5725,9 @@ class Plugin:
             "type": "string",
             "default": _SETTING_SPECS["internal_base_url"][1],
             "help_text": (
-                "How the plugin reaches Dispatcharr's own live proxy from inside its container. Left at this "
-                "default, the port follows DISPATCHARR_PORT, and a modular install (Dispatcharr's default "
-                "docker-compose.yml, separate web and Celery containers) where nothing answers on loopback uses "
-                "the same address Dispatcharr's own recordings do, usually http://web:9191; anything else entered "
-                "here is used as it is."
+                "How the plugin reaches Dispatcharr from inside its container. Left at this default, the port "
+                "follows DISPATCHARR_PORT and a modular install uses the web container (usually http://web:9191); "
+                "anything else entered here is used as it is. Don't put a username or password in it."
             ),
         },
         {
@@ -5756,14 +5736,9 @@ class Plugin:
             "type": "number",
             "default": _SETTING_SPECS["http_port"][1],
             "help_text": (
-                "Port this plugin's own file server listens on (playlists "
-                "and segments are served directly by the plugin, not "
-                "through Dispatcharr's normal web port). "
-                "Every request needs a per-buffer access token, issued only "
-                "via the authenticated start_buffer action -- reachable "
-                "doesn't mean readable without one. Still must be mapped "
-                "through your container config the same way 9191 already "
-                "is, or clients outside the container can't reach it."
+                "Port of the plugin's own file server, which clients read the buffer from; every request needs "
+                "that buffer's access token. Publish the same port in your container config, as 9191 is (on a "
+                "modular install, on the Celery container)."
             ),
         },
         {
@@ -5771,27 +5746,32 @@ class Plugin:
             "label": "Test channel UUID",
             "type": "string",
             "default": "",
-            "help_text": (
-                "Only used by the manual-test buttons below (plugin action "
-                "buttons can't take click-time input) -- paste a channel's "
-                "UUID here, save, then use Start/Stop Test Buffer. The real "
-                "integration (a client calling run/ over the REST API) "
-                "passes channel_uuid directly and ignores this field."
-            ),
+            "help_text": "Channel the test actions use. Clients pass their own channel and ignore this.",
         },
     ]
 
+    # What a client passes (the descriptions below are for the admin page, so they leave it out):
+    # - start_buffer, stop_buffer, heartbeat, get_live_manifest: channel_uuid (required; run from the page, the Test
+    #   channel UUID setting stands in) and an optional viewer_id; get_live_manifest also takes the access_token
+    #   start_buffer returned.
+    # - heartbeat: any file fetch refreshes the buffer-wide idle timeout; viewer_id (here, or as a query parameter on
+    #   a file fetch) also refreshes that viewer's own last-seen time, which lets stop_buffer tell a viewer still
+    #   watching from one that crashed (_stale_viewers). A client using viewer_id should send it well inside
+    #   idle_timeout_seconds, including while paused, when it fetches nothing.
+    # - get_live_manifest: the buffer's listed segments (file names, sequence numbers, byte sizes, durations), which
+    #   the addon reads as one seekable byte stream with Range reads instead of ffmpegdirect's HLS seeking
+    #   (docs/TIMESHIFT.md). The buffer must already be running.
     actions = [
         {
             "id": "start_buffer",
             "label": "Start Buffer (manual test)",
-            "description": "Starts a rolling buffer for a channel. Params: channel_uuid (required).",
+            "description": "Starts a buffer for the test channel and shows a playlist URL to try.",
             "button_label": "Start Test Buffer",
         },
         {
             "id": "stop_buffer",
             "label": "Stop Buffer",
-            "description": "Stops a channel's buffer and removes its segment files. Params: channel_uuid (required).",
+            "description": "Stops the test channel's buffer and deletes its files.",
             "button_label": "Stop Test Buffer",
             "confirm": {
                 "required": True,
@@ -5802,39 +5782,18 @@ class Plugin:
         {
             "id": "heartbeat",
             "label": "Heartbeat",
-            "description": (
-                "Refreshes a channel's idle timeout. Params: channel_uuid (required), viewer_id "
-                "(optional). The buffer-wide timeout is refreshed by any file fetch regardless -- "
-                "pass viewer_id to also refresh that specific viewer's own last-seen time, which is "
-                "what lets stop_buffer tell a still-watching viewer apart from one that crashed "
-                "without ever calling stop_buffer (see plugin.py's _stale_viewers). A file fetch "
-                "with a viewer_id query param refreshes it too. A client with viewer_id lifecycle "
-                "(start_buffer/stop_buffer) should call this on an interval well under "
-                "idle_timeout_seconds, and while paused, when it fetches nothing."
-            ),
+            "description": "Refreshes the test channel's idle timeout. Clients send it themselves.",
         },
         {
             "id": "get_live_manifest",
             "label": "Get Live Manifest (manual test)",
-            "description": (
-                "Returns a byte-addressable manifest (segment filenames, sequence numbers, byte sizes and "
-                "durations) of the buffer's currently-listed segments (params: channel_uuid, "
-                "required -- start_buffer must already be running). Used by pvr.dispatcharr-unofficial to treat "
-                "the rolling live buffer as one growing, seekable byte stream via Range reads against "
-                "individual segments, instead of routing through inputstream.ffmpegdirect's HLS-seek "
-                "path (confirmed broken for this kind of buffer, see docs/TIMESHIFT.md)."
-            ),
+            "description": "Shows how many segments and seconds the test channel's buffer holds.",
             "button_label": "Get Test Manifest",
         },
         {
             "id": "list_buffers",
             "label": "List Active Buffers",
-            "description": (
-                "Shows every currently-running buffer and its age, as a "
-                "one-line summary in the result notification (Dispatcharr's "
-                "own Plugins page has no other way to display an action's "
-                "result data)."
-            ),
+            "description": "Lists every running buffer with its viewer count and age.",
             "button_label": "Refresh List",
         },
         {
@@ -5855,19 +5814,14 @@ class Plugin:
             "id": "scrub_orphaned_buffers",
             "label": "Scrub Orphaned Buffer Directories",
             "description": (
-                "Removes leftover directories under storage_path that Redis no longer has any "
-                "record of (a client killed hard enough that it never sent stop_buffer, and no "
-                "heartbeat arrived again before the tracked state's own TTL expired, is the usual "
-                "cause) -- the reaper above already does this automatically on every tick, so this "
-                "is mainly for cleaning up right now rather than waiting for the next one. Only "
-                "touches directories untouched for several minutes; anything that could still be "
-                "an actively-starting buffer is left alone."
+                "Deletes leftover buffer folders that no running buffer owns and that have been idle for at least "
+                "five minutes. The plugin also does this by itself."
             ),
             "button_label": "Scrub Now",
             "confirm": {
                 "required": True,
                 "title": "Scrub orphaned directories?",
-                "message": "Permanently deletes any buffer directory under storage_path with no "
+                "message": "Permanently deletes any buffer folder under the Buffer storage path with no "
                 "matching tracked state and no recent activity. Does not touch anything currently "
                 "active.",
             },
@@ -6726,14 +6680,10 @@ class Plugin:
                 }
             )
 
-        # A human-readable summary, not just the raw buffers list above --
-        # Dispatcharr's own Plugins page shows an action's "message" field
-        # directly in its result toast (confirmed by reading its frontend,
-        # PluginCard.jsx's handlePluginRun()), which is the *only* place any
-        # of this action's result is ever actually visible in that UI. The
-        # raw "buffers" array above is still returned for a caller that
-        # wants the real data (this addon's own diagnostics, or a direct
-        # API call), just not something that UI can render on its own.
+        # A human-readable summary as well as the raw list: Dispatcharr's
+        # plugin page shows an action's "message" in its result notification
+        # (before 0.34 nothing else of the result was visible at all; 0.34's
+        # task history can download the whole result).
         return {"status": "ok", "message": _buffers_summary(buffers), "buffers": buffers}
 
     def _stop_all(self, logger):

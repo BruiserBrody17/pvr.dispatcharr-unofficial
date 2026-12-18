@@ -71,7 +71,10 @@ handled here.
   etc.), not just style -- run it. If you touch a shell script, run `shellcheck` on it. CI's lint job checks the C++ of
   `src/`, `tests/` and `tests/glue/`, the Python folders (the two plugins, `tools/` and the Python of the `tests/glue/`
   harness) and every tracked `*.sh`, with the versions pinned in `tools/requirements-lint.txt`
-  (`pip install -r tools/requirements-lint.txt` gets you the same ones).
+  (`pip install -r tools/requirements-lint.txt` gets you the same ones), and runs the doc-reference check below.
+- **Renaming or removing a function, setting or CI step? Grep `docs/` and `CHANGELOG.md` for it.** The docs cite exact
+  names; `python3 tools/check_doc_refs.py` (part of CI's lint job) fails on a reference that no longer resolves, and
+  nothing catches a description that has merely gone stale.
 - **If you touch anything under `src/` other than `PVRDispatcharr`,
   `DispatcharrClient` and `addon.cpp` (the parts that need Kodi's SDK or a
   real server), or add new Kodi-independent C++ pure-logic code, run the C++

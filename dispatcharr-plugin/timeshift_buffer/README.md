@@ -15,15 +15,14 @@ watching since it opened the channel.
 
 ## Disk use, and watching live while a recording runs
 
-Each buffered channel writes a rolling window of the stream to the **Buffer storage path**: the **Buffer length (minutes)** setting,
-60 by default. At 10 Mbit/s that is up to about 9 GB per channel while someone is watching it (the 60 minutes you can
-rewind, about 4.5 GB, plus as much again that the plugin keeps on disk before deleting old segments every 15 seconds, so
-a viewer still reading one is not cut off), deleted as soon as the last viewer stops; lower the setting to shrink it (15 minutes is about
-a quarter of that, and rewind depth shrinks to match).
-The buffer is at most 1440 minutes and at most 7200 segments, so past 4 hours at the default 2-second **Segment length**,
-raise that too (a day needs 12 seconds); otherwise the buffer stops at 7200 segments and Dispatcharr's log says so.
-Longer segments make a channel slower to start and start it further behind live (about three segments).
-The buffer is one `ffmpeg` that copies the stream without re-encoding.
+- Each channel being watched uses up to about twice the **Buffer length (minutes)** on disk, under the **Buffer
+  storage path**: about 9 GB at 10 Mbit/s with the default 60 minutes (the plugin keeps the older half a while longer, so
+  a viewer still reading a segment is not cut off). It is deleted as soon as the last viewer stops.
+- Lower **Buffer length (minutes)** to shrink it (15 minutes is about a quarter; rewind depth shrinks to match).
+- Limits: 1440 minutes and 7200 segments. Past 4 hours, raise **Segment length** from its default 2 seconds (a day
+  needs 12), or the buffer stops at 7200 segments and Dispatcharr's log says so. Longer segments start a channel slower
+  and about three segments further behind live.
+- The buffer is one `ffmpeg` that copies the stream without re-encoding.
 
 If Dispatcharr is also recording that channel, the recording and the buffer share the channel's one connection to your
 provider (no second slot is used), but each keeps its own copy of the data. To watch without a buffer while a
@@ -35,44 +34,31 @@ without guide data has none; open it from Kodi's Recordings list instead.
 ## Installing
 
 1. Download `timeshift_buffer.zip` from the
-   [latest release](https://github.com/BruiserBrody17/pvr.dispatcharr-unofficial/releases)'s
-   Assets and upload it via Dispatcharr's Plugins page **Import** button
-   (**the folder name inside the zip must match `timeshift_buffer`
-   exactly**, or every call 404s with "Plugin not found" -- already
-   correct in the release zip). Alternatively, copy this directory to
-   `plugins/timeshift_buffer/` under the directory your compose file
-   bind-mounts as `/data` (so `/data/plugins/timeshift_buffer/` inside the
-   container -- Dispatcharr's default plugins directory, unless
-   `DISPATCHARR_PLUGINS_DIR` overrides it) -- useful if you're working from
-   a repo checkout rather than a release.
-2. In Dispatcharr's UI, open the Plugins page, click refresh, enable
-   "Timeshift Buffer" (accept the trust-warning modal -- this plugin runs
-   arbitrary server-side code, same as any other).
-3. **Set Buffer storage path (`storage_path`) to real, persistent storage** before using it --
-   left on the container's own unmapped filesystem, continuous rolling
-   writes will fill up whatever's backing that (often a small cache
-   volume) fast. Don't share one storage path between two Dispatcharr
-   instances that can see each other's processes (the same container, or
-   `--pid=host`): each treats a buffer directory its own Redis doesn't
-   know as abandoned and stops the ffmpeg that owns it after five minutes.
-4. **Publish the Buffer server port (`http_port`, default `9192`) through your container config**,
-   the same way `9191` already is -- without this, the plugin's file
-   server is only reachable from inside the container. On a modular install (see below) publish it on the Celery
-   container, not the web one.
-   The number in the setting and the published port must be the same: if they differ, the buffer starts but Kodi
-   cannot read it (since addon 0.13.0 it says so with a notification). To check from the Kodi device,
-   `curl -i http://<host>:<port>/` should get an HTTP answer: `404 Not Found` for that bare address is expected and
-   means the server is reachable, while "connection refused" or a hang means it is not.
-   The file server listens on IPv6 as well as IPv4 where the host has
-   IPv6 (a dual-stack `::` socket), and on IPv4 alone where it doesn't.
-   Kodi reads it over plain HTTP, even with the addon's HTTPS option on, and each request carries the buffer's access
-   token in its URL. Keep the port on a network you trust, and don't forward it to the internet.
+   [latest release](https://github.com/BruiserBrody17/pvr.dispatcharr-unofficial/releases)'s Assets. In Dispatcharr
+   open **Plugins → My Plugins**, click **Install Plugin** and upload the zip. (Dispatcharr 0.33 and older: the Plugins
+   page's **Import** button.)
+2. Switch on **Enable now** in the same dialog and click **Enable** (or later: the plugin card's **…** menu → **Enable
+   plugin**), then confirm with **I understand, enable**. Like every Dispatcharr plugin, it runs server-side code.
+
+   Working from a repo checkout instead: copy this folder to `/data/plugins/timeshift_buffer/` inside the container
+   (Dispatcharr's plugins folder unless `DISPATCHARR_PLUGINS_DIR` overrides it) and click **Reload All Plugins**. The
+   folder name must be exactly `timeshift_buffer`, or every call fails with "Plugin not found" (the release zip is
+   already right).
+3. **Set Buffer storage path (`storage_path`) to real, persistent storage** before using it -- left on the container's
+   own unmapped filesystem, continuous rolling writes will fill up whatever's backing that (often a small cache volume)
+   fast.
+4. **Publish the Buffer server port (`http_port`, default `9192`)** in your container config, the same way `9191`
+   already is, with the same number as in the setting (on a modular install, below, on the Celery container). If they
+   differ, the buffer starts but Kodi can't read it and says so in a notification. To check from the Kodi device,
+   `curl -i http://<host>:9192/`: `404 Not Found` means it is reachable; "connection refused" or a hang means it is
+   not. Kodi reads this port over plain HTTP, even with the addon's HTTPS option on, with the buffer's access token in
+   each URL, so keep it on a network you trust and never forward it to the internet.
 5. Check **Internal base URL** matches how this plugin reaches Dispatcharr's
    own web service from inside the container (default
    `http://127.0.0.1:9191`). Left at that default, the port follows `DISPATCHARR_PORT` if you set it, and on a modular
    install the plugin uses the address Dispatcharr's own recordings use, usually `http://web:9191`.
-   Don't put a username or password in it: any Dispatcharr account, not only an admin, can read this plugin's saved
-   values.
+   Don't put a username or password in it: any standard Dispatcharr account, not only an admin, can read this plugin's
+   saved values.
 6. The account calling these actions must be a Dispatcharr **admin**
    account (`user_level >= 10`).
 7. If you have narrowed **Settings → Network Access → Stream Endpoints**, it must allow each Kodi device's address **and**
@@ -96,8 +82,8 @@ Celery container:
 
 ## Testing manually
 
-Paste a channel's UUID into the **Test channel UUID** setting and save
-(action buttons can't take click-time input), then use these actions on the Plugins page:
+Open the plugin's page (**Plugins → My Plugins**, click **Timeshift Buffer**), paste a channel's UUID into **Test
+channel UUID**, then use these under **Actions**:
 
 | Action | Button | What it does |
 |---|---|---|
@@ -113,6 +99,12 @@ Segments and a playlist should appear under the storage path. The file server an
 without that buffer's access token, so use the URL **Start Test Buffer** prints
 (`http://<dispatcharr-host>:<port>/<channel-uuid>/live.m3u8?token=...`); a plain URL without `?token=` is refused on
 purpose. A buffer started by the Kodi addon gets its token in the response instead and never prints it.
+
+## Notes
+
+- Don't share one storage path between two Dispatcharr instances that can see each other's processes (the same
+  container, or `--pid=host`): each treats a buffer folder its own Redis doesn't know as abandoned and stops the ffmpeg
+  that owns it after five minutes.
 
 ## After updating the plugin
 

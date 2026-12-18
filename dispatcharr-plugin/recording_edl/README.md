@@ -14,26 +14,33 @@ in the main repo.
 ## Installing
 
 1. Download `recording_edl.zip` from the
-   [latest release](https://github.com/BruiserBrody17/pvr.dispatcharr-unofficial/releases)'s
-   Assets, and upload it via Dispatcharr's Plugins page **Import** button
-   -- same mechanism as `timeshift_buffer`, see that plugin's own README
-   for the folder-name-must-match-exactly gotcha and the manual-copy
-   alternative.
-2. In Dispatcharr's UI, open the Plugins page, click refresh, enable
-   "Recording EDL" (accept the trust-warning modal).
+   [latest release](https://github.com/BruiserBrody17/pvr.dispatcharr-unofficial/releases)'s Assets. In Dispatcharr
+   open **Plugins → My Plugins**, click **Install Plugin** and upload the zip. (Dispatcharr 0.33 and older: the Plugins
+   page's **Import** button.) Working from a repo checkout instead: copy this folder to `/data/plugins/recording_edl/`
+   and click **Reload All Plugins**; the folder name must be exactly `recording_edl`.
+2. Switch on **Enable now** in the same dialog and click **Enable** (or later: the plugin card's **…** menu → **Enable
+   plugin**), then confirm with **I understand, enable**.
 3. The account calling these actions must be a Dispatcharr **admin**
    account (`user_level >= 10`) -- same requirement as `timeshift_buffer`.
+4. In Dispatcharr's **Settings → DVR**, switch on **Enable Comskip (commercial detection after recording)** and set
+   **Comskip mode** to **Mark (store timestamps, keep file intact)**. **Cut** removes the commercials from the file
+   instead, so there is nothing to mark.
 
-Nothing else to configure -- no storage path, no port to map.
+Nothing to set in the plugin or in Kodi: recordings made from then on show the markers on Kodi's seekbar.
 
 ## Actions
 
 | Action | What it does | Destructive? |
 |---|---|---|
 | `get_edl` | Returns a recording's comskip EDL entries (`{"recording_id": <id>}`). Empty list, not an error, if comskip never ran or ran in "cut" mode. | No |
-| `scrub_orphaned_sidecars` | Removes `.edl`/`.logo.txt` files whose recording is gone, then prunes any directory left empty (including ones already empty going in). Scoped to your DVR Settings' path templates; never touches the bare `/data/recordings` root, `/data`, Dispatcharr's own folders beside the recordings (`/data/db`, `/data/plugins` and the like; each of these also when mounted somewhere else, such as a bind mount) or anything dot-prefixed, and never follows a symbolic link (a template folder reached through one is skipped with an error; point the template at the real folder). | **Yes** -- confirm dialog |
+| `scrub_orphaned_sidecars` | Removes `.edl`/`.logo.txt` files whose recording is gone, then any folder left empty (including ones already empty). Only inside your DVR path templates' folders; see the limits below. | **Yes** -- confirm dialog |
 | `list_dvr_hls_staging_dirs` | Classifies every `.dvr_*_hls` directory found -- under `/data/recordings` and under any library an absolute DVR path template points at -- as `active`, `preserved_failure`, `referenced`, or `orphaned` (see table below). Reports only, changes nothing. | No |
 | `delete_orphaned_dvr_hls_dirs` | Deletes only directories `list_dvr_hls_staging_dirs` classified `orphaned` -- never based on whether a directory is empty. | **Yes** -- confirm dialog |
+
+`scrub_orphaned_sidecars` never touches the bare `/data/recordings` root, `/data`, Dispatcharr's own folders beside
+the recordings (`/data/db`, `/data/plugins` and the like; each of these also when mounted somewhere else, such as a
+bind mount) or anything dot-prefixed, and never follows a symbolic link (a template folder reached through one is
+skipped with an error; point the template at the real folder).
 
 `.dvr_*_hls` classifications:
 
@@ -46,9 +53,9 @@ Nothing else to configure -- no storage path, no port to map.
 
 ## Testing manually
 
-Use the matching button on the Plugins page (destructive actions prompt
-for confirmation first; `get_edl` needs a `recording_id` -- paste one
-into the "Test recording ID" setting first), or call directly:
+Open the plugin's page (**Plugins → My Plugins**, click **Recording EDL**) and run an action under **Actions**
+(destructive ones ask for confirmation first; `get_edl` uses the recording id in the **Test recording ID** setting), or
+call it directly:
 
 ```bash
 curl -X POST http://<host>:9191/api/plugins/plugins/recording_edl/run/ \

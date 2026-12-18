@@ -31,8 +31,8 @@ scenario() {  # scenario <index> <label> <env assignments...> -- <run.sh args...
 show_finished() {  # prints the results that are complete, in list order, up to the first still running
   while [ -f "$RES/$((shown + 1))" ]; do shown=$((shown + 1)); cat "$RES/$shown"; done
 }
-# The list is only recorded here; `start_all` starts the run_long scenarios first, then the rest in list order. Five
-# scenarios take 60-100 s each, and started where they are listed (two of them near the end) they ran on after
+# The list is only recorded here; `start_all` starts the run_long scenarios first, then the rest in list order. The
+# run_long scenarios take 60-100 s each, and started where they are listed (two of them near the end) they ran on after
 # everything else had finished: 16 wide, 143 s in list order, 106 s with them first (the floor is the longest, ~101 s).
 # Mark a new scenario run_long when it takes a minute or more.
 entries=(); first=()

@@ -13,25 +13,33 @@ built against Dispatcharr's native REST API rather than its Xtream Codes
 compatibility layer, so channels, EPG, live TV, and recordings in Kodi map
 directly onto Dispatcharr's own backend and settings.
 
-**Platforms**: Windows, macOS, Linux, CoreELEC (tested on an ODROID N2+),
-and Android (arm/arm64, tested on real 32-bit and 64-bit ARM devices).
+**Get it** from the project's Kodi repository (see [Installing](#installing)): Kodi then picks the right build for your
+platform and Kodi version and keeps it up to date.
 
-**Kodi version**: built and tested against Kodi 21 ("Omega"). Kodi
-enforces binary-addon compatibility based on what a build actually
-compiled against, not something this addon's own `addon.xml` declares a
-range for -- a different major Kodi version (older or newer) isn't
-guaranteed to load or behave correctly, and hasn't been tested.
+**Which version**: a build for one Kodi major version is refused by the other.
 
-**Status**: pre-1.0 and actively developed by a single maintainer --
-expect occasional rough edges. Verified against Dispatcharr `0.34.1` (and `0.33.0` and `0.32.0` before it).
-On Dispatcharr 0.34, every request to a server plugin (`timeshift_buffer`, `recording_edl`) leaks a little on the
-server, and after a few thousand of them Dispatcharr stops running plugins at all until it is restarted. That stops
-Server-side timeshift. Addon `0.14.5` (Kodi 22) or `0.13.5` (Kodi 21) together with `timeshift_buffer` 0.8.19 cuts this
-to one request to start each channel and one to stop it, so the limit takes far longer to reach, but only a fix in Dispatcharr ends it.
-Dispatcharr's own REST API has changed shape across releases before,
-so a real incompatibility against a different version is possible and
-not guaranteed to be caught yet. Bug reports (with the detail requested
-in the issue template) are genuinely useful for exactly this reason.
+- Kodi 21 ("Omega"): the `0.13.x` releases, from this branch (`Omega`).
+- Kodi 22 ("Piers"): the `0.14.x` releases, from the `Piers` branch. They are built against Kodi 22.0 RC1 and marked
+  pre-releases on GitHub while Kodi 22 is a release candidate, so GitHub does not show them as the "latest" release.
+
+**Platforms**:
+
+| Platform | Addon zip name ends in |
+|---|---|
+| Windows (64-bit) | `-windows-x86_64.zip` |
+| macOS (Apple Silicon) | `-osx-arm64.zip` |
+| Linux (x86_64) | `-linux.zip` |
+| Android (64-bit / 32-bit ARM) | `-android-aarch64.zip` / `-android-armv7.zip` |
+| CoreELEC (tested on an ODROID N2+) | Kodi 22: `-coreelec-aarch64.zip`; Kodi 21: `-coreelec-armv7.zip` |
+
+There is no build for Intel Macs, 32-bit Windows or 32-bit x86 Linux.
+
+**Status**: pre-1.0 and maintained by one person, so expect rough edges. Verified against Dispatcharr `0.34.1` (and
+`0.33.0` and `0.32.0` before it). Dispatcharr's API has changed shape across releases before, so other versions may not
+work; bug reports with the detail the issue template asks for help. On Dispatcharr 0.34, Server-side timeshift can stop
+working until Dispatcharr is restarted; use addon `0.14.5` (Kodi 22) or `0.13.5` (Kodi 21) or later with
+`timeshift_buffer` 0.8.19 or later, and see
+[Troubleshooting](docs/TROUBLESHOOTING.md#server-side-live-tv-stops-working-on-every-channel-until-dispatcharr-is-restarted).
 
 ## Features
 
@@ -47,24 +55,16 @@ in the issue template) are genuinely useful for exactly this reason.
 - Commercial-break markers on a recording's seekbar, for recordings
   Dispatcharr's comskip integration has marked (needs the
   `recording_edl` companion plugin)
-- One-time, series, and recurring (day-of-week) timers, all editable in
-  place from Kodi's own timer list. A recurring rule created from Kodi is
-  tagged `[Kodi]` in Dispatcharr's own web UI (Kodi never shows the tag):
-  that tag is how the addon knows the rule is its own, so it keeps
-  extending the rule's end date for you, and picks it back up if no Kodi
-  ran for a while. Rules you make in Dispatcharr yourself are never
-  touched. Remove the tag to make the addon stop managing a rule
-- Series rules made from Kodi can match the programme title loosely: the setting "Series rules made here: how the title is
-  matched" chooses Exact (default), Contains, or Whole words, for rules created from then on. Existing rules, and rules made
-  in Dispatcharr's web interface (which also offers regular expressions and a description filter), are never changed by it
+- One-time, series and recurring (day-of-week) timers, editable from Kodi's timer list. A recurring rule made in Kodi
+  shows a `[Kodi]` tag in Dispatcharr's web UI: the addon keeps extending the end date of tagged rules and never touches
+  rules you made in Dispatcharr. Remove the tag to stop that
+- Series rules made from Kodi can match the title exactly (the default), anywhere in it, or as whole words (the setting
+  "Series rules made here: how the title is matched"); rules made in Dispatcharr are never changed by it
 - Catch-up/archive playback ("play from guide") for channels whose
   provider supports it
-- Optional real-time push updates for recordings/timers, so most changes
-  made elsewhere (another Kodi install, Dispatcharr's web UI) show up
-  immediately rather than waiting for the next periodic refresh (anything
-  the feed doesn't cover still arrives within the Recordings/timers refresh interval, 5 minutes by default); the same feed also tells the
-  addon when Dispatcharr has finished refreshing an EPG source or an M3U account, so a new guide or
-  channel list arrives within minutes rather than hours
+- Optional real-time updates: most recording and timer changes made elsewhere (another Kodi, Dispatcharr's web UI) show
+  up at once instead of at the next periodic refresh (5 minutes by default), and a finished EPG or M3U refresh in
+  Dispatcharr brings the new guide or channel list within minutes instead of hours
 
 ## Companion Dispatcharr plugins
 
@@ -75,14 +75,13 @@ Kodi):
 - **`timeshift_buffer`** -- enables server-side live TV pause/rewind/seek
   (**Live TV pause/rewind (timeshift)** set to **Server-side (Dispatcharr plugin)**): one buffer per channel,
   shared across every device currently watching, torn down as soon as the
-  last viewer stops. Requires an admin-level Dispatcharr account (see the
-  plugin's own README for the full picture). Without one, use **Local (this device)**
+  last viewer stops. Needs an admin account (see [Configuration](#configuration)). Without one, use **Local (this device)**
   instead: pause/rewind buffered on the Kodi device itself via
   `inputstream.ffmpegdirect`, no admin account or server-side plugin
   needed, but local-only and gone on restart. **Off** (the default) is a
   plain live stream, no pause/rewind, no extra dependency.
 - **`recording_edl`** -- exposes comskip commercial-break markers to Kodi.
-  Also requires an admin-level Dispatcharr account. Optional; without it
+  Also needs an admin account. Optional; without it
   (or with a non-admin account), recordings just show no markers --
   playback itself is unaffected.
 
@@ -119,8 +118,9 @@ instead (below), and repeat that for each new release.
 
 ### From a zip
 
-1. Download the zip for your platform from the
-   [latest release](https://github.com/BruiserBrody17/pvr.dispatcharr-unofficial/releases).
+1. On the [releases page](https://github.com/BruiserBrody17/pvr.dispatcharr-unofficial/releases), open the newest
+   release whose tag ends in `-Piers` (Kodi 22) or `-Omega` (Kodi 21), and download the addon zip for your platform
+   (table above). `timeshift_buffer.zip` and `recording_edl.zip` are the optional Dispatcharr plugins, not Kodi addons.
 2. In Kodi: **Add-ons -> Install from zip file**, and select the
    downloaded zip. Updates are not installed automatically this way.
 
@@ -133,29 +133,23 @@ Client (Unofficial)**, enable it, then **Configure** (see below).
 
 ## Configuration
 
-Set in Kodi's addon settings: Dispatcharr host, port, HTTPS toggle,
-username, and password. A standard account with `dvr_access` set to
-`manage` covers everything native to Dispatcharr -- browsing, playback,
-and timer management. An admin account is needed for both companion
-plugins and for pushing a recording-padding change back to Dispatcharr
-(reading the current value doesn't need one; with a non-admin account the
-padding settings are greyed out).
+Set in Kodi's addon settings: Dispatcharr host, port, HTTPS toggle, username and password (your Dispatcharr login;
+there is no separate "XC" login to enter). What the account needs, as set in Dispatcharr's user form (**User Level**,
+and **DVR Access** for a Standard User):
 
-This addon only speaks Dispatcharr's native REST API, not its Xtream
-Codes compatibility layer -- there's no separate "XC" username/password
-to enter anywhere. A Dispatcharr account with the restricted "Streamer"
-role can't be used: it can log in, but Dispatcharr refuses it the channel
-list, channel groups, settings and recordings the addon needs, so Kodi
-shows no channels. Use a regular or admin account instead. Repeated login attempts against wrong or
-incompatible credentials can also trigger Dispatcharr's own request
-rate-limiting -- if you see "too many requests," wait a few minutes
-before retrying with corrected credentials.
+| You want | Account |
+|---|---|
+| Live TV and the guide | Standard User or Admin |
+| Also the recordings list and playback | Standard User with DVR Access **View** (the default) or **Manage**, or Admin |
+| Scheduling, deleting and renaming recordings | Standard User with DVR Access **Manage**, or Admin |
+| Server-side timeshift, commercial markers, changing recording padding | Admin |
 
-Two settings look alike but are not: this addon's "EPG refresh interval" is how often it downloads the whole
-guide from Dispatcharr (the costly step, 4 hours by default), while Kodi's own Settings > PVR & Live TV > Guide >
-"Update interval" only sets how often Kodi re-reads the guide from the addon, with no server traffic. Neither
-overrides the other, and the addon tells Kodi to re-read right after each download, so Kodi's interval does not delay
-new data.
+A **Streamer** account can't be used: Dispatcharr refuses it the channel list, and the addon says so in a
+notification. With a non-admin account the padding settings are greyed out (the current value is still read).
+Repeated logins with wrong credentials can trip Dispatcharr's rate limit: if you see "too many requests", wait a few
+minutes before retrying.
+
+This addon's "EPG refresh interval" is not Kodi's own Guide > "Update interval": see the setting's help text.
 
 Most settings take effect immediately after saving. Connection settings
 (host, port, HTTPS, username, password, API key, SSL certificate verification
@@ -168,23 +162,14 @@ show up on another device -- see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.
 
 ## Building
 
-See [docs/BUILDING.md](docs/BUILDING.md). This addon builds through
-Kodi's own binary-addon build harness, which needs a matching Kodi source
-checkout -- it can't be compiled standalone.
-`.github/workflows/build.yml` is the workflow that builds the Windows and Linux
-zips; the release zips are published by hand (see [docs/BUILDING.md](docs/BUILDING.md)). macOS, Android and the
-CoreELEC package are built by hand for each release too, and every release zip passes one privacy check before
-it is published.
+The addon builds only through Kodi's binary-addon build system, against a matching Kodi source tree; see
+[docs/BUILDING.md](docs/BUILDING.md).
 
-## More detail
+## More
 
-See [CHANGELOG.md](CHANGELOG.md) for what changed release to release.
-The `docs/` directory holds engineering notes -- how each feature was
-built, root causes for bugs that were found and fixed, and decisions that
-were tried and reverted -- kept as project history rather than user
-documentation; the exception is [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md),
-written for users. Start at [docs/API_NOTES.md](docs/API_NOTES.md) if you
-want it.
+[CHANGELOG.md](CHANGELOG.md) (what changed), [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) (when something
+doesn't work), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) (reporting a vulnerability). The rest of
+`docs/` is engineering history, not user documentation; start at [docs/API_NOTES.md](docs/API_NOTES.md) if you want it.
 
 ## License
 

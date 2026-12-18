@@ -45,7 +45,7 @@ bool IsTimeshiftFileServerReachable(bool transferOk, long httpCode)
 std::string BuildTimeshiftFileServerUnreachableMessage(int httpPort)
 {
   return "Can't reach Dispatcharr's timeshift file server on port " + std::to_string(httpPort) +
-         ". Publish that port and make it match the plugin's http_port setting.";
+         ". Publish that port and make it match the plugin's Buffer server port setting.";
 }
 
 bool IsDispatcharrOutOfReach(long refreshHttpStatus)

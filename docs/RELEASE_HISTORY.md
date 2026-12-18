@@ -5,7 +5,7 @@ removed, so the project starts its tag history afresh with the next release. Not
 was lost: each of these commits is still on `Omega`. This table records which commit each tag
 named, so a version can still be found without digging through the history of `addon.xml.in`.
 
-The commit hashes are the current ones. The history has been rewritten (a trailer cleanup, see `docs/CLOSED_ITEMS.md`, and later cleanups of test fixtures and docs), and the tags were moved onto the rewritten commits each time.
+The commit hashes are the current ones. The history has been rewritten (a trailer cleanup, see `docs/CLOSED_ITEMS.md`, and later cleanups of test fixtures and docs), and this table's hashes were updated to the rewritten commits each time.
 Dates are the commit dates in UTC.
 
 Not preserved: the release assets (each release carried two files; the Windows and plugin
