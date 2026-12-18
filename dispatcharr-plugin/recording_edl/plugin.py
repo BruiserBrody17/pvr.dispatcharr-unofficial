@@ -308,9 +308,10 @@ def _edl_result(entries: list) -> dict:
     """The get_edl action's own success response shape -- pulled out
     specifically so it's unit-testable standalone; see
     tests/test_recording_edl.py. "message" is what Dispatcharr's
-    plugin page shows in its result notification (before 0.34 nothing else
-    of a response was visible; 0.34's task history can download the whole
-    result)."""
+    plugin page shows in its result notification. Nothing else of a
+    response is visible there: 0.34's task history, which can download the
+    whole result, records only actions declared async, and this one is not
+    (apps/plugins/tasks.py, 0.34.1)."""
     message = (
         "No EDL entries found" if not entries else f"{len(entries)} EDL entr{'y' if len(entries) == 1 else 'ies'} found"
     )
@@ -999,9 +1000,10 @@ def _classify_dvr_hls_dir(hls_dir: Path):
     successful concat,
     Dispatcharr removes the directory itself (after waiting out an active
     HLS viewer's heartbeat window) and clears custom_properties["_hls_dir"];
-    on a failed concat (direct AND the MP4-intermediate fallback both
-    failed) it deliberately KEEPS the directory, logging "Keeping HLS
-    segments for recovery" -- the only surviving copy of that recording's
+    on a failed remux (0.34.1 makes one attempt; older releases also tried
+    an MP4 intermediate) it deliberately KEEPS the directory, logging
+    "HLS->MKV remux failed. Keeping HLS directory for recovery." -- the only
+    surviving copy of that recording's
     video; and deleting a Recording also removes its _hls_dir via a
     background daemon thread with no persistence or retry, so a
     Dispatcharr restart/crash between the DB delete and that thread

@@ -8,7 +8,7 @@ you're looking to install or configure the addon, see the main
 
 `src/DispatcharrClient.cpp` talks to Dispatcharr's own REST API. Dispatcharr
 ships a live OpenAPI document at `http://<your-server>:9191/api/schema/`
-(and a Swagger UI at `/swagger/`) -- **check that first** against anything
+(and a Swagger UI at `/api/swagger/`; `/swagger/` redirects there) -- **check that first** against anything
 below before shipping a build, since Dispatcharr is a young, fast-moving
 project and its schema has changed across recent releases (v0.23, v0.25 both
 touched API schemas).
@@ -128,8 +128,10 @@ plugins use, then live against a 0.33.0 server with Kodi 21.3 and Kodi 22.0-RC1 
   once got a 500 after 5 s and the next a 200); `mpegts` `video/mp2t`. `GET /proxy/ts/status` lists each client's
   `output_format`, `user_id` and `user_agent` (it also lists the provider's stream URL, credentials included: never log
   it). The addon and `timeshift_buffer` now always ask for `mpegts` (`CLOSED_ITEMS.md`, "Pin the live proxy's output
-  format to MPEG-TS"). Dispatcharr's own DVR capture (`_dvr_capture_url()`) and its HDHR and M3U outputs send no
-  `output_format` either, so a server default of HLS or fMP4 reaches them too; not checked live.
+  format to MPEG-TS"). Dispatcharr's own DVR capture (`_dvr_capture_url()`) and its M3U output send no
+  `output_format` either (the M3U output passes one on only when its own client asked), so a server default of HLS or
+  fMP4 reaches them too; not checked live. 0.34.0 gave the HDHR output its own format setting (MPEG-TS by default),
+  which it appends as `output_format=`.
 - **A live client that stops reading.** Measured 2026-11-14 on 0.33.0 with one test client: an MPEG-TS client that
   stops reading with its connection open is dropped as a ghost about 50 s in (it survived 20 s and 45 s pauses), an
   HLS client that stops polling about 12 s in, after which its playlist answers 410 `Session expired`

@@ -2,6 +2,7 @@ CHANGELOG.md|possessive|Sports events get extra recording padding automatically|
 CHANGELOG.md|possessive|`WebSocketClient::SendAll()` could hang this thread indefinitely|docs/API_NOTES.md
 CHANGELOG.md|setting|sports_extra_padding_minutes
 CLAUDE.md|file|docs/BRANCHES.md
+CONTRIBUTING.md|file|docs/BRANCHES.md
 docs/API_NOTES.md|function|_dvr_capture_url
 docs/API_NOTES.md|function|_ghost_timeout_for_client
 docs/API_NOTES.md|function|permissions_for_action
@@ -135,11 +136,24 @@ docs/DISPATCHARR_SOURCE_REVIEW.md|function|close_old_connections
 docs/DISPATCHARR_SOURCE_REVIEW.md|function|log_system_event
 docs/DISPATCHARR_SOURCE_REVIEW.md|setting|epg_settings
 docs/OPEN_ITEMS.md|function|CreateChannelEpg
+docs/OPEN_ITEMS.md|function|Deinit
+docs/OPEN_ITEMS.md|function|Destroy
+docs/OPEN_ITEMS.md|function|GetClient
+docs/OPEN_ITEMS.md|function|GetContentRanges
+docs/OPEN_ITEMS.md|function|GetRecordedStreamTimes
+docs/OPEN_ITEMS.md|function|GetResumePoint
 docs/OPEN_ITEMS.md|function|GetWindow
+docs/OPEN_ITEMS.md|function|IsWindowActive
+docs/OPEN_ITEMS.md|function|OnPreInstall
+docs/OPEN_ITEMS.md|function|ReCreate
+docs/OPEN_ITEMS.md|function|SettingsWritesBlocked
+docs/OPEN_ITEMS.md|function|StopClient
+docs/OPEN_ITEMS.md|function|UpdateEPG
 docs/OPEN_ITEMS.md|function|WaitForUpdateFinish
 docs/OPEN_ITEMS.md|function|_dvr_capture_url
 docs/OPEN_ITEMS.md|function|_ghost_timeout_for_client
 docs/OPEN_ITEMS.md|function|_resolve_recording_storage_path
+docs/OPEN_ITEMS.md|function|_stream_limit_response
 docs/OPEN_ITEMS.md|function|build_repository
 docs/OPEN_ITEMS.md|function|ftruncate
 docs/OPEN_ITEMS.md|function|is_relative_to

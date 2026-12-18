@@ -158,7 +158,9 @@ These are not bugs; they come from running several separate Kodi installs agains
   The wait is at most the **Recordings/timers refresh interval** (5 minutes by default). Switching on **Enable real-time
   recording/timer updates (experimental)** makes most changes show up at once.
 - **Resume position doesn't carry between devices.** Kodi keeps it in each install's own database. Kodi has a hook for
-  server-side resume positions; this addon doesn't use it yet.
+  server-side resume positions; this addon doesn't use it yet. For the same reason a recording's resume position and
+  watched mark can be lost after Kodi restarts if the recording was renamed, or Dispatcharr filled in its title or
+  episode details later: Kodi files them under a path built from those details.
 - **Recording playback failing with `HTTP 401` after another install started.** Dispatcharr keeps one API key per
   account. The addon adopts the account's existing key instead of replacing it, and retries once with a fresh one after a
   401, so this normally heals itself. If it still happens, check that the installs use the same account and are up to

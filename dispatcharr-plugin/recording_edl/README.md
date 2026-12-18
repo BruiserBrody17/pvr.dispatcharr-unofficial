@@ -40,7 +40,9 @@ Nothing to set in the plugin or in Kodi: recordings made from then on show the m
 `scrub_orphaned_sidecars` never touches the bare `/data/recordings` root, `/data`, Dispatcharr's own folders beside
 the recordings (`/data/db`, `/data/plugins` and the like; each of these also when mounted somewhere else, such as a
 bind mount) or anything dot-prefixed, and never follows a symbolic link (a template folder reached through one is
-skipped with an error; point the template at the real folder).
+skipped with an error; point the template at the real folder). It also does not look in the fallback folders
+Dispatcharr uses when a template cannot be filled in (`TV_Shows/`, `Movies/` or the TV fallback folder under
+`/data/recordings`), so sidecars left there stay.
 
 `.dvr_*_hls` classifications:
 

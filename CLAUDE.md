@@ -136,7 +136,8 @@ CI jobs run", has the rest.
   (Kodi 22, new work), not `master`.** Kodi's own addons (e.g. `pvr.hts`) do the same; `KODI_BRANCH` in
   `.github/workflows/build.yml` is each branch's Kodi tree. Kodi 22 changed the PVR API enough that `Piers` was branched
   off `Omega` and the two release separately; `Omega` fixes are ported to `Piers` by hand, not merged (the `Piers` branch's
-  `docs/BRANCHES.md` has what differs and what has been ported). Older text in `docs/` and in this file that says `master`
+  `docs/BRANCHES.md` has what differs and what has been ported). A change to the glue harness's Kodi ABI shape goes in
+  `tests/glue/kodi_abi.h`, which each branch has its own copy of. Older text in `docs/` and in this file that says `master`
   describes the branch as it was then and is left as written; the public GitHub links that still say it are tracked in
   `docs/CLOSED_ITEMS.md`'s "Links to the public GitHub repo still name the master branch" entry.
 - **Every external contributor's PR gets a real manual review before merging -- never auto-merged on green CI alone.**

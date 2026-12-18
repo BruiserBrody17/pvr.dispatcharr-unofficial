@@ -370,11 +370,12 @@ timeout" has the measurements.
 Found by audits against Dispatcharr's own source, not reproduced live, and nothing the plugin or addon can fix;
 recorded so they are not rediscovered as plugin bugs.
 
-- **A recording under an absolute path template no longer plays or deletes upstream.** Dispatcharr's
-  `RecordingViewSet.file()` and `destroy()` resolve a recording's `file_path` through
+- **A recording under an absolute path template no longer plays upstream, and deleting it leaves its files.**
+  Dispatcharr's `RecordingViewSet.file()` and `destroy()` resolve a recording's `file_path` through
   `resolve_safe_local_data_path`, which requires the real path to sit under `/data/recordings`. A recording
-  whose absolute DVR path template points outside that tree 404s on playback and cannot be deleted through
-  the API. This plugin still finds and scrubs sidecars and staging directories in such libraries (see the
+  whose absolute DVR path template points outside that tree 404s on playback; a delete through the API succeeds
+  and removes it from Dispatcharr (and Kodi) but skips the file removal (0.34.1), so its `.mkv` stays on disk and,
+  still owning them, keeps its `.edl` and `.logo.txt` out of the scrub. This plugin still finds and scrubs sidecars and staging directories in such libraries (see the
   next section), but the older framing of absolute templates as simply "supported" no longer holds on a
   current Dispatcharr.
 - **A failed comskip "cut" leaves its temporary files behind.** `comskip_process_recording()`'s cut mode has no

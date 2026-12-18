@@ -1764,7 +1764,8 @@ Three modules from the same stretch were not in this list: `RequestTimeout` (`Sh
 connection timeout clamped to 5-30 s, the bound of Stop, the steady-state refreshes and the authentication before them;
 `IsInProgressSteadyState()` and `ShouldSkipPlaylistAfterUnansweredLookup()`), `RefreshEvents` (`ClassifyRefreshEvent()`
 reads Dispatcharr's realtime `epg_refresh`/`m3u_refresh` events, and `ScheduleGuideRefetchForEvent()` puts the guide
-fetch 330 s later, past the server's 300 s cache of the exported guide) and `ServerOffsetCrossCheck` (reads the UTC
+fetch 330 s later, chosen to clear the server's 300 s cache of the exported guide, which a refresh in fact already
+retires, see `docs/EPG.md`) and `ServerOffsetCrossCheck` (reads the UTC
 offset Dispatcharr actually applied from a recurring rule and its upcoming occurrences, bounded to an hour from the table,
 followed instant by instant when the zone's older rules explain it, adopted after two evaluations in a row and forgotten
 when the zone setting changes). The glue harness wires the last two in CI: `refresh_events` and `offset_cross_check`

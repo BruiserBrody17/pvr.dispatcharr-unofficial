@@ -26,8 +26,10 @@ enum class ConnectionReport
 
 // The report for a failed login or token refresh, by HTTP status (0 == no response at all). The split is the one
 // ShouldCountTowardLoginBackoff() (AuthBackoff.h) already makes: a rejection of the credentials or of the network
-// (400/401/403) is "access denied"; no response or a 5xx is "unreachable". 429 is the login throttle, which only
-// follows earlier rejections that were already reported, and says nothing new. A status Dispatcharr's token endpoint
+// (400/401/403) is "access denied"; no response or a 5xx is "unreachable". 429 is the login throttle, which says
+// nothing about the credentials: Dispatcharr 0.34.1's LoginRateThrottle allows 3 logins a minute per client address
+// and counts successful ones too (apps/accounts/throttling.py), so it can be the first answer a correct login gets
+// when other clients share the address. A status Dispatcharr's token endpoint
 // never answers with is "server mismatch": a 2xx whose body held no token (a captive portal's page, another
 // service's JSON), a redirect, 404, 405 and 501 (a plain web server, a proxy with no route, a server that does not
 // know POST). Any other status (410, 422, a 4xx nobody has seen) says nothing. A 404 is also what a reverse proxy can
