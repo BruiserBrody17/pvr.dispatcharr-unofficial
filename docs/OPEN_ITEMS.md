@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**64 open, 516 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**69 open, 516 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -29,10 +29,11 @@ confirmed. The open ones came from:
 - Fifteen from the 2026-12-17 performance sweep (five read-only reviews by area on `Piers` against Dispatcharr
   0.34.1's source, each proposal checked against this branch's code too), all under Refactoring and
   optimization; two need a design decision first (the guide-fetch skip, the shorter ffmpeg probe).
-- Four from the 2026-12-18 human-facing documentation sweep (five read-only reviews by doc area on `Piers`, each
+- Nine from the 2026-12-18 human-facing documentation sweep (five read-only reviews by doc area on `Piers`, each
   checked against this branch's docs too): the restructures of `docs/BUILDING.md`, `CHANGELOG.md` and
-  `tests/glue/README.md`, and the audit history in `settings.xml`. Its inaccuracies and smaller conciseness fixes were
-  made the same day.
+  `tests/glue/README.md`, the audit history in `settings.xml`, and five groups of
+  improvements (TROUBLESHOOTING coverage, the bug report template, the READMEs, Kodi's release notes, the contributor
+  docs). Its inaccuracies and smaller conciseness fixes were made the same day.
 
 Every sweep, audit and live check not named above has nothing left open (most were made on `Piers` and checked against
 this branch's code); what each one found and how it was resolved here is in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
@@ -44,7 +45,7 @@ this branch's code); what each one found and how it was resolved here is in [CLO
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 0 |
 | Open: Release, CI and manual testing | 5 |
-| Open: Upstream (Dispatcharr) or documentation accuracy | 9 |
+| Open: Upstream (Dispatcharr) or documentation accuracy | 14 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 15 |
@@ -683,6 +684,81 @@ blocks) and the header of `addon.xml.in` carry numbered audit passes and dated c
 6 KB of a 19 KB file installed with the addon. Not visible in Kodi. Proposal: keep a one- or two-line reason per
 setting (for example why a setting is hidden with a `<visible>` child), move the rest to the matching `docs/` section.
 Changes a shipped file, so the addon's version moves: batch it with another addon change.
+
+#### docs/TROUBLESHOOTING.md has no entries for the first-run failures, and its order doesn't follow setup
+
+**Opened 2026-12-18, from the 2026-12-18 human-facing documentation sweep; improvement, filed at the maintainer's request.** The guide covers playback and Kodi quirks well, but a new user who installs the addon and sees no channels, or no
+live TV, finds nothing, though the addon already raises a notification for most of these: (1) the account can't read
+the channel list ("This Dispatcharr account has the Streamer role..." or "Dispatcharr refused this account access to
+the channel list...", `ChannelAccess.cpp`); (2) "too many requests" after wrong credentials (README has it,
+TROUBLESHOOTING doesn't); (3) Server-side mode with an account that "isn't an admin -- live channels will fail to play"
+(`PVRDispatcharr.cpp`), plus the plugin README's log lines ("the stream was refused with HTTP 403", "the buffer could
+not connect to ...") and the restart after a plugin update; (4) Local mode, or "Improve catch-up seek reliability",
+without `inputstream.ffmpegdirect` installed (strings.po #30028, #30048: "must be installed, or live playback fails");
+(5) Kodi refusing the addon with "Unknown error" and `version 'CURL_OPENSSL_4' not found` on LibreELEC and other
+non-Debian Linux until the next release, and glibc older than 2.38. Recording and timer problems with a known cause or
+message but no entry: a repeating timer an hour off after a clock change (the "Recurring timer: timezone" setting),
+"...doesn't support partial downloads" (a reverse proxy must pass `Range`), "Catch-up is disabled for this Dispatcharr
+account or instance", "Two series rules share one timer in Kodi..." (belongs in the Series timers section), recording
+padding greyed out (not an admin), commercials not skipped (the recording_edl plugin and Dispatcharr's Comskip option). Also: the symptom
+table opens with playback rows and its order differs from the sections'; regroup both by stage (installing and
+starting; channels and guide; live TV; recordings and timers; Kodi's own quirks). Smaller: the buffer-ended-after-30-s
+bullet could name the plugin's **Idle timeout (seconds)** setting; "Kodi's own player decides how long to wait" could
+give Kodi's 20 s default and point at `curllowspeedtime`; the Stalls section lacks the You see / Why / What to do
+labels; "check that the installs are up to date" could name the release that fixed it. Each entry 2-4 lines.
+
+#### The bug report template doesn't ask for what a diagnosis needs
+
+**Opened 2026-12-18, from the 2026-12-18 human-facing documentation sweep; improvement, filed at the maintainer's request.** `.github/ISSUE_TEMPLATE/bug_report.yml`'s logs field mentions only Kodi's debug logging, while
+`docs/TROUBLESHOOTING.md` says most addon lines need the addon's own **Enable verbose debug logging** too (Advanced
+category, shown only at the Advanced or Expert settings level); the form doesn't link TROUBLESHOOTING, so known
+limitations and Kodi-core quirks arrive as bugs; and it doesn't ask for the **Live TV pause/rewind** mode (Off / Local
+/ Server-side), which every live-TV entry branches on, or the Dispatcharr account type (admin or standard). Fix: a
+TROUBLESHOOTING link in the intro, both logging switches in the logs field, and two optional fields (a mode dropdown
+with "not a live-TV problem", an account-type input).
+
+#### Smaller gaps in the README and the plugin READMEs
+
+**Opened 2026-12-18, from the 2026-12-18 human-facing documentation sweep; improvement, filed at the maintainer's request.** README: (1) the `timeshift_buffer` and `recording_edl` bullets don't link the plugins' READMEs or say their zips
+are on the same release page, and Local mode doesn't say to install **inputstream.ffmpegdirect** from Kodi's
+repository first (`addon.xml.in` lists it as optional, so Kodi doesn't install it); the three timeshift modes would read
+better as a three-row table than inside the `timeshift_buffer` bullet; (2) radio channels are supported
+(`SetSupportsRadio(true)`, Dispatcharr 0.32.0 or later) but Features doesn't say so; (3) nothing says the Advanced
+category (debug logging, API key) appears only at the Advanced or Expert settings level. Plugin READMEs: (4)
+`timeshift_buffer`'s storage step never says the default `/data/timeshift` is on Dispatcharr's mapped `/data` volume,
+and "persistent" is the wrong test (free space is: about 9 GB per channel watched at once at default settings); (5)
+`recording_edl`'s action table lists ids where the admin sees labels; add a label column; (6) the admin requirement is
+worded as `user_level >= 10`, where the reader's question is which account to enter in Kodi; (7) neither says which
+Dispatcharr version it was checked with or points at the README's 0.34 plugin-stop note. Plugin code: (8) action and
+error messages name setting ids ("the test_channel_uuid setting", "max_concurrent_buffers", "storage_path") where the
+plugin page shows labels; grep `src/` and the tests for matched substrings first, and it moves the plugin's version.
+
+#### Kodi shows no release notes or disclaimer for the addon, and CHANGELOG.md doesn't say which release line it covers
+
+**Opened 2026-12-18, from the 2026-12-18 human-facing documentation sweep; improvement, filed at the maintainer's request.** `pvr.dispatcharr-unofficial/addon.xml.in` has no `<news>`, the only release text Kodi shows (in the addon's
+information dialog), so a user updated through the Kodi repository never sees "what changed" or "redeploy the plugin";
+and the "unofficial, not affiliated" statement is the tail of `<description>` rather than a `<disclaimer>`, which Kodi
+shows as its own field. A `<news>` of a few lines per release, leading with any action needed, adds a release step
+(and could get a consistency test that it names the current version). Separately, `CHANGELOG.md`'s preamble never says
+it is one line's file (`Piers`: `0.14.x`, `Omega`: `0.13.x`, shared up to `0.13.0`) and doesn't link the other
+branch's; README links it relatively, so a reader gets whichever branch they browse. Add a line on that and on the
+heading scheme (bare `[x.y.z]` is the addon, a backticked name a plugin or the repository addon). Also, the next time
+the repository addon's `addon.xml.in` changes for a real reason: its comment cites `docs/BUILDING.md`, "Kodi
+repository", whose heading is "Distribution: the Kodi repository".
+
+#### CONTRIBUTING.md misses rules a contributor will break, and SECURITY.md's scope misses a piece it supports
+
+**Opened 2026-12-18, from the 2026-12-18 human-facing documentation sweep; improvement, filed at the maintainer's request.** (1) `.github/PULL_REQUEST_TEMPLATE.md` says CONTRIBUTING explains each point, but its "Docs updated where behaviour
+changed (README for users, `docs/` for the why)" has no counterpart there (CLAUDE.md's "Docs split by audience"); (2)
+CONTRIBUTING doesn't say a new pure-logic module gets `tests/test_<module>.cpp` and a line in `tests/CMakeLists.txt`,
+or that a bug fix on the tested side gets a test that fails without it; (3) its pytest bullet lists plugins, `tools/`
+and version files, but `tools/tests/` also reads `docs/` (OPEN_ITEMS counts, doc citations, BUILDING.md pins), so a
+docs-only change can fail `unit-tests-python`; simplest is "run `pytest` before every push". (4) It would be more direct
+led by a ten-line checklist (target branch first, then format, tests, docs, privacy, how you tested) and one four-row
+table of the test layers, replacing the CI inventory it gives twice; its platform list omits Android (CLAUDE.md too).
+(5) `SECURITY.md` lists the Kodi repository addon as supported but its Scope covers only the addon and the plugins; add
+the repository addon and its index (anything that would let someone other than the maintainer change what Kodi
+installs).
 
 ### Known gaps, deliberately deferred
 
