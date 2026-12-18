@@ -60,8 +60,8 @@ assets, tag suffix or versions, as in the table.
 
 ### Ported from Omega
 
-Last `Omega` commit accounted for: **`89f646a`** (everything up to it is on `Piers`; `e4d3e90`, `d2963b1` and `f1df610`
-are ports from `Piers`, logged below, and so is every `Omega` commit from `31503d5` to `89f646a` except `7ceebde`, which
+Last `Omega` commit accounted for: **`938b279`** (everything up to it is on `Piers`; `e4d3e90`, `d2963b1` and `f1df610`
+are ports from `Piers`, logged below, and so is every `Omega` commit from `31503d5` to `938b279` except `7ceebde`, which
 has its own row: a port from `Piers`, `Omega`'s own `0.13.4` to `0.13.7` release commits, or an `Omega` copy of a
 `Piers` record, each with its row there). When porting, list every `Omega`
 commit after the last one here (`git log --oneline <last>..Omega`), port or decide not to, record it below and move
@@ -101,7 +101,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`77d3581`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`4f54dd8`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -363,6 +363,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `8a36185` | `956a4a0` (`git cherry-pick -x`; `README.md`'s version list, `CHANGELOG.md`'s release intros, `OPEN_ITEMS.md`'s counts and `ci.sh`'s header by hand with `Omega`'s own wording; the Kodi 22 pop-up entry in `TROUBLESHOOTING.md` left out, `Omega` has none; fast-forwarded) | The 2026-12-18 documentation sweep's fixes: README, TROUBLESHOOTING, the issue template, both plugins' docs and admin text (timeshift_buffer 0.8.22, recording_edl 0.2.6), the addon's help text, and the restructures filed |
 | `e55f82c` | `5db502c` (by hand, the same script with `Omega`'s own counts and wording; all five apply, the docs and code they cite being the same on both branches) | The 2026-12-18 documentation sweep's improvements filed: five entries under Upstream (Dispatcharr) or documentation accuracy |
 | `77d3581` | `89f646a` (`git cherry-pick -x`; `OPEN_ITEMS.md` by hand from the same script with `Omega`'s own entries and counts, `CLOSED_ITEMS.md` kept as `Omega` already had the four Kodi 21 records, `BRANCHES.md` left out; plus the `CONTRIBUTING.md` PR-target and `CLAUDE.md` glue-ABI sentences `Omega` lacked) | The 2026-12-18 review sweep's stale claims and drift fixed and its findings filed: fourteen entries here, sixteen on `Omega` (the Kodi 22 group-name entry here; the Kodi 21 text-truncation, silent-fallback and held-writes entries there). |
+| `4f54dd8` | `938b279` (`git cherry-pick -x`, without `[skip ci]`; left out as `Piers` only: `StreamWarmUp.h` and its test, and the `PlanInProgressSegmentCacheUpdate` case, `Omega`'s count-only reseed check having no subtraction to guard; `TEST_COVERAGE.md`'s `Piers`-only sections kept out) | The 2026-12-18 test-effectiveness sweep's test gaps closed. |
 
 ## Dependencies that differ by Kodi release
 
