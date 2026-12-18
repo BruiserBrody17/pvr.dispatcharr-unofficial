@@ -1551,7 +1551,7 @@ saving; the first version diffed against the cache and reverted a change made el
 a rolling-window one because the server refuses any save of it otherwise. `BuildRecurringRuleUpdateBody()` now takes the patch (end_date only when it carries one). The diff compares times of day modulo one day and `ComputeRecurringRuleFields()` wraps its results into [0, 86400) (2026-10-03, see `docs/CLOSED_ITEMS.md`'s "Unchanged recurring-rule times were re-sent on every edit for a rule near UTC midnight"): the Kodi-derived side used to arrive unwrapped (-7200 for a 22:00 rule behind UTC, 108000 for a 06:00 rule far enough ahead) against the server's wrapped value, so an unchanged rule of that shape was re-sent -- and its occurrences regenerated -- on every edit (reproduced and re-verified live through Kodi's own timer dialog).
 
 `ComputeReportedRecurringRuleToken()` and `ReportedRecurringRuleHistory` (added 2026-10-22, fixing an audit finding
-reproduced live in Kodi 22's timer dialog before the fix and gone after it; `docs/CLOSED_ITEMS.md`, "A refresh while Kodi's timer dialog
+reproduced live in Kodi 22's and Kodi 21's timer dialogs before the fix and gone after it; `docs/CLOSED_ITEMS.md`, "A refresh while Kodi's timer dialog
 is open can revert another client's change to a recurring rule") replace the single last-reported baseline: Kodi's
 dialog edits a copy taken when it opened, so a refresh while it is open made the newest report the wrong baseline. The
 tests pin that the token follows every reported field and both instants (and only them), that an edit is diffed
@@ -1807,7 +1807,8 @@ Three modules from the same stretch were not in this list: `RequestTimeout` (`Sh
 connection timeout clamped to 5-30 s, the bound of Stop, the steady-state refreshes and the authentication before them;
 `IsInProgressSteadyState()` and `ShouldSkipPlaylistAfterUnansweredLookup()`), `RefreshEvents` (`ClassifyRefreshEvent()`
 reads Dispatcharr's realtime `epg_refresh`/`m3u_refresh` events, and `ScheduleGuideRefetchForEvent()` puts the guide
-fetch 330 s later, past the server's 300 s cache of the exported guide) and `ServerOffsetCrossCheck` (reads the UTC
+fetch 330 s later, chosen to clear the server's 300 s cache of the exported guide, which a refresh in fact already
+retires, see `docs/EPG.md`) and `ServerOffsetCrossCheck` (reads the UTC
 offset Dispatcharr actually applied from a recurring rule and its upcoming occurrences, bounded to an hour from the table,
 followed instant by instant when the zone's older rules explain it, adopted after two evaluations in a row and forgotten
 when the zone setting changes). The glue harness wires the last two in CI: `refresh_events` and `offset_cross_check`

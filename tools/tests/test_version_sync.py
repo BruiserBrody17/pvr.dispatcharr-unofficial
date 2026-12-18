@@ -24,8 +24,8 @@ CHANGELOG = REPO_ROOT / "CHANGELOG.md"
 PLUGINS = ("timeshift_buffer", "recording_edl")
 # The branch this tree is the release line of. A release tag carries it as a suffix (0.14.0-Piers) so Omega's and
 # Piers' tags never collide; the addon's own version stays plain numeric, since Kodi reads "-suffix" in an addon
-# version as a revision. CoreELEC's package.mk names the tag, so it carries the suffix too. The Omega branch has the
-# empty string here until its next release is tagged (its 0.13.0 tag predates the suffix).
+# version as a revision. CoreELEC's package.mk names the tag, so it carries the suffix too. The Omega branch has
+# "-Omega" here (since its 0.13.1; its 0.13.0 tag predates the suffix).
 RELEASE_TAG_SUFFIX = "-Piers"
 
 _SEMVER = re.compile(r"^\d+\.\d+\.\d+$")

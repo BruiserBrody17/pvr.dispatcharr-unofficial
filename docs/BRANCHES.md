@@ -43,24 +43,27 @@ What differs between the branches, beyond comments (a handful of comments name `
 | Area | Where |
 |---|---|
 | Recorded-stream state, API and wrappers | `src/DispatcharrClient.{h,cpp}` (everything with `InProgressRecordingStream` / `RecordingStream` in its name), `src/PVRDispatcharr.{h,cpp}` (the recorded-stream overrides, `GetCapabilities()`, the live-only `CanPauseStream()` / `CanSeekStream()` / `IsRealTimeStream()` / `GetStreamTimes()`), `src/RecordedStreamRegistry.h`, `src/InProgressSegmentCache.h` |
-| Kodi ABI shape in the glue harness | `tests/glue/kodi_abi.h`, `collected.h`, `pvr_stub.cpp`, the recorded-stream parts of `pvr_driver.cpp` and `stream_driver.cpp`, `fake_dispatcharr.py`, and `build.sh`'s PVR API check (9.x on `Piers`, 8.x on `Omega`) |
+| Kodi ABI shape in the glue harness | `tests/glue/kodi_abi.h`, `collected.h`, `pvr_stub.cpp`, `pvr_stub.h` (`g_setLog`, `g_afterSet`), `kodi_stub.cpp` (the Kodi major version), the recorded-stream parts of `pvr_driver.cpp` and `stream_driver.cpp`, `fake_dispatcharr.py`, `build.sh`'s PVR API check (9.x on `Piers`, 8.x on `Omega`), and `ci.sh` and `README.md` (the Kodi 22-only scenarios) |
 | Build pin | `.github/workflows/build.yml` (`Piers` branch trigger, `KODI_BRANCH`, `KODI_COMMIT`) |
 | Release line | `addon.xml.in` and `package.mk` versions, `CHANGELOG.md` |
 | Kodi 22 only | `src/StreamWarmUp.h` (the Off-mode warm-up) and `IsViewerRequestedOpen()` in `src/RecordingVisibility.{h,cpp}`, each with its test; `src/RecordedStreamRegistry.h` and the `InProgressSegmentCache.h` join check (above) with theirs; the matching lines of the root `CMakeLists.txt` and `tests/CMakeLists.txt` |
+| Kodi 22 only: held settings writes and the destroy fix | `ClassifyApiKeyDeliveryWhileHeld()` and `DecideHeldApiKeyStoreAction()` in `src/ApiKeyRecovery.{h,cpp}` with their two cases in `tests/test_api_key_recovery.cpp`; `src/addon.cpp` (`new PVRDispatcharr(instance, true)`); in `src/PVRDispatcharr.{h,cpp}` `m_settingsWritesHeld`, `SettingsWritesBlocked()`, `WriteSettingChecked()`, `RunSettingsSyncs()`, `WriteHeldApiKeySettings()`, `StoreApiKeySetting()` and `m_restartRequested` (`f42ac30`, `228424b`), and the `PVR_SOURCE` parameter and warm-up call in `GetChannelStreamProperties()` |
 | Android link | the root `CMakeLists.txt` links brotli when it is present (Kodi 22's depends build curl with it, Kodi 21's do not) |
 | Release gate and CI path filter | `tools/check_release_zip.py` names the branch's CoreELEC asset (`coreelec-aarch64` on `Piers`, `coreelec-armv7` on `Omega`); `tools/tests/test_version_sync.py` its tag suffix, `test_check_release_zip.py` the same; `tools/doc_refs_baseline.txt` each branch's own docs |
 
 Everything else (the plugins, the rest of `tools/`, the other `src/` files, most docs) is the same file on both and
 cherry-picks cleanly. A handful of small `src/` headers differ in comments only (`CatchUpUtil.h`, `LiveEdgeMargin.h`,
-`RecordingHttpUtil.h`, `SegmentLookup.h`, `StreamPropertyUtil.h`, `StreamSeek.h`, checked 2026-11-12). The plugins are
+`RecordingHttpUtil.h`, `SegmentLookup.h`, `StreamPropertyUtil.h`, `StreamSeek.h`, checked 2026-11-12), and so do
+`tests/test_live_edge_margin.cpp` and `tests/test_stream_seek.cpp` (checked 2026-12-18). The plugins are
 shared code: a plugin fix is made once and lands on both. `tools/` is shared too, except where it names a branch's
 assets, tag suffix or versions, as in the table.
 
 ### Ported from Omega
 
-Last `Omega` commit accounted for: **`c0a5047`** (everything up to it is on `Piers`; `e4d3e90`, `d2963b1` and `f1df610`
-are ports from `Piers`, logged below, and so is every `Omega` commit from `31503d5` to `836c796`: a port from `Piers`,
-`Omega`'s own `0.13.4` to `0.13.6` release commits, or an `Omega` copy of a `Piers` record, each with its row there). When porting, list every `Omega`
+Last `Omega` commit accounted for: **`5db502c`** (everything up to it is on `Piers`; `e4d3e90`, `d2963b1` and `f1df610`
+are ports from `Piers`, logged below, and so is every `Omega` commit from `31503d5` to `5db502c` except `7ceebde`, which
+has its own row: a port from `Piers`, `Omega`'s own `0.13.4` to `0.13.7` release commits, or an `Omega` copy of a
+`Piers` record, each with its row there). When porting, list every `Omega`
 commit after the last one here (`git log --oneline <last>..Omega`), port or decide not to, record it below and move
 "last accounted for" forward. A fix that is not ported on purpose says why.
 
@@ -94,6 +97,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 | `c9d712e` | not ported: Kodi 21 only | Files the delay seen on Kodi 21 between a realtime event and the timers it announced; Kodi 22 showed them within 15 s. The `Omega` commits between `5d04746` and it are ports from `Piers`, each logged under "Ported to Omega". |
 | `05eff79` | `16e6caf` (`git cherry-pick -x`, applied cleanly) | The live check of the Kodi-version hold with the `Omega` build of the port, docs only |
 | `c0a5047` | `5e5f73b` (`git cherry-pick -x`, `OPEN_ITEMS.md`'s counts fixed by hand) | 32-bit CoreELEC on Kodi 21 can't install from the repository (GitHub issue #3): documented, the index test's platform table corrected and the deferred fix filed. Made on `Omega` first because only Kodi 21 is affected; the site and its docs serve both lines. |
+| `7ceebde` | copied by hand on 2026-12-18 (the 2026-12-18 drift review found it missing) | The Kodi 21.3 live checks of the unchanged live manifest, the smaller `EpgEntry`, `GetStreamTimes()` in one locked call and the per-kind timer methods, added to the four closed entries; `Piers`'s manifest entry had said Kodi 21 was still to be checked. |
 
 ### Ported to Omega
 
@@ -266,7 +270,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `6df32b1` | `c48ef06` (`git cherry-pick -x`, without [skip ci]; by hand: `OPEN_ITEMS.md`'s counts and source list, and its now empty release section) | The glue fake's manifest route answers 403 for a reaped or replaced buffer (`live_gone`), as the plugin's token check does; two more route runs with 0.34's error replies |
 | `a2254d3` | `255cbbb` (`git cherry-pick -x`, without [skip ci]; by hand: `OPEN_ITEMS.md`'s counts and source list, the `TEST_COVERAGE.md` index; the open item on Kodi 22's restart crash left out, since Kodi 21 does not crash) | DVR padding edits saved during construction or together with a restart-needing setting reach the right server (`padding_handoff.json`); live-checked on Kodi 22 RC2 and Kodi 21.3 |
 | `8dc3d0b` | `25ee2a9` (by hand: the Kodi 21 lines only; the `OPEN_ITEMS.md` crash entry is `Piers` only) | The padding fix's Kodi 21 live check, and that Kodi 21 does not crash on an address change |
-| `f42ac30` | not ported: Kodi 21 does not crash on an address change (checked live 2026-11-24 with `Omega`'s build), so holding the settings writes would only change the timing there | The addon's settings writes are held until Kodi has registered the instance, fixing Kodi 22's abort on an in-session restart after a change of server address |
+| `f42ac30` | not ported: Kodi 21 did not crash on an address change (checked live 2026-11-24 with `Omega`'s build). The 2026-12-18 review of Kodi 21's source found the same lock order as Kodi 22's, though (the restart holds the clients lock across the constructor, a setting write takes the graphics lock, the GUI takes the clients lock under the graphics lock), so the live result was timing; whether to port is open in `Omega`'s `OPEN_ITEMS.md` | The addon's settings writes are held until Kodi has registered the instance, fixing Kodi 22's abort on an in-session restart after a change of server address |
 | `9713ad1` | `7542573` (`git cherry-pick -x`, without [skip ci]; by hand: the glue driver and `ci.sh` keep `Omega`'s own, with only this change's scenario added; the docs in `8b3d946`) | The core settings and the current user are read once at startup (`ReusableAnswer.h`), not three times each; checked on Kodi 21.3 |
 | `ca6cb2e` | `e8b678b` (`git cherry-pick -x`; by hand: `ci.sh`'s two `refresh_fetches` runs only; the docs in `8b3d946`) | A recording refresh cycle fetches the recordings only when a recurring rule is due or the adoption is pending (`IsRecurringRuleRenewalDue()`); checked on Kodi 21.3 |
 | `56cfc1a` | `37c0fdc` (`git cherry-pick -x`, without [skip ci]; the docs in `8b3d946`) | `timeshift_buffer` 0.8.20: the manifest's segment list and its JSON are kept in the cache instead of rebuilt on every poll |

@@ -64,7 +64,8 @@ std::string RebaseRecordingSegmentUrl(const std::string& segmentUrl, const std::
 // Whether the playlist carries `#EXT-X-ENDLIST`, the tag that says no more
 // segments will ever be appended. Dispatcharr's DVR capture runs ffmpeg with
 // `-hls_flags append_list+omit_endlist`, so it is absent for as long as the
-// recording is being written, and a dedicated `_dvr_ensure_hls_endlist()` step
+// recording is being written, and a dedicated `_dvr_ensure_hls_endlist()` step (`_ensure_hls_endlist()` in
+// apps/channels/dvr_remux.py as of 0.34.1, run at the start of the remux)
 // appends it once ffmpeg has really stopped -- which, after a user Stop, is
 // about three seconds AFTER the recording's status has already flipped, and
 // with the last segment added in the same write (see

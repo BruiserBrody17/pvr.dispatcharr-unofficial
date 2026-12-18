@@ -429,6 +429,9 @@ private:
   // replace it. A padding edit after that is not pushed through this instance's client, which may talk to the server
   // being left or hold a password being corrected, but handed off to the next one (PaddingHandoff.h), and the padding
   // is no longer synced from this instance's server, which would write that server's value over the user's.
+  // Kodi also destroys and re-creates every PVR instance, unasked, whenever any PVR addon is installed, updated,
+  // enabled, disabled or answers NEED_RESTART (CPVRClients::UpdateClients(), both Kodi 21 and 22), and on this addon's
+  // own update; none of those set this, so a padding push parked at that moment is not handed off.
   std::atomic<bool> m_restartPending{false};
   // Set only where OnAddonSettingChanged() answers NEED_RESTART, so Kodi has really been asked; m_restartPending is
   // also set by OnRegistered() when it only expects the restart, from a save that is yet to be delivered.

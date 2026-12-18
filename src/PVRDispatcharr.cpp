@@ -4055,7 +4055,10 @@ try
   // identical XMLTV <channel id>, with no way to tell which programmes
   // actually belong to which. A plain "no guide data" here (matching
   // the null-channelNumber case just above) is safer than showing a
-  // possibly-wrong, possibly-merged guide.
+  // possibly-wrong, possibly-merged guide. It stops new data only: Kodi
+  // ignores an empty answer (CPVREpgTagsContainer::UpdateEntries() returns
+  // at once, both Kodi 21 and 22) and keeps a guide it already holds until
+  // the entries age out.
   if (m_ambiguousChannelNumbers.count(channelNumberKey))
   {
     if (m_debugLogging)
@@ -4907,7 +4910,8 @@ try
   // ReadRecordingStreamImpl()/FetchRawInProgressPlaylist()), because
   // Dispatcharr's own RecordingViewSet `file`/`hls` actions use
   // `AllowAny` at the DRF permission-class level specifically so an
-  // unauthenticated request reaches `_user_can_play_recording()` at all --
+  // unauthenticated request reaches its own gate at all
+  // (`_playable_recording()` in 0.34.1, `_user_can_play_recording()` before) --
   // which then returns **403** for a request with no credentials, not
   // 401 (401 is only what a *bad*, non-empty key gets from
   // ApiKeyAuthentication's own AuthenticationFailed). The key can end up

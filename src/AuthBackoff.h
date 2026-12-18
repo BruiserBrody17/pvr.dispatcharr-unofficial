@@ -95,15 +95,18 @@ bool WasSessionHealthy(std::chrono::steady_clock::duration sessionDuration);
 // even attempt Login() again for up to kMaxSeconds (30 minutes) after
 // Dispatcharr had already recovered -- nothing about a network/server
 // outage justifies that wait once connectivity is actually restored.
-// 400/401/403/429 are genuine, durable rejections confirmed against
+// 400/401/403 are genuine, durable rejections, and 429 a throttle, confirmed against
 // TokenObtainPairView.post() (apps/accounts/api_views.py): 403 for its
 // own network_access_allowed() policy block or a re-raised SimpleJWT
 // validation error class DRF maps to 400, 401 for SimpleJWT's own wrong-
 // credentials AuthenticationFailed, and 429 from its own
 // LoginRateThrottle -- the exact rate-limiter this whole backoff exists
 // to avoid tripping (docs/CLOSED_ITEMS.md's "Auth retry loop never gives up or backs off" entry), so a
-// 429 is if anything a stronger signal to back off, not a reason to
-// treat it as transient.
+// 429 is a signal to back off, not a reason to treat it as transient.
+// The throttle (3 a minute per client address) counts successful
+// logins too, so a 429 can come with correct credentials when several
+// clients share an address; it backs off here all the same, and is
+// reported as nothing (ReportForAuthFailure()).
 inline bool ShouldCountTowardLoginBackoff(long httpCode)
 {
   return httpCode == 400 || httpCode == 401 || httpCode == 403 || httpCode == 429;

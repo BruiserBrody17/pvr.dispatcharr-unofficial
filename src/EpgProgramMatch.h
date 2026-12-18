@@ -64,9 +64,11 @@ namespace dispatcharr
 // recording's own start_time/end_time whenever its own
 // custom_properties.program is present (Dispatcharr's own web UI Guide
 // "Record" button, and series-rule-materialized occurrences, both
-// always send one; this addon's own CreateOneTimeRecording()
-// deliberately never does, so its own recordings are only ever clamped,
-// never padded). Post-padding alone can already push the overlap ratio
+// always send one; so has this addon's own CreateOneTimeRecording() for
+// a timer made from the guide since 2026-09-29 (TimerRequestBuilder.h's
+// includeEpgProgramWindow; the programme's title and id since 2026-10-13);
+// only a manual timer with no guide programme goes without, and is only
+// ever clamped, never padded). Post-padding alone can already push the overlap ratio
 // below 80% well before the programme is over (fails once post-padding
 // exceeds a quarter of the programme's own remaining runtime), and
 // combined with the same past-start clamp above, the ratio can fail

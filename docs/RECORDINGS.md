@@ -2964,7 +2964,9 @@ site only fires reactively, on a `401` response. Confirmed against
 Dispatcharr's own real current upstream source that an *empty* key
 never reaches that self-heal at all: `RecordingViewSet`'s `file`/`hls`
 actions use `AllowAny` at the DRF permission-class level specifically
-so `_user_can_play_recording()` (its own actual authorization gate) gets
+so `_user_can_play_recording()` (its own actual authorization gate; `RecordingViewSet._playable_recording()` in 0.34.1,
+which also answers 403 for a user without DVR view access or without access to the channel, and 404 for a missing
+recording) gets
 to run for an unauthenticated request too -- and that function returns
 **403**, not 401, for a request with no credentials (`user.is_authenticated`
 false). Only a *bad*, non-empty key gets a 401

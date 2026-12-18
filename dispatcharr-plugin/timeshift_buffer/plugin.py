@@ -4909,8 +4909,9 @@ def _get_live_manifest(state: dict, logger) -> dict:
 
 def _buffers_summary(buffers: list) -> str:
     """The list_buffers action's "message": the part of its result
-    Dispatcharr's plugin page shows in its notification (0.34's task history
-    can also download the whole result). Each buffer by the first eight characters of its channel
+    Dispatcharr's plugin page shows in its notification (0.34's task history,
+    which can download the whole result, records only async actions, which
+    this is not). Each buffer by the first eight characters of its channel
     uuid, with its viewer count and age. Pure, so it is unit-tested directly."""
     if not buffers:
         return "No active buffers"
@@ -5899,9 +5900,10 @@ class Plugin:
         # Checks for "reload" specifically rather than gating on
         # "disable"/"delete" the other way around: every real production
         # call site always passes an explicit reason (confirmed against
-        # Dispatcharr's own real current upstream source -- only its own
-        # unit tests ever call stop_plugin() with a reason this plugin
-        # doesn't otherwise recognize, e.g. "shutdown"), but stop() may
+        # Dispatcharr's own real current upstream source: "disable",
+        # "delete", "reload" and, in 0.34.1, "capability_update_denied",
+        # which disables the plugin and so gets the full teardown here;
+        # only its own unit tests pass others, e.g. "shutdown"), but stop() may
         # still be invoked with no reason at all by something this plugin
         # doesn't control -- defaulting an unrecognized/missing reason to
         # the full, safe teardown (this function's own prior behavior)
@@ -6682,8 +6684,8 @@ class Plugin:
 
         # A human-readable summary as well as the raw list: Dispatcharr's
         # plugin page shows an action's "message" in its result notification
-        # (before 0.34 nothing else of the result was visible at all; 0.34's
-        # task history can download the whole result).
+        # (nothing else of the result is visible there: 0.34's task history
+        # records only async actions, and this one is not).
         return {"status": "ok", "message": _buffers_summary(buffers), "buffers": buffers}
 
     def _stop_all(self, logger):

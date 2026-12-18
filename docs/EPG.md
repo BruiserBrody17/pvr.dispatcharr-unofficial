@@ -582,9 +582,12 @@ channel, or do not say (a channel sync that changed nothing, the usual scheduled
 failure included, is ignored. The two reactions:
 
 - A parsed guide schedules one more guide fetch **330 s later** through the schedule a channel renumbering already uses
-  (`m_epgRefetchDueAt`): Dispatcharr caches the exported guide for 300 s and a refresh does not invalidate it, so an earlier fetch
-  is served the old guide and costs a full download. A second source finishing meanwhile keeps the pending time, so at most one
-  guide fetch starts per window however many events arrive.
+  (`m_epgRefetchDueAt`). The 330 s was chosen to clear Dispatcharr's 300 s cache of the exported guide, on the belief that a
+  refresh does not invalidate it; Dispatcharr 0.34.1's source (and its changelog since 0.29.0) shows the refresh retires that
+  cache before it sends this event, so the wait is longer than it needs to be (`OPEN_ITEMS.md`, "The guide is fetched again 330 s
+  after a server EPG refresh, though the server's cache is already cleared"). A second source finishing meanwhile keeps the
+  pending time, so at most one guide fetch starts per window however many events arrive. A manual channel renumbering does not
+  clear the cache, so its follow-up fetch keeps the full window.
 - A channel-changing M3U refresh ages the channel list to just-stale (never to the "never loaded" sentinel) and wakes the
   background thread, which fetches it: the lineup-change gate then decides whether Kodi is told, and a renumbering found by
   that fetch schedules its own guide refetch.

@@ -33,9 +33,13 @@ RefreshEventKind ClassifyRefreshEvent(const std::string& message);
 // The same for a message already parsed (ClassifyRealtimeUpdateMessage(), RealtimeUpdateParser.h).
 RefreshEventKind ClassifyRefreshEvent(const nlohmann::json& parsed);
 
-// How long after a finished EPG refresh the guide is fetched again: past Dispatcharr's own 300 s cache of the
-// exported guide, which a refresh does not invalidate, so an earlier fetch is served the same stale guide and costs a
-// full download (the same window, and the same reason, as a channel renumbering's follow-up fetch in Staleness.h).
+// How long after a finished EPG refresh the guide is fetched again. Chosen as past Dispatcharr's own 300 s cache of the
+// exported guide, on the belief that a refresh does not invalidate it. Dispatcharr 0.34.1's source shows it does (and
+// has since 0.29.0): parse_programs_for_source() calls invalidate_epg_chunk_cache() before it sends the final
+// "parsing_programs" success event this reacts to (apps/epg/tasks.py), so a fetch soon after would already be fresh.
+// The window still coalesces several sources finishing together; shortening it is docs/OPEN_ITEMS.md's "The guide is
+// fetched again 330 s after a server EPG refresh, though the server's cache is already cleared". A manual renumbering's
+// follow-up fetch (Staleness.h) does need the full window: that does not invalidate the cache.
 constexpr std::chrono::seconds kGuideRefetchAfterRefreshEvent{330};
 
 // When the follow-up guide fetch for an event seen at `now` should run, given the one already scheduled

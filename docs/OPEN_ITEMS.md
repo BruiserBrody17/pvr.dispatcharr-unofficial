@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**69 open, 528 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**83 open, 528 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -33,18 +33,24 @@ confirmed. The open ones came from:
   of `docs/BUILDING.md`, `CHANGELOG.md` and `tests/glue/README.md`, the audit history in `settings.xml`, and five groups of
   improvements (TROUBLESHOOTING coverage, the bug report template, the READMEs, Kodi's release notes, the contributor
   docs). Its inaccuracies and smaller conciseness fixes were made the same day.
+- Fourteen from the 2026-12-18 review sweep (eight read-only reviews against Dispatcharr 0.34.1's source and Kodi's
+  own source at the CI pins: test effectiveness by mutation, stale claims about Dispatcharr, drift between `Omega` and
+  `Piers`, and how Kodi's PVR core really calls the addon): two to check live, a guide id Kodi cannot find, an
+  in-progress recording's resume point, the shorter guide refetch and other fixes, lifecycle notes, a Kodi
+  limitation and the mutation pass's unfinished part. Its test gaps (on a test-only branch), stale comments and docs,
+  and branch drift were fixed the same day; three open entries gained new facts.
 
 Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
 in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 
 | Section | Entries |
 |---|---|
-| Open: Needs a live check | 1 |
-| Open: Fix known, not yet done | 24 |
-| Open: Architectural / concurrency | 1 |
-| Open: Design decision needed | 0 |
-| Open: Release, CI and manual testing | 6 |
-| Open: Upstream (Dispatcharr) or documentation accuracy | 14 |
+| Open: Needs a live check | 3 |
+| Open: Fix known, not yet done | 30 |
+| Open: Architectural / concurrency | 3 |
+| Open: Design decision needed | 2 |
+| Open: Release, CI and manual testing | 7 |
+| Open: Upstream (Dispatcharr) or documentation accuracy | 15 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 15 |
@@ -101,6 +107,34 @@ format setting; if it is added, the fork commit needs the tests updated (the sig
 taught about HLS (it takes the 302 as a final answer), the setting hidden in Server-side mode, and a decision on making
 `inputstream.ffmpegdirect` (an optional import) required in Off mode. If the log shows a dropped connection, ffmpeg's
 own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparing with HLS.
+
+#### Disabling or deleting `timeshift_buffer` on a modular Dispatcharr install can leave its ffmpeg running
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (stale claims about Dispatcharr); MEDIUM; bug lead; untested
+side.** In 0.34.1 a disable or delete runs the plugin's `stop()` synchronously in the web process that served the
+request (`apps/plugins/api_views.py`, `pm.stop_plugin(key, reason="disable")`, `loader.py`'s `stop_plugin()`). On the
+modular compose file that is the `web` container, while the buffers' ffmpeg, file server and reapers run in the `celery`
+container, another PID namespace. `_stop_all()` tears each buffer down by pid: `_stop_ffmpeg()` finds no such process
+(`ProcessLookupError`, read as already gone) or a different one it declines on the start-ticks check, and signals
+nothing; the state is deleted and the directory removed anyway; the stop token then makes the Celery reapers stop only
+their file servers (`_stop_for_stop_token()`). So ffmpeg runs on untracked, holding its upstream connection; with
+`storage_path` on a volume only the Celery container mounts, it also keeps writing segments nobody sweeps. The comment
+on `_REDIS_STOP_TOKEN_KEY` and `TIMESHIFT.md`'s account still describe 0.33.0, and the 2026-11-19 live check of the
+modular layout (`CLOSED_ITEMS.md`, "Dispatcharr 0.34 runs plugin actions in Celery workers") covered play, pause, seek
+and stop, not a disable or delete. From reading only; first a live disable on a modular stack with a buffer running. Fix
+if confirmed: the reaper that can see ffmpeg tears its buffers down when a new stop token arrives (with the host
+recorded in the state, so `stop()` skips a pid that is not its own); at the least, tell modular users to mount
+`storage_path` in both containers. Plugin behaviour change.
+
+#### Live TV may play without `inputstream.ffmpegdirect` instead of failing, as the settings help says
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); LOW; documentation accuracy;
+live-only.** The help for the Local timeshift mode and the catch-up option (`strings.po`) and `TIMESHIFT.md` say the
+addon must be installed or playback fails. Kodi's source says otherwise on both lines: the input-stream factory matches
+the `inputstream` property only against enabled inputstream addons and, with no match, falls through to its plain file
+stream with the same URL and mime type (`DVDFactoryInputStream.cpp`, `InputStreamAddon.cpp`). So Local mode without the
+addon should play like Off (no pause or rewind, no error). Check live with the addon disabled; if confirmed, correct the
+two help strings and the doc, and consider a one-time notice when Local is chosen and the addon is absent.
 
 ### Fix known, not yet done
 
@@ -421,6 +455,75 @@ recording's `hls/index.m3u8` while it is played in progress. Fix: cap the entrie
 refresh past it (a whole day of recording is tens of thousands of segments, so a few hundred thousand fails
 nothing real).
 
+#### Guide broadcast ids at or above 2^31 cannot be found in Kodi's guide database, so Kodi reminders on them are deleted
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); MEDIUM; bug; unit-testable
+(`EpgTagUtil`).** `ComputeBroadcastId()` (`EpgTagUtil.cpp`) uses all 32 bits (`channelUid * 2654435761 + startTime`).
+Kodi stores `iBroadcastUid` with a signed `%i` but looks it up with `%u` (`EpgDatabase.cpp`, both Kodi 21 and 22), so
+once a guide entry is persisted an id with the top bit set is stored negative and never found by uid again; about half
+of all channels produce such ids. From Kodi's source: a Kodi reminder on such an entry is deleted by
+`CPVRTimers::UpdateEntries()`'s "epg event no longer present" check within seconds; the guide uid the addon sets on a
+timer is ignored and Kodi falls back to the first entry within two minutes of its times, which with padding can be a
+neighbour or nothing; the GUI's restores by uid miss. Loading guide data and matching recordings to it are not affected.
+Not yet seen live: count `iBroadcastUid < 0` rows in Kodi's `Epg*.db`, then set a reminder on such a channel. Fix: mask
+to 31 bits and never return 0, update the pinned value in `test_epg_tag_util.cpp` and add a test that the result is
+below 2^31; ids on about half the channels change once, which Kodi absorbs since it matches guide entries by start time.
+Both branches.
+
+#### The guide is fetched again 330 s after a server EPG refresh, though the server's cache is already cleared
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (stale claims about Dispatcharr); LOW; latency; unit-testable
+(`RefreshEvents`).** `kGuideRefetchAfterRefreshEvent` was set past Dispatcharr's 300 s cache of the exported guide on
+the belief that a refresh does not clear it. In 0.34.1 `parse_programs_for_source()` calls
+`invalidate_epg_chunk_cache()` before it sends the final `parsing_programs` success event the addon reacts to
+(`apps/epg/tasks.py`; the export's cache key carries the generation it bumps, `apps/output/streaming_chunk_cache.py`),
+and Dispatcharr's changelog has the invalidation since 0.29.0; an M3U refresh that changes channels does the same. So
+with real-time updates on, Kodi's guide lags a server refresh by five to six minutes for nothing. The comment and docs
+were corrected on 2026-12-18. Fix: cut the window to a short debounce (30 to 60 s, which keeps one fetch for several
+sources finishing together), update the `RefreshEvents` test constants, and check live that a fetch that soon carries
+the new programmes. The renumbering follow-up (`kGuideRefetchAfterRenumber`) keeps its window: a manual renumbering does
+not clear the cache.
+
+#### `timeshift_buffer` blames the provider when Dispatcharr's own stream limit refuses a buffer
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (stale claims about Dispatcharr); LOW; message; unit-testable.**
+0.34.1's live proxy answers 429 "Stream limit exceeded" when the Dispatcharr user behind the buffer's request is at its
+own `stream_limit` (`apps/proxy/live_proxy/views.py`, `_stream_limit_response()`). `_buffer_failed_message()` has
+branches for a 403 and for a failed connection only, so this gets the generic "a provider-side concurrent-stream limit
+is the most common cause"; the real line is only in the appended log tail. Fix: a 429 branch naming the user's stream
+limit and Dispatcharr's user limit settings, with a test beside the 403 one (ffmpeg's exact wording for a 429 to be
+checked). Plugin text, so a plugin version bump.
+
+#### A guide entry whose category maps to a Kodi genre shows the genre's name, not its categories
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); LOW; display; untested side.**
+`GetEPGForChannel()` always sets the joined XMLTV categories as the genre description and sets a genre type when a
+keyword matches. Kodi uses the description only when the type or sub-type is `EPG_GENRE_USE_STRING`; otherwise it shows
+its own label for the type (`EpgInfoTag.cpp`, both lines), so a programme that maps to Sports shows "Sports" and loses
+its own categories. Kodi's comment there names the intended recipe: the real type for the grid colour and sub-type
+`EPG_GENRE_USE_STRING` for the text. Fix: `SetGenreSubType(EPG_GENRE_USE_STRING)` when a type was mapped and the
+description is not empty; one live look at the guide.
+
+#### A login 429 counts toward the credential backoff, though correct credentials can get one
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (stale claims about Dispatcharr); LOW; robustness; unit-testable
+(`AuthBackoff`).** 0.34.1's `LoginRateThrottle` allows 3 logins a minute per client address and counts successful ones
+too (`apps/accounts/throttling.py`, `dispatcharr/settings.py`), so four clients behind one address logging in within a
+minute (several Kodi boxes after a power cut) give the fourth a 429 with correct credentials.
+`ShouldCountTowardLoginBackoff(429)` is true, so it starts the escalating credential backoff (30 s, doubling to 30 min);
+nothing is reported. The throttle records no refused request, so it normally clears after a step or two. The comments
+were corrected on 2026-12-18. Option: treat a login 429 as its own bounded wait (the server sends `Retry-After`). No
+reported case; worth doing only if one appears.
+
+#### A channel group whose name is over 1023 bytes comes back empty on Kodi 22
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); LOW; Kodi 22 only; unit-testable
+(`ChannelGroupFilter`).** `FindChannelGroupIdByKodiName()` compares the first 1023 bytes of each group's name with the
+name Kodi passes back, which is right for Kodi 21's fixed buffer. Kodi 22 passes the full name through a pointer
+(`CAddonChannelGroup` in `PVRClient.cpp`), so a name longer than that never matches, the lookup gives -1 and the group
+is answered with no members, which empties it in Kodi. Fix: match the exact name first and keep the prefix match as a
+fallback, with a test for the full-name echo; the comments in `ChannelGroupFilter.h`, `TimerIdentity.h` and
+`JsonFieldUtil.h` that describe fixed 1024-byte buffers are `Omega`'s case only now.
 
 ### Architectural / concurrency
 
@@ -441,9 +544,64 @@ close the transfers' sockets (`CURLOPT_OPENSOCKETFUNCTION` recording each socket
 blocked wait at once but needs care against a socket libcurl has already closed and reused. Worth it only if destroy
 latency is shown to matter, for example on a slow box where Kodi's exit is already long.
 
+**From Kodi's source, 2026-12-18** (the 2026-12-18 review sweep). The constructor and destructor both run under
+`IAddonInstanceHandler`'s static lock, so no other binary addon instance of any kind can be created or destroyed
+meanwhile, and, on a restart, under the PVR clients lock, so the GUI stalls on any `GetClient()` for as long. Kodi's
+main thread waits on the destroy itself only at exit (`CPVRManager::Deinit()`); a restart or disable runs it on a job
+thread and an update in `OnPreInstall()`, where the main thread stalls only through the clients lock. The constructor's
+own sequential requests (about ten in `Initialise()`) hold the same locks for as long; moving the padding, zone, admin
+and catch-up syncs to the background thread would shorten that if it ever matters.
+
+#### A PVR restart the addon did not ask for loses a parked padding push
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); LOW; lifecycle; untested side.** Kodi
+destroys and re-creates every PVR instance whenever any PVR addon is installed, updated, enabled, disabled or answers
+NEED_RESTART (`CPVRClients::UpdateClients()`, both lines), and on this addon's own update
+(`CPVRClient::OnPreInstall()`). The restart handshake (`m_restartPending`, the padding hand-off) assumes the addon
+asked, so on such a re-create a padding push parked for `RetryDeferredServerSyncs()` is neither handed off nor sent, and
+the next instance's sync writes the server's value back over the user's edit. Fix: hand a parked push off in
+`Shutdown()` when no restart was requested (small behaviour change). The contract is now noted beside
+`m_restartPending`.
+
+#### A restart prompt raised from the addon's own thread can hang a destroy that joins it
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); LOW; hang lead; untested side.** A
+settings write that brings in a connection change makes Kodi show its "needs restart" dialog on the writing thread and
+block it until the user presses OK (`CAddonDll` creating `CAddonStatusHandler` on the same thread, with a static lock
+held across the dialog; both lines). The settings re-delivery write runs on a tracked thread, which `Shutdown()` joins.
+If the instance is destroyed for another reason while that dialog is open (another PVR addon updating, a disable, a quit
+not made through the GUI), the destroying thread joins it while holding Kodi's PVR clients lock, and a GUI thread that
+then needs that lock can no longer dismiss the dialog. Needs a save during construction, an unattended prompt and an
+unrelated destroy at once, so rare; from reading only. No cheap fix; recorded so it is recognised if seen.
+
 ### Design decision needed
 
-None open.
+#### An in-progress recording never gets a resume point or a watched mark
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); MEDIUM; behaviour; untested side.**
+VideoPlayer fills the stop bookmark only when the stream's start time is 0 (`VideoPlayer.cpp`, both lines), and
+`OnPlayerCloseFile` returns at once on an empty bookmark (`ApplicationPlayerCallback.cpp`). The addon reports an
+in-progress recording's real start time (`GetRecordedStreamTimes()` on `Piers`, the recording branch of
+`GetStreamTimes()` on `Omega`), so stopping one saves no resume point and playing it to the end sets no play count;
+finished recordings are fine (Kodi uses the demuxer's times). The reason in `DispatcharrClient.h` for the non-zero start
+applies to live channels only: `CPVRGUITimesInfo` resets unless a channel is playing. A non-zero start also makes
+`GetContentRanges()` return no cut or chapter ranges. From Kodi's source, not seen live. Fix: report start time 0 for a
+recorded stream, keeping the growing end; needs a live check that the seek bar still tracks, and a decision on the side
+effect: a stop near the current end would then mark a still-growing recording watched.
+
+#### Recordings carry no channel name, and Kodi keys their resume state on a path that changes
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); LOW; display and data loss; untested
+side.** The recordings loop never calls `SetChannelName()`, and Kodi does not derive a recording's channel from its
+channel uid, so its channel label falls back to the provider name and JSON-RPC's `channel` is empty (`PVRGUIInfo.cpp`,
+`PVRRecording.cpp`). Separately, with `SetSupportsRecordingPlayCount(false)` Kodi keeps a recording's resume point and
+play count in its video database under a `pvr://` path built from the directory, title, season and episode, year,
+episode name, channel name, start time and id (`PVRRecordingsPath.cpp`), read once when it first sees the recording. A
+rename, Dispatcharr's later enrichment of the title or episode, or the placeholder title's replacement changes the path,
+so the state is gone after Kodi restarts (`TROUBLESHOOTING.md` notes it since 2026-12-18). Setting the channel name
+changes every path once, and again on a channel rename. The real fix for both is the play-count and last-position
+capabilities backed by an addon-side store keyed by recording id; decide whether that is worth it before setting the
+channel name.
 
 ### Release, CI and manual testing
 
@@ -458,6 +616,13 @@ authenticated user (admin for `run/`), so a dropped Authorization header there w
 fake puts an ETag on error answers, which the real plugin never does. From the sources on both sides, not a repro. Fix:
 mirror the real shapes in `fake_dispatcharr.py` (206, a 401 without a credential, no ETag on errors), or note the
 divergences in `tests/glue/README.md`.
+
+**More found 2026-12-18** (the 2026-12-18 review sweep, against 0.34.1's `RecordingViewSet` and serializers). The fake's
+`stop/` always answers 200, where 0.34.1 answers 409 for a recording already completed, interrupted or failed, and its
+success body is `{"success": true, "status": "stopped"}`; its `extend/` neither moves `end_time` nor refuses a finished
+recording or a non-positive `extra_minutes` (400); a recording PATCH skips the serializer's checks (an end in the past
+refused, a past start moved to now, padding applied with a `program`); a recurring rule POST needs no `start_date`,
+`end_date` or `days_of_week`; and the series bodies lack `"success": true`. No addon code depends on these today.
 
 #### Kodi 22 (`Piers`): the pinned Kodi commit, checks still missing, and the pre-release mark
 
@@ -526,6 +691,16 @@ release zips (`*.zip`) or the export and gate directories a release run unpacks 
 `git add -A` run in the wrong place would stage them; the maintainer's local hooks are the only backstop, and an outside
 contributor has none. Fix: add those paths (anchored to the repository root) and `*.zip`.
 
+#### The 2026-12-18 mutation pass left `UnicodeText` and parts of four time and text modules unmutated
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (test effectiveness); LOW; test coverage record.** The pass over
+the time, EPG, recording and timer modules was stopped after its harness ran the workspace out of memory (mutants that
+allocate without bound, no per-run cap). About 1,900 mutants ran; not run were most of `UnicodeText.cpp`, about 300 of
+`TimeUtil.h`'s candidates, the rest of `TimeZoneUtil`, `DateTimeFormat`, `ServerOffsetCrossCheck` and
+`SeriesRuleTextMatch`, and the remaining guard and relational mutants on the priority files. Its gaps found so far are
+closed in the same sweep's test branch. Next time: cap each test run (`prlimit --as=2G timeout 60`) and keep workers
+times `-j` small.
+
 ### Upstream (Dispatcharr) or documentation accuracy
 
 #### Kodi: the GUI can deadlock right after a PVR client restart
@@ -546,6 +721,17 @@ three stacks. Nothing here works around it. Seen again on Kodi 22 RC2 on 2026-11
 padding hand-off), once, after a restart for a change of the real-time updates setting, with the same three stacks. And
 once more the same day, in the live check of the fix for the Kodi 22 crash on a change of server address, after the
 second restart for a port change, again with the same three stacks.
+
+**Root cause in Kodi's source, 2026-12-18** (the 2026-12-18 review sweep; read, not reproduced).
+`CPVREpgContainer::UpdateEPG()` creates its `CPVRGUIProgressHandler` only while `m_bIsInitialising` (the first guide
+update after a start) and `displayupdatepopup` is on, which is why it strikes right after "Started". The handler's
+thread calls `GetWindow()`, which takes the graphics lock. The main thread, holding that lock while drawing, reaches
+`CreateChannelEpg()` and waits in `WaitForUpdateFinish()` for `m_updateEvent`. `UpdateEPG()` ends with
+`progressHandler.reset()`, whose `~CThread` joins the handler's thread, before it sets `m_updateEvent` (Kodi 22
+`EpgContainer.cpp`, the `reset()` about 25 lines above the `Set()`; Kodi 21 the same order). An upstream fix is to set
+the event before destroying the handler, or not to join under it. A possible user workaround, untested live:
+`<epg><displayupdatepopup>false</displayupdatepopup> </epg>` in `advancedsettings.xml`, which keeps the handler from
+being created.
 
 #### Dispatcharr gives two overlapping recordings of one programme the same output file
 
@@ -764,6 +950,16 @@ table of the test layers, replacing the CI inventory it gives twice; its platfor
 (5) `SECURITY.md` lists the Kodi repository addon as supported but its Scope covers only the addon and the plugins; add
 the repository addon and its index (anything that would let someone other than the maintainer change what Kodi
 installs).
+
+#### Kodi: an addon call can enter after the wait that is meant to precede a destroy
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); LOW; Kodi limitation; not
+reproduced.** `CPVRClient::DoAddonCall()` checks that calls are not blocked and then counts the call in, and `Destroy()`
+sets the block and waits for the count to reach zero; neither step is atomic with the other, so a call that passed the
+check can enter after the wait returned, and an exit interleaved with another entry can leave the event signalled for
+that whole call (`PVRClient.cpp`, both lines). Instruction-sized windows; Kodi stops its own PVR, EPG and GUI-info
+threads first. The addon's `Shutdown()` relies on Kodi's guarantee. Optional hardening: a shared lock at each entry
+point and an exclusive one in `Shutdown()` after `AbortInFlightRequests()`; otherwise only worth a Kodi report.
 
 ### Known gaps, deliberately deferred
 
