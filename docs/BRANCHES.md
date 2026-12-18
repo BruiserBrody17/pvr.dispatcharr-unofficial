@@ -97,7 +97,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`f9a82aa`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`8a36185`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -356,6 +356,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `36d3d6c` | `024ea8f` (by hand, the same entries applied with `Omega`'s own counts, its two zip-evidence lines naming `Piers`'s 0.14.7 zips; all fifteen apply, the code they cite being the same on both branches) | The 2026-12-17 security sweep filed |
 | `7b70925` | `58cdd02` (by hand, the same script with `Omega`'s own counts; all apply, the plugin, the two log sites and `.gitignore` being the same on both branches) | The 2026-12-17 sweep's notes filed: `.gitignore` gaps, three notes folded into two entries |
 | `e30d1d6` | `66f97b6` (by hand, the same script with `Omega`'s own counts and wording; all fifteen apply, the code each cites being the same on both branches) | The 2026-12-17 performance sweep filed: fifteen proposals under Refactoring and optimization |
+| `8a36185` | `956a4a0` (`git cherry-pick -x`; `README.md`'s version list, `CHANGELOG.md`'s release intros, `OPEN_ITEMS.md`'s counts and `ci.sh`'s header by hand with `Omega`'s own wording; the Kodi 22 pop-up entry in `TROUBLESHOOTING.md` left out, `Omega` has none; fast-forwarded) | The 2026-12-18 documentation sweep's fixes: README, TROUBLESHOOTING, the issue template, both plugins' docs and admin text (timeshift_buffer 0.8.22, recording_edl 0.2.6), the addon's help text, and the restructures filed |
 
 ## Dependencies that differ by Kodi release
 
