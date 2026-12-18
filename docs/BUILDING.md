@@ -352,8 +352,9 @@ pugixml) and for an older tag built by hand.
    `C:\Users\<runner>\AppData\Local\Temp`). Find it there rather than in
    `dist`:
    ```powershell
-   Get-ChildItem -Path $env:TEMP -Filter 'addon-pvr.dispatcharr-unofficial-*.zip' -Recurse
+   Get-ChildItem -Path $env:TEMP -Filter 'addon-pvr.dispatcharr-unofficial-*.zip' -File
    ```
+   (No `-Recurse`: CPack leaves a second copy of the same zip in its `_CPack_Packages` staging tree.)
    On a machine that keeps its temp directory between builds (a CI runner), delete the zips an
    earlier build left before building: the name carries the version and a name sort puts `0.11.0` before
    `0.12.0`, so "the first match" can be an old release's zip. CI clears them first (including CPack's

@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**60 open, 528 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**64 open, 528 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -29,6 +29,9 @@ confirmed. The open ones came from:
 - Fifteen from the 2026-12-17 performance sweep (five read-only reviews by area against Dispatcharr 0.34.1's
   source, each proposal checked against the code), all under Refactoring and optimization; two need a design
   decision first (the guide-fetch skip, the shorter ffmpeg probe).
+- Four from the 2026-12-18 human-facing documentation sweep (five read-only reviews by doc area): the restructures
+  of `docs/BUILDING.md`, `CHANGELOG.md` and `tests/glue/README.md`, and the audit history in `settings.xml`. Its
+  inaccuracies and smaller conciseness fixes were made the same day.
 
 Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
 in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
@@ -40,7 +43,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Open: Architectural / concurrency | 1 |
 | Open: Design decision needed | 0 |
 | Open: Release, CI and manual testing | 6 |
-| Open: Upstream (Dispatcharr) or documentation accuracy | 5 |
+| Open: Upstream (Dispatcharr) or documentation accuracy | 9 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 15 |
@@ -621,6 +624,70 @@ same in 0.33.0; 0.34.0 gave it its own HDHR Default Output Format, MPEG-TS unles
 `CLOSED_ITEMS.md`'s "Pin the live proxy's output format to MPEG-TS". Worth reporting to Dispatcharr (the DVR half) once seen: on a
 server nobody else uses (the setting is server-wide), set Default Output Format to HLS, record a
 short programme, and check the file.
+
+#### docs/BUILDING.md has no quick start, and most of its length is history and release process
+
+**Opened 2026-12-18, from the 2026-12-18 human-facing documentation sweep (five read-only reviews by doc area); filed
+rather than fixed, a restructure.** 82 KB, and a first-time Linux contributor can't find a short path to a build and a
+test run: no prerequisites list (CI's are `build-essential cmake libcurl4-openssl-dev pkg-config`), no mention of
+`ctest`, `pytest` or the glue harness, and step 1 clones the Kodi branch head although `KODI_COMMIT`'s comment in
+`build.yml` says the head builds an addon Kodi 22.0 RC1 refuses (the pinned commit should be the default, the head the
+exception). Windows step 2 holds a 38-line audit narrative and the long-paths note the repository-rename story; the
+CoreELEC section is about 20 KB, mostly first-build history, with Omega's `DEVICE`/`ARCH` values primary on `Piers`; the
+Android section is the same; three blocks aren't about building (Kodi's first-boot EPG sync on slow hardware, "What
+Windows TLS this addon actually uses", the Linux 0.4.0 anecdote with the SSH/Wayland launch crash). Proposal: a Linux
+quick start first (packages, the unit tests, Kodi at `KODI_COMMIT`, the harness `make`, where the zip lands, the
+rebuild trap), then per-platform recipes with a Piers/Omega values table, history compressed to pointers at the
+`CLOSED_ITEMS.md` entries that already hold it, and "Release assets" plus "Distribution: the Kodi repository" either
+moved to a new release document under `docs/` or kept under a "Maintainer: releasing" divider. Estimated 82 KB to about 30 KB.
+Constraints: keep the Windows archive rows (`tools/tests/test_dependency_pins.py`) and the `zip_plugins.py` line
+(`tools/tests/test_plugin_zip_contents.py`) or retarget the tests; keep or update every heading other files cite ("Linux
+/ macOS", "CoreELEC on an ODROID N2+" (`package.mk`), "Which CI jobs run", "Rebuilding after an update", "Release
+assets" (CLAUDE.md, `build.yml`, README and others), "Distribution: the Kodi repository"); run
+`tools/check_doc_refs.py`; Omega's copy is restructured by hand.
+
+#### CHANGELOG.md is two to four times longer than its readers need
+
+**Opened 2026-12-18, from the 2026-12-18 human-facing documentation sweep; filed rather than fixed, a restructure.**
+113 KB, 311 bullets, median 43 words; recent entries explain the old bug's mechanism, repeat one change under several
+pieces and list changes nobody can observe, and everything before `0.12.0` (29 KB) is the releases whose tags and
+assets were cleared on 2026-10-06, with nearly all of the file's incident narrative. Proposal: (1) a house style for
+new entries, written into CONTRIBUTING.md's versioning section with a pointer from CLAUDE.md: one sentence of what the
+user now sees (about 30 words), a second only for something the user must do; no mechanism or internal names;
+invisible changes folded into one closing "robustness and efficiency" bullet; doc-only corrections unlisted unless an
+instruction changed; a change spanning addon and plugin described once, under the piece the user must update; only
+Added / Changed / Fixed / Removed / Security; one bullet-lead style; within a release, addon then `timeshift_buffer`
+then `recording_edl` then the repository addon. (2) Rewrite `0.14.1`-`0.14.7` once in that style (about 20 KB less).
+(3) Move everything before `0.12.0` to `docs/RELEASE_HISTORY.md` (it is already that era's table), leaving about ten
+lines a user may still need (the two addon-id renames, the `1.0.x` to `0.9.0` step-back, the sports padding setting
+added and removed, pause/rewind Off by default, Android since `0.11.0`). (4) Collapse `timeshift_buffer`
+`0.6.3`-`0.8.13` and `recording_edl` `0.2.1`-`0.2.3`, which first shipped together in `0.12.0`, into one entry of
+user-visible outcomes (`0.8.14` stays separate). (5) Replace each release's four-line prose intro with a fixed two-line
+header (Kodi line and counterpart version; plugin versions and what to do). Estimated 113 KB to 45-50 KB. Both
+branches (Omega's file has the same entries under `0.13.x`); the published release notes are frozen snapshots, so
+nothing already posted changes.
+
+#### tests/glue/README.md mixes how to run the harness with per-scenario history
+
+**Opened 2026-12-18, from the 2026-12-18 human-facing documentation sweep; filed rather than fixed, a restructure.**
+32 KB of its 38 KB is per-scenario contracts and fix history (table cells of about 2 KB, 50 lines of run-on prose for
+`pvr_harness` with before/after counts and sweep references), and it gives no short way to get Kodi's headers: CI uses a
+sparse, blob-filtered fetch of `xbmc/addons/kodi-dev-kit/include` at `KODI_COMMIT` (a few MB), the README only points at
+a full Kodi checkout; it also lists no prerequisites (g++ 13+, libcurl dev headers, python3, curl) and its command block
+has no `tests/glue/ci.sh` line. Proposal: keep the build/run section and "Limits"; add the sparse fetch (outside the
+checkout, or fix the `.gitignore` entry under Fix known with it), the prerequisites and `ci.sh`; make the scenario list
+one table for both binaries (scenario and arguments, what it proves in one line, env needed, CI or by hand, rough
+duration); move measured before/after numbers and incident references to the matching `docs/TEST_COVERAGE.md`
+sections. Estimated about 20 KB less.
+
+#### settings.xml ships about 110 lines of audit history to every device
+
+**Opened 2026-12-18, from the 2026-12-18 human-facing documentation sweep; LOW; filed rather than fixed.** The comments
+in `pvr.dispatcharr-unofficial/resources/settings.xml` (around the padding, time zone, realtime and hidden-setting
+blocks) and the header of `addon.xml.in` carry numbered audit passes and dated corrections of earlier comments, about
+6 KB of a 19 KB file installed with the addon. Not visible in Kodi. Proposal: keep a one- or two-line reason per
+setting (for example why a setting is hidden with a `<visible>` child), move the rest to the matching `docs/` section.
+Changes a shipped file, so the addon's version moves: batch it with another addon change.
 
 ### Known gaps, deliberately deferred
 

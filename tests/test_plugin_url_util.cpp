@@ -82,7 +82,7 @@ TEST_CASE("BuildTimeshiftFileServerUnreachableMessage names the port", "[PluginU
 {
   const std::string message = BuildTimeshiftFileServerUnreachableMessage(9192);
   CHECK(message.find("9192") != std::string::npos);
-  CHECK(message.find("http_port") != std::string::npos);
+  CHECK(message.find("Buffer server port") != std::string::npos);
   CHECK(BuildTimeshiftFileServerUnreachableMessage(9393).find("9393") != std::string::npos);
 }
 

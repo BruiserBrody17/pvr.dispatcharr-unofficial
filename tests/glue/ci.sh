@@ -4,8 +4,9 @@
 # Exits non-zero when any scenario reports a failure or a non-zero exit status, and names which. The scenarios not
 # listed (ip_chaos, the TSan variants, the plugin integration run, the longer fault matrices) stay by-hand; see README.md.
 HERE=$(cd "$(dirname "$0")" && pwd)
-# The scenarios are mostly waiting (120 of them: ~26 minutes one at a time for under a minute of CPU), and each gets its
-# own fake on a port the OS assigns, so JOBS of them run at once (JOBS=1 is one at a time). Results print in list order.
+# The scenarios are mostly waiting (120 of them on 2026-11-27: ~26 minutes one at a time for under a minute of CPU),
+# and each gets its own fake on a port the OS assigns, so JOBS of them run at once (JOBS=1 is one at a time). Results
+# print in list order.
 # 16 wide, with the run_long scenarios first: ~106 s against 401 s at 4 in list order, with the same ~50 s of CPU at
 # every width and ~1.3 GB of memory at 16 (2026-11-27). A clean -j8 ASan build beside it took 63 s against 62 s alone,
 # so the job sharing the runner loses next to nothing; a scenario that cannot take 16 at once should get its own fix,
@@ -31,8 +32,8 @@ scenario() {  # scenario <index> <label> <env assignments...> -- <run.sh args...
 show_finished() {  # prints the results that are complete, in list order, up to the first still running
   while [ -f "$RES/$((shown + 1))" ]; do shown=$((shown + 1)); cat "$RES/$shown"; done
 }
-# The list is only recorded here; `start_all` starts the run_long scenarios first, then the rest in list order. Five
-# scenarios take 60-100 s each, and started where they are listed (two of them near the end) they ran on after
+# The list is only recorded here; `start_all` starts the run_long scenarios first, then the rest in list order. The
+# run_long scenarios take 60-100 s each, and started where they are listed (two of them near the end) they ran on after
 # everything else had finished: 16 wide, 143 s in list order, 106 s with them first (the floor is the longest, ~101 s).
 # Mark a new scenario run_long when it takes a minute or more.
 entries=(); first=()

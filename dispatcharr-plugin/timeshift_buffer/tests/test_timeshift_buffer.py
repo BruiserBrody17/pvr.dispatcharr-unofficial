@@ -2678,7 +2678,7 @@ def test_buffer_failed_message_names_a_403_from_the_live_proxy():
     ]
     message = timeshift_buffer_plugin._buffer_failed_message(lines)
     assert message.startswith("ffmpeg exited before producing any segments")
-    assert "HTTP 403" in message and "Network Access -> Streams" in message and "127.0.0.1" in message
+    assert "HTTP 403" in message and "Network Access -> Stream Endpoints" in message and "127.0.0.1" in message
     assert "concurrent-stream limit" not in message
     assert message.endswith("last ffmpeg.log lines: " + " | ".join(lines))
 

@@ -2,17 +2,19 @@
 
 What to check when something doesn't work. If your problem isn't here, switch on **Enable verbose debug logging** in the
 addon's settings and Kodi's own **Settings > System > Logging > Enable debug logging**, reproduce it, and look in
-`kodi.log` for lines that start with `pvr.dispatcharr-unofficial`. The addon's switch is in its **Advanced** category,
+`kodi.log` for lines that contain `pvr.dispatcharr-unofficial`. The addon's switch is in its **Advanced** category,
 which the settings dialog shows only at the Advanced or Expert settings level (the level button in the dialog); most of
 the extra lines it adds appear only while Kodi's own debug logging is on.
 
-Each entry says what you see, why, and what to do. The long investigations behind them (how each cause was confirmed,
-what was tried) are in [TROUBLESHOOTING_DETAIL.md](TROUBLESHOOTING_DETAIL.md).
+Each entry says what you see, why, and what to do. The long investigations behind most of them (how each cause was
+confirmed, what was tried) are in [TROUBLESHOOTING_DETAIL.md](TROUBLESHOOTING_DETAIL.md); the rest are in
+[CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 
 | You see | Go to |
 |---|---|
 | A channel fails to start, then plays when you try again | [Slow channel starts](#a-channel-fails-to-start-then-plays-when-you-try-again) |
-| A spinner for about 30 seconds, then the channel closes (Server-side mode) | [Server-side spinner](#server-side-live-tv-a-spinner-for-about-30-seconds-then-the-channel-closes) |
+| "Can't reach Dispatcharr's timeshift file server on port ..." (Server-side mode; before 0.13.0, a spinner for about 30 seconds, then the channel closes) | [Server-side file server](#server-side-live-tv-cant-reach-dispatcharrs-timeshift-file-server-on-port-) |
+| Server-side mode stops working on every channel until Dispatcharr is restarted | [Server-side stops](#server-side-live-tv-stops-working-on-every-channel-until-dispatcharr-is-restarted) |
 | Live TV freezes, then recovers or ends | [Stalls](#live-tv-freezes-for-a-while-then-recovers-or-ends) |
 | The picture freezes after a channel switches to another stream, while playback keeps running | [Stream format change](#the-picture-freezes-after-a-channel-switches-streams-while-playback-keeps-running) |
 | The guide is empty but channels play | [Empty guide](#the-guide-is-empty-but-channels-and-recordings-work) |
@@ -35,8 +37,7 @@ after 20 seconds without a byte. The second try works because the channel is alr
 **What to do:**
 
 1. **Update Dispatcharr to 0.33.0 or later** if the channel uses Dispatcharr's **FFmpeg** stream profile. Before
-   0.33.0 that profile held back the start of a channel for ten seconds or more when its source carries a data track
-   that sends nothing, which is enough to pass Kodi's 20 seconds.
+   0.33.0 that profile could hold back a channel's start for ten seconds or more.
 2. **Check whether the channel's source is an HLS playlist with several quality levels** (its stream URL in Dispatcharr
    ends in `.m3u8`). Dispatcharr's default **FFmpeg** stream profile opens every quality level before it sends the first
    byte, so the delay grows with their number; the built-in **Streamlink** profile sends one quality (the highest)
@@ -55,16 +56,36 @@ after 20 seconds without a byte. The second try works because the channel is alr
    then restart Kodi. This is a Kodi-wide setting (any stalled download now takes 60 seconds to give up), and the addon
    cannot set it for you.
 
-## Server-side live TV: a spinner for about 30 seconds, then the channel closes
+## Server-side live TV: "Can't reach Dispatcharr's timeshift file server on port ..."
+
+**You see:** a channel doesn't play, with the notification "Can't reach Dispatcharr's timeshift file server on port
+9192. Publish that port and make it match the plugin's Buffer server port setting." (Before addon 0.13.0: a spinner
+for about 30 seconds, then the channel closes.)
 
 **Why:** the timeshift buffer plugin serves its video from its own port (the plugin's **Buffer server port** setting, default
 **9192**), not from Dispatcharr's port. If Kodi can't reach that port, the buffer still starts on the server, but nothing
-can be played. Since 0.13.0 the addon shows a notification naming the port.
+can be played.
 
 **What to do:** publish that port from the Dispatcharr container (for Docker, `-p 9192:9192`, the same number on both
-sides) and make sure the Kodi device can reach it. To check by hand from the Kodi device:
+sides) and make sure the Kodi device can reach it. On a modular install (Dispatcharr 0.34 and later, with separate
+`web` and `celery` containers), publish it on the `celery` service. To check by hand from the Kodi device:
 `curl -i http://<dispatcharr-host>:9192/` should get an HTTP answer (`404 Not Found` for that bare address is normal);
 "connection refused" or a hang means it can't be reached.
+
+## Server-side live TV stops working on every channel until Dispatcharr is restarted
+
+**You see:** in Server-side mode, no channel starts any more, while browsing, the guide, recordings and Off or Local
+mode still work. Commercial markers from the `recording_edl` plugin stop too. Dispatcharr's own log shows
+`Too many open files`. A Dispatcharr restart makes it work again.
+**Applies to:** Dispatcharr 0.34.
+
+**Why:** on Dispatcharr 0.34, every request to a server plugin (`timeshift_buffer`, `recording_edl`) leaks a little on
+the server, and after about two thousand of them Dispatcharr stops running plugins at all until it is restarted. This
+is Dispatcharr's own bug; only a fix in Dispatcharr ends it.
+
+**What to do:** restart Dispatcharr. To make it rare, use addon 0.14.5 (Kodi 22) or 0.13.5 (Kodi 21) or later together
+with `timeshift_buffer` 0.8.19 or later: together they need one plugin request to start a channel and one to stop it,
+instead of several a second while it plays, so the limit takes far longer to reach.
 
 ## Live TV freezes for a while, then recovers or ends
 
@@ -77,37 +98,30 @@ sides) and make sure the Kodi device can reach it. To check by hand from the Kod
   while playback was paused). Playback ends with that message; play the channel again to start a new buffer.
 - **Server-side mode, "Can't reach the Dispatcharr server, so this channel stopped":** Dispatcharr stopped answering
   for about 30 seconds (a restart, a network drop). Kodi usually shows its own "connection lost" message first. Play
-  the channel again once the server is back. If the message names a port instead, see the section above.
+  the channel again once the server is back. If the message names a port instead, see
+  [Server-side file server](#server-side-live-tv-cant-reach-dispatcharrs-timeshift-file-server-on-port-).
 - **Off and Local mode:** Kodi's own player decides how long to wait.
 - **Stalls that come from the provider** (a CDN that pauses, a timestamp break) can't be repaired by a client. If the
   addon's log shows nothing wrong and another player stalls the same way, look at the server. Dispatcharr's plugin hub
-  has plugins aimed at this (Reservoarr, Profilarr and Segmentarr for gaps and timestamp breaks; Audio Buffer Tuner for
-  the proxy's start-up prebuffer). They are named here from their descriptions only: none has been tried with this
-  addon, so this is a pointer, not a recommendation.
+  has stream-profile plugins aimed at this; none has been tried with this addon
+  ([list](TROUBLESHOOTING_DETAIL.md#stalls-or-slow-channel-starts-that-come-from-the-stream-itself)).
 
 ## The picture freezes after a channel switches streams, while playback keeps running
 
 **You see:** live TV was playing, the channel's source had a moment of trouble, and since then the picture stays on one
-frame while the time display keeps counting (in Server-side mode it may also jump back every few seconds).
-**Applies to:** channels that have more than one stream in Dispatcharr, when those streams use different video formats
-(for example one H.264 and one HEVC). Kodi 21 in every live mode; Kodi 22 in **Server-side** mode with a
-`timeshift_buffer` plugin older than 0.8.18.
+frame while the time display keeps counting (in Server-side mode it may also jump back every few seconds). Only on
+channels with more than one stream in Dispatcharr in different video formats (for example one H.264 and one HEVC).
 
-**Why:** when a channel's stream fails, Dispatcharr switches to the channel's next stream without stopping playback. If
-the next stream's video format is different, Kodi 21's player goes on decoding it as the old format. In Server-side
-mode, a timeshift buffer from before 0.8.18 also went on recording the old format, so no new picture came out; 0.8.18
-restarts its recording at the switch.
+**Why:** Dispatcharr switches to the channel's next stream without stopping playback; if its video format differs, the
+picture can stay on the old one.
 
 **What to do:**
 
-1. **On Kodi 22 with Server-side mode, update `timeshift_buffer` on the Dispatcharr server to 0.8.18 or later.** Off and
-   Local mode already switch formats on Kodi 22.
-   - If the Dispatcharr account Kodi uses has a stream limit, also turn on "ignore same-channel connections" in
-     Dispatcharr's user limit settings. Without it, the buffer cannot reconnect beside its old connection and keeps
-     recording the old format.
-2. **On Kodi 21, give a channel backup streams in the same video format as its main stream** in Dispatcharr where you
-   have the choice: Kodi 21's player cannot follow the change in any mode. With `timeshift_buffer` 0.8.18 in
-   Server-side mode, use addon 0.13.4 or later, or the picture also holds for about 10 seconds after every switch.
+| Kodi | Mode | What to do |
+|---|---|---|
+| 22 | Off, Local | Nothing; Kodi 22 follows the change. |
+| 22 | Server-side | Update the timeshift buffer plugin on the Dispatcharr server to 0.8.18 or later and restart Dispatcharr. If the Dispatcharr account Kodi uses has a stream limit, also turn on **Ignore Same-Channel Connections** in Dispatcharr's Settings > User Limits, or the buffer can't reconnect beside its old connection. |
+| 21 | any | Kodi 21 can't follow the change: give the channel backup streams in the same video format as its main one. With `timeshift_buffer` 0.8.18 or later, use addon 0.13.4 or later, or the picture also holds for about 10 seconds after each switch. |
 
 ## The guide is empty, but channels and recordings work
 
@@ -133,7 +147,7 @@ channels and recordings work. `kodi.log` has `index idx_epg_idEpg_iStartTime alr
 upgrade path; the addon is not involved, and a fresh Kodi 22 profile does not do it.
 
 **What to do:** quit Kodi, delete the two guide databases in Kodi's `userdata/Database` folder (`Epg16.db` and
-`Epg22.db`; the file names may differ slightly), and start Kodi again. Kodi rebuilds the guide from the addon. On a very
+`Epg22.db`), and start Kodi again. Kodi rebuilds the guide from the addon. On a very
 large channel list or a slow device the rebuild can take a long while.
 
 ## Known limitations with more than one Kodi client
@@ -161,14 +175,10 @@ These are not bugs; they come from running several separate Kodi installs agains
 ## The repository lists only itself on 32-bit CoreELEC (Kodi 21)
 
 On CoreELEC 21's 32-bit `arm` images, such as Amlogic-ng, opening **Dispatcharr PVR Client (Unofficial) Repository**
-under **Install from repository** shows only the repository addon, with no **PVR clients** category. Kodi refreshes the
-repository without an error, and its log shows it reading the addon's entry.
+under **Install from repository** shows only the repository addon, with no **PVR clients** category.
 
-- **Why.** Kodi 21 lists a repository's addon only for the platforms its own build accepts. These images run 64-bit
-  ARM processors in 32-bit mode, which Kodi 21 has no platform name for, so it accepts only entries meant for every
-  Linux. The repository can't publish the CoreELEC build that way: Kodi installs the highest version it is offered, so
-  every Linux PC on Kodi 21 would be given the CoreELEC build too. CoreELEC's 64-bit (`aarch64`) images, which the Kodi
-  22 builds are for, aren't affected.
+- **Why.** Kodi 21 on these images can't be offered the CoreELEC build through a repository without every other Linux
+  Kodi 21 being offered it too. CoreELEC's 64-bit (`aarch64`) images, which the Kodi 22 builds are for, aren't affected.
 - **What to do.** Download `addon-pvr.dispatcharr-unofficial-<version>-coreelec-armv7.zip` from the newest `-Omega`
   release and install it with **Add-ons -> Install from zip file**. Kodi doesn't update an addon installed from a zip, so
   install each new release the same way.
@@ -179,11 +189,11 @@ repository without an error, and its log shows it reading the addon's entry.
 browse and play. (Before 0.12.0 the addon offered them anyway, and each failed with "You do not have permission to
 perform this action".)
 
-**Why:** Dispatcharr lets only an admin, or a standard account whose DVR access is `manage`, create or change recordings
-and timers; a standard account is view-only unless an admin sets it. The addon reads the account's DVR access and hides
-what it can't do. This is a Dispatcharr permission, not an addon bug.
+**Why:** Dispatcharr lets only an admin, or a standard account whose **DVR Access** is **Manage**, create or change
+recordings and timers; a standard account is **View** unless an admin changes it. The addon reads the account's DVR
+access and hides what it can't do. This is a Dispatcharr permission, not an addon bug.
 
-**What to do:** an admin sets the account's DVR access to `manage` in Dispatcharr's user settings.
+**What to do:** an admin edits the user in Dispatcharr and sets **DVR Access** to **Manage**.
 
 ## Kodi won't delete a series timer
 
@@ -193,22 +203,22 @@ what it can't do. This is a Dispatcharr permission, not an addon bug.
 addon refuses it:
 
 - **A rule with no title** (empty name in Kodi; made in Dispatcharr with only a description filter): Dispatcharr deletes
-  it together with every upcoming recording on its channel. Its own Remove button also deletes every other series rule
-  on that channel.
+  it together with every upcoming recording on its channel.
 - **Two rules for the same show and channel** (one made with Dispatcharr's guide button, one from Kodi): Dispatcharr can
   only delete them together.
 
 **What to do:** for a rule with no title, open it in Dispatcharr's series rules and change its description to something
-no programme will match; the rule then records nothing. For two rules, delete both in Dispatcharr and record the series
+no programme will match; the rule then records nothing. Don't use Dispatcharr's own Remove button on it: that also
+deletes every other series rule on that channel. For two rules, delete both in Dispatcharr and record the series
 again from the one place you want to keep it.
 
 ## Known Kodi-core quirks (confirmed not this addon's bug)
 
 None of these can be fixed from the addon; each was traced to Kodi's own code.
 
-- **A completed recording shows a wrong, too-short length in the list.** Kodi remembers the length it measured if the
-  recording was played while it was still being written, and prefers it over the addon's correct value, including after a
-  restart. Playback itself is unaffected.
+- **A recording that was played while still recording on an old addon version can show a too-short length in the
+  list.** Kodi stored the length it measured then and prefers it, including after a restart. Playback is unaffected,
+  and current versions no longer cause it.
 - **The guide grid jumps to an odd time of day after switching channel groups a few times.** Kodi tries to keep your
   selection across the switch and sometimes lands on a stale position. Paging a day forward and back, or reopening the
   Guide window, re-centres it.
@@ -219,7 +229,6 @@ None of these can be fixed from the addon; each was traced to Kodi's own code.
 - **A channel group that has lost all its channels stays in Kodi as an empty group,** even after a restart. Kodi never
   removes a group a client stops reporting. Delete it in Kodi's group manager.
 - **On Kodi 22, the "Skipped commercial" pop-up shows a wrong number** (such as "39:50" for a break that ends at 1:43) when a
-  recording starts inside a commercial break at 0:00. The skip itself lands in the right place. Kodi 22 builds that one
-  pop-up from the break's end in milliseconds but reads it as seconds. Kodi 21 shows no pop-up there, and the pop-ups for
+  recording starts inside a commercial break at 0:00. The skip itself lands in the right place. Kodi 21 shows no pop-up there, and the pop-ups for
   breaks skipped later in the recording are correct. To hide them, set
   `<edl><displaycommbreaknotifications>false</displaycommbreaknotifications></edl>` in `advancedsettings.xml`.

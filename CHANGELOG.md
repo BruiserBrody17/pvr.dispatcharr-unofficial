@@ -18,12 +18,41 @@ compare against.
   as on LibreELEC 13, Kodi refused the addon with "Unknown error" and the log said `version 'CURL_OPENSSL_4' not found`
   (GitHub issue #4). It still needs glibc 2.38 or newer.
 
+### Changed
+
+- Shorter help text for several settings (guide refresh interval, recordings refresh, the realtime-updates option and
+  recording padding). The HTTPS setting's help now says to set Port to the HTTPS port too (usually 443).
+- The "Can't reach Dispatcharr's timeshift file server" notification names the plugin's **Buffer server port** setting
+  as Dispatcharr shows it.
+
+## `timeshift_buffer` [0.8.22] - Unreleased
+
+Plugin only. **Requires redeploying the updated plugin to Dispatcharr, then restarting Dispatcharr.** Works with every
+addon release.
+
+### Changed
+
+- Shorter, plainer help text for every setting and action on the plugin's page in Dispatcharr.
+- The "stream was refused with HTTP 403" message names Dispatcharr's **Stream Endpoints** setting, as Dispatcharr 0.34
+  calls it.
+- The README's install steps follow Dispatcharr 0.34's **Plugins -> My Plugins** page (older Dispatcharr: **Import**).
+
+## `recording_edl` [0.2.6] - Unreleased
+
+Plugin only. **Requires redeploying the updated plugin to Dispatcharr.** Works with every addon release.
+
+### Changed
+
+- Shorter, plainer descriptions for the plugin's actions in Dispatcharr.
+- The README's install steps follow Dispatcharr 0.34, and it now says markers need Dispatcharr's **Enable Comskip** on
+  with **Comskip mode** set to **Mark**.
+
 ## [0.14.7] - 2026-12-01
 
 For Kodi 22 only, and still built against Kodi 22.0 RC1, so it is a pre-release like `0.14.6`; it also runs on Kodi
 22.0 RC2. Kodi 21 users want `0.13.7` (tag `0.13.7-Omega`), which has the same changes apart from the Kodi 22
 shutdown fix below. It bundles `timeshift_buffer` `0.8.21` and `recording_edl` `0.2.5` (below), which both need
-redeploying to Dispatcharr. It carries the same eight downloads as `0.14.6`.
+redeploying to Dispatcharr (restart Dispatcharr after updating `timeshift_buffer`). It carries the same eight downloads as `0.14.6`.
 
 ### Fixed
 
@@ -80,7 +109,8 @@ Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
 
 ## `timeshift_buffer` [0.8.21] - 2026-12-01
 
-Plugin only. **Requires redeploying the updated plugin to Dispatcharr.** Works with every addon release.
+Plugin only. **Requires redeploying the updated plugin to Dispatcharr, then restarting Dispatcharr.** Works with every
+addon release.
 
 ### Changed
 
@@ -98,7 +128,7 @@ Plugin only. **Requires redeploying the updated plugin to Dispatcharr.** Works w
 For Kodi 22 only, and still built against Kodi 22.0 RC1, so it is a pre-release like `0.14.5`; it also runs on Kodi
 22.0 RC2. Kodi 21 users want `0.13.6` (tag `0.13.6-Omega`), which has the same changes apart from the Kodi 22 crash
 fix below. It bundles `timeshift_buffer` `0.8.20` and `recording_edl` `0.2.4` (below), which both need redeploying to
-Dispatcharr. It carries the same eight downloads as `0.14.5`.
+Dispatcharr (restart Dispatcharr after updating `timeshift_buffer`). It carries the same eight downloads as `0.14.5`.
 
 ### Changed
 
@@ -143,7 +173,7 @@ Dispatcharr. It carries the same eight downloads as `0.14.5`.
 
 ## `timeshift_buffer` [0.8.20] - 2026-11-29
 
-Plugin only. **Requires redeploying the updated plugin to Dispatcharr.**
+Plugin only. **Requires redeploying the updated plugin to Dispatcharr, then restarting Dispatcharr.**
 
 ### Changed
 
@@ -1025,7 +1055,7 @@ Dispatcharr restart for every worker to pick it up.
   and its segments, and sends responses in chunks** instead of reading a whole
   file into memory first.
 
-### Documented
+### Changed
 
 - A `storage_path` must not be shared between two Dispatcharr instances that can
   see each other's processes.
@@ -1225,7 +1255,7 @@ Addon only -- neither companion plugin changed for this pass.
   all for a channel was simply never wired up. See
   [docs/CATCHUP.md](docs/CATCHUP.md) for the full root cause.
 
-## [0.10.0] - 2026-09-11
+## [0.10.0] - 2026-09-12
 
 Addon only, but this release also bundles the already-published
 `timeshift_buffer` `0.6.2` security fix (see its own entry below) --
@@ -1238,8 +1268,8 @@ applied it.
 change as a brand-new addon, not an in-place upgrade, so this is not a
 seamless update -- install the new addon, copy your old `settings.xml`
 over by hand (its format is unchanged), then disable the old addon once
-the new one is confirmed working. See [README.md](README.md) for the
-exact steps. The GitHub repository itself was also renamed to match
+the new one is confirmed working (see `docs/TROUBLESHOOTING.md`, "Two PVR
+clients enabled at once"). The GitHub repository itself was also renamed to match
 (`BruiserBrody17/pvr.dispatcharr-unofficial`); old repo URLs redirect
 automatically.
 
@@ -1270,7 +1300,7 @@ take effect server-side.
   `docs/TIMESHIFT.md`'s "client_ip header injection" section for the
   full write-up.
 
-## [0.9.4] - 2026-09-10
+## [0.9.4] - 2026-09-11
 
 Addon only -- neither companion plugin changed for this pass (a few of
 this release's commits touch plugin doc/comment text for the rename
@@ -1281,8 +1311,8 @@ below, but not their behavior or version).
 addon, not an in-place upgrade, so this is not a seamless update:
 install the new addon, copy your old `settings.xml` over by hand (its
 format is unchanged), then disable the old addon once the new one is
-confirmed working. See [README.md](README.md) for the exact steps. The
-GitHub repository itself was also renamed to match
+confirmed working (see `docs/TROUBLESHOOTING.md`, "Two PVR clients enabled
+at once"). The GitHub repository itself was also renamed to match
 (`BruiserBrody17/pvr.dispatcharr`); old repo URLs redirect automatically.
 
 ### Fixed
