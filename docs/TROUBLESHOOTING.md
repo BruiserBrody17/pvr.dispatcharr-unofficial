@@ -22,6 +22,7 @@ confirmed, what was tried) are in [TROUBLESHOOTING_DETAIL.md](TROUBLESHOOTING_DE
 | A recording made on another device isn't listed, or recording playback fails with 401 | [More than one Kodi client](#known-limitations-with-more-than-one-kodi-client) |
 | No Record button or Timers window, or "You do not have permission" when recording | [Permissions](#recording-is-refused-or-record-and-delete-are-missing) |
 | Deleting a series timer fails with a notice that it was left in place | [Series timers](#kodi-wont-delete-a-series-timer) |
+| HTTPS with a self-signed certificate: channels and guide load, but live TV, catch-up or logos fail | [Self-signed certificate](#https-with-a-self-signed-certificate-lists-load-but-playback-and-logos-fail) |
 | Nothing works after install or reboot, every PVR call fails | [Kodi startup](#kodi-does-not-start-the-addon) |
 | The project's repository lists only itself, with no PVR clients (32-bit CoreELEC) | [Repository on 32-bit CoreELEC](#the-repository-lists-only-itself-on-32-bit-coreelec-kodi-21) |
 | Something odd in Kodi's own screens (guide grid, timers list, a recording's length) | [Kodi quirks](#known-kodi-core-quirks-confirmed-not-this-addons-bug) |
@@ -165,6 +166,18 @@ These are not bugs; they come from running several separate Kodi installs agains
   account. The addon adopts the account's existing key instead of replacing it, and retries once with a fresh one after a
   401, so this normally heals itself. If it still happens, check that the installs use the same account and are up to
   date.
+
+## HTTPS with a self-signed certificate: lists load, but playback and logos fail
+
+**You see:** with **Use HTTPS** on and **Verify SSL certificate** off, login, channels, the guide and recordings load,
+but live TV in Off mode, catch-up and channel logos or recording artwork fail.
+
+**Why:** **Verify SSL certificate** covers the addon's own requests only. Live TV in Off mode, catch-up and artwork are
+addresses the addon hands to Kodi, and Kodi fetches them itself, checking the certificate as it always does.
+Server-side live TV is not affected: the addon fetches its buffer itself.
+
+**What to do:** use a certificate Kodi trusts, for example one from a public certificate authority through your reverse
+proxy, or connect over plain HTTP on a local network.
 
 ## Kodi does not start the addon
 

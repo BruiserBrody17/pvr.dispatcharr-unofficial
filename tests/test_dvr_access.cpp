@@ -64,6 +64,27 @@ TEST_CASE("ParseDvrAccessFromUserJson refuses a response it cannot derive a leve
   CHECK(out == DvrAccess::kView);
 }
 
+TEST_CASE("ParseAdminFromUserJson reads an admin from a numeric user_level only", "[DvrAccess]")
+{
+  bool isAdmin = false;
+  REQUIRE(ParseAdminFromUserJson(json{{"user_level", 10}}, isAdmin));
+  CHECK(isAdmin);
+  REQUIRE(ParseAdminFromUserJson(json{{"user_level", 9}}, isAdmin));
+  CHECK_FALSE(isAdmin);
+  REQUIRE(ParseAdminFromUserJson(json{{"user_level", 10.0}}, isAdmin));
+  CHECK(isAdmin);
+
+  // A null or a string is an unknown level, not level 0: reading it as 0 stored the admin flag false and warned a
+  // Server-side user the account "isn't an admin".
+  isAdmin = true;
+  CHECK_FALSE(ParseAdminFromUserJson(json{{"user_level", nullptr}}, isAdmin));
+  CHECK_FALSE(ParseAdminFromUserJson(json{{"user_level", "10"}}, isAdmin));
+  CHECK_FALSE(ParseAdminFromUserJson(json{{"user_level", json::array()}}, isAdmin));
+  CHECK_FALSE(ParseAdminFromUserJson(json::object(), isAdmin));
+  CHECK_FALSE(ParseAdminFromUserJson(json::array(), isAdmin));
+  CHECK(isAdmin);
+}
+
 TEST_CASE("An answer with no usable level settles the access level, failing open to manage", "[DvrAccess]")
 {
   // Retrying would get the same answer, and the connection report waits for the level to be settled.

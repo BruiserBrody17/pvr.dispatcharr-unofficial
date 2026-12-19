@@ -65,11 +65,11 @@ bool HasActiveOrImminentOccurrence(const RecurringRule& rule, const std::vector<
 
 // The one-time marking of rules that existed before ownership was tracked.
 //
-// Until then every rule was renewed, so the first run of a build that knows about
-// ownership treats the rules already there as the addon's and tags them -- once.
-// `done` ends the process for good; `pending` are the rule ids still to tag (a rule
-// with a recording starting is left until a later cycle, so the work can span
-// several and a restart in the middle must not lose track of it).
+// Until then (0.11.0 and earlier) every rule was renewed, so the first run of a build that knew about
+// ownership treated the rules already there as the addon's and tagged them -- once. `done` ends the process
+// for good; `pending` are the rule ids still to tag (a rule with a recording starting is left until a later
+// cycle, so the work can span several and a restart in the middle must not lose track of it). New marking is
+// no longer started (see EvaluateInitialAdoption()); a state file that still lists pending rules is finished.
 struct RecurringRuleAdoptionState
 {
   bool known = false; // false: never evaluated (no state file)
@@ -79,17 +79,17 @@ struct RecurringRuleAdoptionState
 
 std::string SerializeAdoptionState(const RecurringRuleAdoptionState& state);
 
-// Unreadable text gives an unknown state (and false), which re-evaluates -- safe,
-// because evaluation sees a tagged rule and concludes the work was already done.
+// Unreadable text gives an unknown state (and false), which evaluates to done: any
+// rules it still listed as pending are left untagged, the safe direction.
 bool ParseAdoptionState(const std::string& text, RecurringRuleAdoptionState& out);
 
-// The state after looking at the account's rules for the first time. Done at once
-// when there are no rules (so one made in the web UI later is never swept up) or any
-// rule is already tagged (another install, or this one before the state file was
-// lost, got there first). Otherwise every rule that is not tagged and has not already
-// run its course -- an enabled one past its end date is exactly the "deliberately
-// finished" case ownership exists to leave alone -- is pending.
-RecurringRuleAdoptionState EvaluateInitialAdoption(const std::vector<RecurringRule>& rules, time_t now);
+// The state for an install with no state file: done, nothing pending. The marking was meant for an upgrade from
+// 0.11.0 or earlier, but a missing state file is also every fresh install, second Kodi device and reinstall that
+// removed the addon's data, where it tagged (and renewed forever) rules made in Dispatcharr's web UI (found by an
+// upgrade sweep; docs/CLOSED_ITEMS.md, "A fresh install took over..."). Every release since 0.12.0 tags its own rules
+// when it creates them, so only an install upgraded straight from 0.11.0 or earlier loses anything; it adds the tag by
+// hand (README).
+RecurringRuleAdoptionState EvaluateInitialAdoption();
 
 // One cycle of the marking above: which of the `pending` rule ids to tag now
 // (`toTag`), and which to leave for a later cycle (`deferred`, a rule with a

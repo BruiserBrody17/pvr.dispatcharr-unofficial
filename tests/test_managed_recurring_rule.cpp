@@ -96,36 +96,24 @@ TEST_CASE("HasActiveOrImminentOccurrence ignores another rule's occurrences and 
   CHECK_FALSE(HasActiveOrImminentOccurrence(rule, {missed}, true, kNow, 3600));
 }
 
-TEST_CASE("the first look at an account with no rules is done at once, so a later web-UI rule is never swept up",
-          "[ManagedRecurringRule]")
+TEST_CASE("an install with no adoption state file starts done, with nothing pending", "[ManagedRecurringRule]")
 {
-  RecurringRuleAdoptionState s = EvaluateInitialAdoption({}, kNow);
+  // A missing state file is also every fresh install, second Kodi device and data-wiped reinstall: on an account
+  // whose rules were all made in Dispatcharr's web UI the old first look marked each one pending, so it was tagged
+  // "[Kodi]" and renewed forever. Nothing may be pending now, whatever rules the account has.
+  RecurringRuleAdoptionState s = EvaluateInitialAdoption();
   CHECK(s.known);
   CHECK(s.done);
   CHECK(s.pending.empty());
 }
 
-TEST_CASE("the first look finds every untagged rule that has not run its course pending", "[ManagedRecurringRule]")
+TEST_CASE("a state file an older build left with rules pending keeps them to finish", "[ManagedRecurringRule]")
 {
-  std::vector<RecurringRule> rules = {Rule(1, "A"), Rule(2, "B", /*end*/ 0), Rule(3, "C", kNow - 86400),
-                                      Rule(4, "D", kNow + 3 * 86400)};
-  RecurringRuleAdoptionState s = EvaluateInitialAdoption(rules, kNow);
+  RecurringRuleAdoptionState s;
+  REQUIRE(ParseAdoptionState(R"({"version":1,"done":false,"pending":[4,7]})", s));
+  CHECK(s.known);
   CHECK_FALSE(s.done);
-  // 3 ran its course (expired) and is left alone; 2 has no end date and is taken.
-  CHECK(s.pending == std::vector<int>{1, 2, 4});
-}
-
-TEST_CASE("a tagged rule already there means someone got there first: done, nothing pending", "[ManagedRecurringRule]")
-{
-  RecurringRuleAdoptionState s = EvaluateInitialAdoption({Rule(1, "A"), Rule(2, "B [Kodi]")}, kNow);
-  CHECK(s.done);
-  CHECK(s.pending.empty());
-}
-
-TEST_CASE("only expired rules means nothing to do", "[ManagedRecurringRule]")
-{
-  RecurringRuleAdoptionState s = EvaluateInitialAdoption({Rule(1, "A", kNow - 86400)}, kNow);
-  CHECK(s.done);
+  CHECK(s.pending == std::vector<int>{4, 7});
 }
 
 TEST_CASE("adoption state survives a serialize/parse round trip", "[ManagedRecurringRule]")
@@ -287,14 +275,6 @@ TEST_CASE("HasActiveOrImminentOccurrence holds back for a start clamped to the e
   rec.startTime = kEarliestRepresentableTime;
   rec.endTime = kNow + 1800;
   CHECK(HasActiveOrImminentOccurrence(rule, {rec}, true, kNow, 3600));
-}
-
-TEST_CASE("EvaluateInitialAdoption skips a rule whose end date is exactly now, keeps one a second later",
-          "[ManagedRecurringRule]")
-{
-  CHECK(EvaluateInitialAdoption({Rule(1, "a", kNow)}, kNow).pending.empty());
-  CHECK(EvaluateInitialAdoption({Rule(1, "a", kNow + 1)}, kNow).pending == std::vector<int>{1});
-  CHECK(EvaluateInitialAdoption({Rule(1, "a", 0)}, kNow).pending == std::vector<int>{1}); // open-ended
 }
 
 TEST_CASE("AddManagedRuleMarkerBounded leaves room for the tag within the server's 255-character limit",

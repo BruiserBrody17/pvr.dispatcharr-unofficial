@@ -106,7 +106,11 @@ purpose. A buffer started by the Kodi addon gets its token in the response inste
   container, or `--pid=host`): each treats a buffer folder its own Redis doesn't know as abandoned and stops the ffmpeg
   that owns it after five minutes.
 
-## After updating the plugin
+## Updating the plugin
 
-Restart Dispatcharr. A per-plugin disable/enable is not enough for the plugin's background file server to pick up new
-code.
+Upload the new zip the way you installed it and answer **replace** when Dispatcharr says the plugin is already
+installed. Don't delete the old one first: deleting a plugin discards its settings, so **Storage path**, **Buffer server
+port** and the rest would go back to their defaults.
+
+Then restart Dispatcharr. A per-plugin disable/enable is not enough for the plugin's background file server to pick up
+new code.

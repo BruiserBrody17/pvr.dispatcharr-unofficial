@@ -6,6 +6,91 @@
 
 ### Fixed
 
+#### A fresh install took over recurring rules made in Dispatcharr's web UI
+
+**Opened and fixed 2026-12-19, from the eight-part sweep (upgrade paths, UPG-1); confirmed by compiling the real
+`ManagedRecurringRule.cpp`/`RecurringRuleRenewal.cpp` against a no-state-file account with two untagged rules (both
+tagged, then renewed), not driven live; both branches.** The one-time tagging of existing rules ("Can't tell
+addon-managed rolling rules from user-created ones" below) was meant for an upgrade from 0.11.0 or earlier, but its only
+trigger was a missing `recurring_rule_adoption.json` on the Kodi box, which is also every fresh install, second Kodi
+device and reinstall that removed the addon's data. On an account whose rules were all made in the web UI, every
+unexpired one was renamed `<name> [Kodi]` (the PATCH regenerates its future occurrences) and renewed to a rolling 30-day
+window from then on, so a rule with a deliberate end date kept recording, against the README's "never touches rules you
+made in Dispatcharr". **Fixed:** `EvaluateInitialAdoption()` no longer looks at the rules: a missing state file is done
+with nothing pending. A state file an older build left with rules pending is still finished: such a list most likely
+came from this same fresh-install case on 0.12.0 to 0.14.x (a rule deferred because a recording was about to start, or a
+PATCH that kept failing), but it could also be a real upgrade's unfinished work, and removing the tag in the web UI
+stops the renewal. Every release since 0.12.0 tags its own rules when it creates them, so only an install upgraded
+straight from 0.11.0 or earlier loses anything; it adds the tag by hand (README, `docs/RECURRING_RULES.md`). Tested: no
+state file starts done with nothing pending; a state file with pending ids keeps them
+(`test_managed_recurring_rule.cpp`).
+
+#### A `user_level` that is not a number read as level 0: a false "isn't an admin" warning
+
+**Opened and fixed 2026-12-19, from the eight-part sweep (fault injection, FLT-6); reproduced in the glue harness
+(`f_me=nullfields`: one notification where a missing level gives none); both branches.** `IsCurrentUserAdmin()` checked
+only that `user_level` was present, then read it with `FieldOr(..., 0)`, so a `null` or a string was level 0: the admin
+flag was stored false (padding greyed out) and a Server-side user was warned that live channels would fail.
+`ParseDvrAccessFromUserJson()` already treated the same value as unknown. **Fixed:** `ParseAdminFromUserJson()`
+(`DvrAccess.h`) requires a number; anything else is the same failed check a missing level is (fails open, retried each
+background cycle, as a missing level already was; the DVR-access read settles on such an answer instead). Tested in
+`test_dvr_access.cpp`.
+
+#### A 14-digit XMLTV `<date>` reached Kodi unchanged and gave a wrong first-aired date
+
+**Opened and fixed 2026-12-19, from the eight-part sweep (Dispatcharr look-ahead, AHD-3); confirmed by reading
+`NormalizeXmlTvDateToW3C()`, Dispatcharr's `dev` branch (`to_xmltv_date()`, `apps/epg/utils.py`, and migration
+`epg/0029`) and Kodi's `CDateTime::SetFromW3CDate()`; not run against a live guide.** Dispatcharr after 0.34.1 writes
+guide dates in the compact XMLTV form, and a stored date with a time becomes `YYYYMMDDhhmmss`. The normaliser hyphenated
+only 6 or 8 digits, so 14 passed through and Kodi read month and day from the wrong characters (`20240105060000` as
+month 10, day 06). A feed that sends 14 digits itself hit the same today. **Fixed:** 8 to 14 digits, alone or followed by
+a space and an offset, become `YYYY-MM-DD` from the first 8. Tested in `test_xmltv_parser.cpp`.
+
+#### Two setting texts said something the code does not do
+
+**Opened and fixed 2026-12-19, from the eight-part sweep (settings text, SET-1 and SET-4); confirmed by reading.** The
+catch-up option's label (string 30047) said "Improve catch-up seek reliability" while its own help says testing found it
+consistently slower; it is now "Catch-up through inputstream.ffmpegdirect (experimental)". **Verify SSL certificate**
+(string 30012) is applied only to the addon's own curl and WebSocket requests (`DispatcharrClient.cpp`'s
+`CURLOPT_SSL_VERIFYPEER`), while live TV in Off mode, catch-up and artwork are URLs handed to Kodi, whose `CCurlFile`
+verifies the peer unless told otherwise; its help and a new `docs/TROUBLESHOOTING.md` entry now say so. Making Kodi skip
+the check too (`verifypeer=false` on those URLs) is an open item, needing a live check.
+
+#### The plugins raised on malformed action parameters and on some damaged values of their own
+
+**Opened and fixed 2026-12-19, from the eight-part sweep (fuzzing, FUZ-1 to FUZ-5); each reproduced directly against the
+plugin modules with Redis and Django faked, and re-run after the fix; all LOW: the actions are admin-only and the addon
+never sends these values.** `timeshift_buffer`: an `access_token` holding a lone surrogate raised `UnicodeEncodeError`
+out of `heartbeat`, `get_live_manifest` and `stop_buffer` (`_is_stale_access_token()`; now a mismatch, as the file
+server's check already treated it); `params` that is not an object raised `AttributeError` at the first `params.get()`
+(both plugins' `run()`, now treated as empty); a `username` or `client_ip` that is not a string failed `start_buffer`
+before the best-effort header block (`_str_param()`, now absent). `recording_edl`: a `recording_id` of `1e999` arrives
+as infinity and Django's integer key raises `OverflowError` (now an "Invalid recording_id" answer; whether the value
+survives Dispatcharr's task hop was not checked). The timeshift plugin's damage-tolerant readers missed four exception
+types: `RecursionError` from deeply nested JSON (`_iter_buffer_states()`, `_parse_earlier_segments()`), `OverflowError`
+from an integer `started_at` too large for a float and `RecursionError` from a deeply nested owner file
+(`_read_owner_file()`, the second found by the pre-merge review), `ValueError` from `int()` of a segment name with
+4,300+ digits (`_SEGMENT_NAME` now takes 1 to 18 ASCII digits; `\d` also matched other scripts' digits) and from
+`stat()` of a playlist name holding a NUL (`_get_live_manifest()`). Each has a pytest case that fails without the fix.
+
+#### Docs quoted a message that does not exist and set a test criterion that cannot fail
+
+**Opened and fixed 2026-12-19, from the eight-part sweep (logs, LOG-6 and LOG-12; upgrade paths, UPG-3); confirmed by
+reading the addon, the plugins and Dispatcharr 0.34.1's source.** The README told users to watch for "too many
+requests" after repeated failed logins; no such text is shown anywhere (Dispatcharr answers "Too many login attempts",
+which only reaches `kodi.log`), so it now quotes the log line. (`Piers`'s `docs/MANUAL_TESTING.md` also had a pass
+criterion no code path can meet, in a Kodi 22-only check this branch does not have.) Neither plugin README said how to
+update, and deleting a plugin before installing the new zip discards its settings (Dispatcharr's delete removes the
+plugin's config row; an upload over the installed one with "replace" keeps it): both now say to replace.
+
+#### With debug logging on, `GetStreamTimes()` wrote a line about five times a second
+
+**Opened and fixed 2026-12-19, from the eight-part sweep (logs, LOG-8); `Omega` only; confirmed by reading the code.**
+Kodi polls `GetStreamTimes()` throughout live-buffer and in-progress-recording playback, and each call wrote a
+`GetStreamTimes called` DEBUG line (about 18,000 an hour), burying everything else a debug log is turned on to show.
+`Piers` dropped the line with its recorded-stream rework (147334e); `Omega` now does the same. The key self-heal the
+line's duration read could also reach is still reached through the in-progress-recording branch below it.
+
 #### The Linux x86_64 build does not load on LibreELEC: it needs Debian's libcurl symbol version
 
 **Opened 2026-12-02, from GitHub issue #4 (LibreELEC 13, Kodi 22, `0.14.6`); cause confirmed by reading the released

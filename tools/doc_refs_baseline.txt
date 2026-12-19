@@ -111,6 +111,7 @@ docs/CLOSED_ITEMS.md|function|run_action
 docs/CLOSED_ITEMS.md|function|scan_member
 docs/CLOSED_ITEMS.md|function|scan_name
 docs/CLOSED_ITEMS.md|function|source_time
+docs/CLOSED_ITEMS.md|function|to_xmltv_date
 docs/CLOSED_ITEMS.md|function|update_settings
 docs/CLOSED_ITEMS.md|possessive|Not expected to risk killing a real, actively-watched session, including a paused one|docs/TIMESHIFT.md
 docs/CLOSED_ITEMS.md|possessive|Scoped to times only|docs/RECORDINGS.md

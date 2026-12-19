@@ -1256,6 +1256,10 @@ class Plugin:
     def run(self, action: str, params: dict, context: dict):
         logger = context.get("logger")
         settings_dict = context.get("settings", {})
+        # Dispatcharr passes any truthy params through unchanged (`params or {}`): a list, string or number raised
+        # AttributeError at params.get() below (found by the fuzz sweep, FUZ-2).
+        if not isinstance(params, dict):
+            params = {}
 
         if action == "scrub_orphaned_sidecars":
             removed_files, removed_dirs, errors = _scrub_orphaned_recording_sidecars(logger)
@@ -1304,7 +1308,9 @@ class Plugin:
             recording = Recording.objects.get(pk=recording_id)
         except Recording.DoesNotExist:
             return {"status": "error", "message": f"No recording with id {recording_id}"}
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
+            # OverflowError: a JSON 1e999 arrives as inf, and the integer primary key's int(inf) raises it (found by
+            # the fuzz sweep, FUZ-4; the same class as the _int_setting() fix).
             return {"status": "error", "message": f"Invalid recording_id: {recording_id!r}"}
 
         cp = recording.custom_properties or {}

@@ -103,6 +103,16 @@ def test_get_edl_requires_a_recording_id(monkeypatch):
     assert "recording_id is required" in result["message"]
 
 
+@pytest.mark.parametrize("params", [[1], "x", 5])
+def test_get_edl_treats_params_that_are_not_a_dict_as_empty(monkeypatch, params):
+    """Dispatcharr passes any truthy params through unchanged (`params or {}`): a list, string or number raised
+    AttributeError at params.get() (the fuzz sweep's FUZ-2)."""
+    _install_recording_model(monkeypatch, {})
+    result = _run_get_edl(params)
+    assert result["status"] == "error"
+    assert "recording_id is required" in result["message"]
+
+
 def test_get_edl_falls_back_to_the_test_setting(monkeypatch, tmp_path):
     edl = tmp_path / "show.edl"
     edl.write_text("1 2 3\n")
@@ -120,7 +130,9 @@ def test_get_edl_for_an_unknown_recording_is_an_error(monkeypatch):
     assert result == {"status": "error", "message": "No recording with id 999"}
 
 
-@pytest.mark.parametrize("bad", ["abc", [1], {"a": 1}])
+# inf and -inf: a JSON 1e999 arrives as inf, and Django's integer key raises OverflowError at int(inf) (the fuzz sweep's
+# FUZ-4); the fake model below makes the same conversion.
+@pytest.mark.parametrize("bad", ["abc", [1], {"a": 1}, float("inf"), float("-inf")])
 def test_get_edl_for_an_invalid_id_is_an_error_not_a_crash(monkeypatch, bad):
     _install_recording_model(monkeypatch, {1: {}})
     result = _run_get_edl({"recording_id": bad})

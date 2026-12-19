@@ -54,15 +54,17 @@ std::string NormalizeXmlTvDateToW3C(const std::string& dateStr)
   if (dateStr.size() <= 4 || dateStr[4] == '-')
     return dateStr;
 
-  if (dateStr.size() != 6 && dateStr.size() != 8)
-    return dateStr;
-  if (!std::all_of(dateStr.begin(), dateStr.end(), [](unsigned char c) { return std::isdigit(c); }))
-    return dateStr;
-
-  std::string result = dateStr.substr(0, 4) + "-" + dateStr.substr(4, 2);
-  if (dateStr.size() == 8)
-    result += "-" + dateStr.substr(6, 2);
-  return result;
+  const size_t digits = static_cast<size_t>(
+      std::find_if(dateStr.begin(), dateStr.end(), [](unsigned char c) { return !std::isdigit(c); }) - dateStr.begin());
+  if (digits == 6 && dateStr.size() == 6)
+    return dateStr.substr(0, 4) + "-" + dateStr.substr(4, 2);
+  // Any longer prefix of YYYYMMDDhhmmss, alone or followed by a space and an offset: the date is its first 8 digits.
+  // Dispatcharr's export after 0.34.1 writes stored "YYYY-MM-DD hh:mm:ss" values as 14 digits, which passed through
+  // unchanged and Kodi read month and day from the wrong characters (AHD-3, docs/CLOSED_ITEMS.md).
+  const bool prefixEnds = digits == dateStr.size() || dateStr[digits] == ' ';
+  if (digits >= 8 && digits <= 14 && prefixEnds)
+    return dateStr.substr(0, 4) + "-" + dateStr.substr(4, 2) + "-" + dateStr.substr(6, 2);
+  return dateStr;
 }
 
 void ParseEpisodeNum(const std::string& value, int& season, int& episode)

@@ -479,7 +479,8 @@ def _iter_buffer_states():
         # list/stop-all (callers index state["channel_uuid"]); it clears itself when its TTL expires.
         try:
             state = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
+            # RecursionError: deeply nested brackets (found by the fuzz sweep, FUZ-5).
             state = None
         # A channel that is not a string (a list, a dict) is as unusable: the reaper keys its tracker and its log
         # throttles by it, and an unhashable one ended every tick (found by the reaper-guard branch's review).
@@ -1810,6 +1811,14 @@ def _ffmpeg_input_headers(channel_uuid: str, params: dict, logger):
     return _stream_attribution_headers(params, logger)
 
 
+def _str_param(params: dict, key: str) -> str:
+    """params[key] stripped when it is a string, else "" (absent). The addon always sends strings, but another caller's
+    number, list or object raised AttributeError on .strip() before the best-effort blocks below, failing start_buffer
+    instead of streaming anonymously (found by the fuzz sweep, FUZ-3)."""
+    value = params.get(key)
+    return value.strip() if isinstance(value, str) else ""
+
+
 def _stream_attribution_headers(params: dict, logger):
     """Returns an ffmpeg `-headers` string (each line `\\r\\n`-terminated)
     that makes the buffer's ffmpeg connection to /proxy/ts/stream/<uuid>
@@ -1846,7 +1855,7 @@ def _stream_attribution_headers(params: dict, logger):
        filtering: it's trusted at face value once REMOTE_ADDR itself is."""
     lines = []
 
-    username = (params.get("username") or "").strip()
+    username = _str_param(params, "username")
     if username:
         try:
             from django.contrib.auth import get_user_model
@@ -1873,7 +1882,7 @@ def _stream_attribution_headers(params: dict, logger):
                 username,
             )
 
-    client_ip = (params.get("client_ip") or "").strip()
+    client_ip = _str_param(params, "client_ip")
     if client_ip:
         try:
             # ipaddress.ip_address() alone isn't enough: its own IPv6
@@ -2378,18 +2387,24 @@ def _read_owner_file(channel_dir) -> dict | None:
     """The owner file's contents, or None when it is absent or unusable (never raises)."""
     try:
         data = json.loads((Path(channel_dir) / _OWNER_FILE_NAME).read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or not isinstance(data.get("pid"), int) or isinstance(data.get("pid"), bool):
         return None
     if data["pid"] <= 1:
         return None
     ticks = data.get("pid_start_ticks")
-    started_at = data.get("started_at")
+    started_at = None
+    if isinstance(data.get("started_at"), (int, float)):
+        try:
+            started_at = float(data["started_at"])
+        except OverflowError:
+            # An integer too large for a float (found by the fuzz sweep, FUZ-5): unknown, like any other bad value.
+            started_at = None
     return {
         "pid": data["pid"],
         "pid_start_ticks": ticks if isinstance(ticks, int) and not isinstance(ticks, bool) else None,
-        "started_at": float(started_at) if isinstance(started_at, (int, float)) else None,
+        "started_at": started_at,
     }
 
 
@@ -3400,7 +3415,9 @@ def _restart_after_stream_switch_locked(channel_uuid, lock_token, state, upstrea
     )
 
 
-_SEGMENT_NAME = re.compile(r"^seg_(\d+)\.ts$")
+# ASCII digits, at most 18: int() of 4,300+ digits raises ValueError (Python's limit), and \d also matches non-ASCII
+# digits; ffmpeg writes five (found by the fuzz sweep, FUZ-5). A longer name is not one of this plugin's.
+_SEGMENT_NAME = re.compile(r"^seg_([0-9]{1,18})\.ts$")
 # The part of a buffer's playlist from before its last stream-switch restart, which the new ffmpeg's live.m3u8 does not
 # list (_carry_playlist_over()). JSON, not a playlist: its entries can skip a number, which one #EXT-X-MEDIA-SEQUENCE
 # could not say.
@@ -3425,7 +3442,7 @@ def _parse_earlier_segments(text: str) -> list:
     plugin writes the file itself, but a damaged one must cost only its own entries. Pure."""
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return []
     entries = []
     if not isinstance(data, list):
@@ -4865,14 +4882,16 @@ def _get_live_manifest(state: dict, logger) -> dict:
                 else:
                     try:
                         size = (channel_dir / seg_name).stat().st_size
-                    except OSError:
+                    except (OSError, ValueError):
                         # Deleted (by the reaper's sweep of old
                         # segments) between the playlist listing it
                         # and this stat -- drop it rather than fail the
                         # whole manifest over one segment (sequence
                         # numbers for surviving entries are unaffected,
                         # since they were assigned from list position
-                        # above, not from what survives here).
+                        # above, not from what survives here). ValueError: a
+                        # name with a NUL in a damaged playlist (found by the
+                        # fuzz sweep, FUZ-5).
                         continue
 
                 ordered.append((sequence, seg_name, size, duration_ms))
@@ -5056,7 +5075,13 @@ def _is_stale_access_token(state: dict, supplied) -> bool:
     expected = state.get("access_token")
     if not isinstance(expected, str) or not expected:
         return False
-    return not secrets.compare_digest(supplied.encode(), expected.encode())
+    try:
+        supplied_bytes = supplied.encode()
+    except UnicodeEncodeError:
+        # A lone surrogate ("\ud800" in the JSON body) cannot be ours: a mismatch, not a traceback out of the
+        # action (found by the fuzz sweep, FUZ-1). The HTTP path's _check_access_token() already refuses it.
+        return True
+    return not secrets.compare_digest(supplied_bytes, expected.encode())
 
 
 _REPLACED_BUFFER_MESSAGE = (
@@ -5834,6 +5859,10 @@ class Plugin:
     def run(self, action: str, params: dict, context: dict):
         settings_dict = context.get("settings", {})
         logger = context.get("logger")
+        # Dispatcharr passes any truthy params through unchanged (`params or {}`), so a list, string or number reached
+        # every params.get() below as an AttributeError traceback (found by the fuzz sweep, FUZ-2).
+        if not isinstance(params, dict):
+            params = {}
 
         storage_path = _setting(settings_dict, "storage_path")
         # Best-effort only -- a storage_path that can't be created (permission

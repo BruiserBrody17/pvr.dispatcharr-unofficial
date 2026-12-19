@@ -57,7 +57,7 @@ working until Dispatcharr is restarted; use addon `0.14.5` (Kodi 22) or `0.13.5`
   `recording_edl` companion plugin)
 - One-time, series and recurring (day-of-week) timers, editable from Kodi's timer list. A recurring rule made in Kodi
   shows a `[Kodi]` tag in Dispatcharr's web UI: the addon keeps extending the end date of tagged rules and never touches
-  rules you made in Dispatcharr. Remove the tag to stop that
+  rules you made in Dispatcharr. Remove the tag to stop that, or add it to a rule's name to have it kept going
 - Series rules made from Kodi can match the title exactly (the default), anywhere in it, or as whole words (the setting
   "Series rules made here: how the title is matched"); rules made in Dispatcharr are never changed by it
 - Catch-up/archive playback ("play from guide") for channels whose
@@ -146,8 +146,8 @@ and **DVR Access** for a Standard User):
 
 A **Streamer** account can't be used: Dispatcharr refuses it the channel list, and the addon says so in a
 notification. With a non-admin account the padding settings are greyed out (the current value is still read).
-Repeated logins with wrong credentials can trip Dispatcharr's rate limit: if you see "too many requests", wait a few
-minutes before retrying.
+Repeated logins with wrong credentials can trip Dispatcharr's rate limit: nothing loads, and `kodi.log` has
+`initial login failed: Dispatcharr returned HTTP 429`. Wait a few minutes before retrying.
 
 This addon's "EPG refresh interval" is not Kodi's own Guide > "Update interval": see the setting's help text.
 

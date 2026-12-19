@@ -40,6 +40,12 @@ inline bool CanManageDvr(DvrAccess access)
 // `out` untouched; DvrAccessFromAnsweredUserJson() decides what that means.
 bool ParseDvrAccessFromUserJson(const nlohmann::json& user, DvrAccess& out);
 
+// Whether the account is a Dispatcharr admin (user_level >= 10), from the same response. False when `user_level` is
+// missing or not a number, leaving `isAdminOut` untouched: a `null` or a string used to read as level 0, so the
+// constructor stored the admin flag false and warned a Server-side user that the account "isn't an admin" when the
+// level was merely unknown (found by fault injection, FLT-6; docs/CLOSED_ITEMS.md).
+bool ParseAdminFromUserJson(const nlohmann::json& user, bool& isAdminOut);
+
 // The access level to act on once `GET /api/accounts/users/me/` has answered. An answer with no usable `user_level`
 // fails open to kManage, as a failed request does, but unlike a failed request it settles the question (levelKnown
 // false says which): asking the same server again gets the same answer, and the connection report waits for the level

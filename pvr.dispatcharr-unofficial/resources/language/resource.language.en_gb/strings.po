@@ -54,7 +54,7 @@ msgid "Verify SSL certificate"
 msgstr ""
 
 msgctxt "#30012"
-msgid "Disable only if you use a self-signed certificate you trust."
+msgid "Disable only if you use a self-signed certificate you trust. This covers the addon's own requests only: live TV in Off mode, catch-up and artwork are fetched by Kodi, which still checks the certificate."
 msgstr ""
 
 msgctxt "#30013"
@@ -386,7 +386,7 @@ msgid "Read-only: whether the configured Dispatcharr account has admin-level acc
 msgstr ""
 
 msgctxt "#30047"
-msgid "Improve catch-up seek reliability (experimental)"
+msgid "Catch-up through inputstream.ffmpegdirect (experimental)"
 msgstr ""
 
 msgctxt "#30048"

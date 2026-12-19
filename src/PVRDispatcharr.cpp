@@ -1869,15 +1869,8 @@ void PVRDispatcharr::AdoptExistingRecurringRulesOnce(std::vector<RecurringRule>&
 
   if (!m_recurringAdoption.known)
   {
-    m_recurringAdoption = dispatcharr::EvaluateInitialAdoption(rules, now);
+    m_recurringAdoption = dispatcharr::EvaluateInitialAdoption();
     SaveRecurringAdoptionState();
-    if (!m_recurringAdoption.done)
-    {
-      kodi::Log(ADDON_LOG_INFO,
-                "pvr.dispatcharr-unofficial: marking %zu existing recurring rule(s) as managed by this addon (they "
-                "get a \"[Kodi]\" tag and are renewed automatically from now on)",
-                m_recurringAdoption.pending.size());
-    }
   }
   if (m_recurringAdoption.done)
     return;
@@ -3748,11 +3741,10 @@ PVR_ERROR PVRDispatcharr::GetStreamTimes(kodi::addon::PVRStreamTimes& times)
 try
 {
   // Same self-heal persistence gap as ReadRecordedStream()/
-  // LengthRecordedStream() (see their own comment): both branches below
-  // can reach RefreshInProgressRecordingManifest()'s own proactive
-  // key-regeneration self-heal via GetInProgressRecordingStreamDurationMs()
-  // -- once via the debug-log line just below, unconditionally via the
-  // in-progress-recording branch further down. GetStreamTimes() is
+  // LengthRecordedStream() (see their own comment): the
+  // in-progress-recording branch below can reach
+  // RefreshInProgressRecordingManifest()'s own proactive key-regeneration
+  // self-heal via GetInProgressRecordingStreamDurationMs(). GetStreamTimes() is
   // polled far more often than either of those two (Kodi calls it
   // repeatedly during active playback), so it's plausibly the *first*
   // place a stale key actually gets detected and regenerated in
@@ -3762,25 +3754,6 @@ try
   // low severity -- found via a project-wide review, not reproduced
   // live).
   std::string keyBefore = m_client.GetApiKey();
-  // Guarded by m_debugLogging, unlike a plain kodi::Log(ADDON_LOG_DEBUG,
-  // ...) call elsewhere -- a real, confirmed inefficiency found via a
-  // project-wide review, not reproduced live: kodi::Log()'s own
-  // arguments are always evaluated regardless of whether debug logging
-  // is enabled or the message ends up discarded, and
-  // GetInProgressRecordingStreamDurationMs() isn't a cheap read -- it
-  // triggers a (throttled, but still real) manifest refresh attempt as
-  // a side effect. That meant every single GetStreamTimes() call (Kodi
-  // calls this frequently during active playback to update seek-bar/
-  // stream-time displays) paid that cost purely to build a log line
-  // nobody would ever see with debug logging off.
-  if (m_debugLogging)
-  {
-    kodi::Log(ADDON_LOG_DEBUG,
-              "pvr.dispatcharr-unofficial: GetStreamTimes called: liveTimeshiftOpen=%d inProgressOpen=%d "
-              "durationMs=%lld",
-              m_client.IsLiveTimeshiftStreamOpen() ? 1 : 0, m_client.IsInProgressRecordingStreamOpen() ? 1 : 0,
-              static_cast<long long>(m_client.GetInProgressRecordingStreamDurationMs()));
-  }
   // startTime/ptsStart both zero: no meaningful wall-clock "show start" for
   // a growing buffer/recording the way a scheduled EPG programme would
   // have, so pts values here are purely self-relative rather than

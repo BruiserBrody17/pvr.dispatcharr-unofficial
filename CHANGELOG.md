@@ -17,6 +17,16 @@ compare against.
 - Linux: the x86_64 download no longer needs a libcurl detail only Debian-based systems have. Where libcurl lacks it,
   Kodi refuses the addon with "Unknown error" and the log says `version 'CURL_OPENSSL_4' not found` (GitHub issue #4,
   seen with the Kodi 22 build on LibreELEC 13). It still needs glibc 2.38 or newer.
+- A new install, a second Kodi device or a reinstall that removed the addon's data no longer tags the account's existing
+  recurring rules with `[Kodi]` and keeps extending them: rules made in Dispatcharr's web UI are left alone, as the
+  README says. That one-time tagging was meant for upgrades from 0.11.0 or earlier; such an install adds the tag by hand
+  to a rule it wants kept going.
+- An account whose level Dispatcharr answers with something other than a number no longer gets the "isn't an admin"
+  warning in Server-side mode; the level is treated as unknown.
+- A programme's first-aired date written as a full date and time (`20240105060000`), as Dispatcharr's guide export is
+  expected to write some dates after 0.34.1, is read as that date; Kodi showed a wrong month and day.
+- With debug logging on, playing the live buffer or a recording in progress no longer writes a `GetStreamTimes called`
+  line several times a second.
 
 ### Changed
 
@@ -24,6 +34,11 @@ compare against.
   recording padding). The HTTPS setting's help now says to set Port to the HTTPS port too (usually 443).
 - The "Can't reach Dispatcharr's timeshift file server" notification names the plugin's **Buffer server port** setting
   as Dispatcharr shows it.
+- The catch-up option that routes playback through inputstream.ffmpegdirect is now labelled "Catch-up through
+  inputstream.ffmpegdirect (experimental)": the old label promised better seeking, which its own help says it doesn't
+  give.
+- The **Verify SSL certificate** help says it covers only the addon's own requests: live TV in Off mode, catch-up and
+  artwork are fetched by Kodi, which still checks the certificate.
 
 ## `timeshift_buffer` [0.8.22] - Unreleased
 
@@ -36,6 +51,16 @@ addon release.
 - The "stream was refused with HTTP 403" message names Dispatcharr's **Stream Endpoints** setting, as Dispatcharr 0.34
   calls it.
 - The README's install steps follow Dispatcharr 0.34's **Plugins -> My Plugins** page (older Dispatcharr: **Import**).
+- The README says how to update: upload the new zip and replace the installed one; deleting it first resets its
+  settings.
+
+### Fixed
+
+- Actions called with malformed parameters (`params` that isn't an object, a `username` or `client_ip` that isn't a
+  string, an `access_token` that can't be encoded) answer with an ordinary error, or start the buffer anonymously,
+  instead of failing with a server-log traceback. The addon never sends such values.
+- A damaged buffer state, `earlier.json`, owner file or playlist costs only its own value, as intended, instead of an
+  error out of the reaper or the manifest.
 
 ## `recording_edl` [0.2.6] - Unreleased
 
@@ -46,6 +71,13 @@ Plugin only. **Requires redeploying the updated plugin to Dispatcharr.** Works w
 - Shorter, plainer descriptions for the plugin's actions in Dispatcharr.
 - The README's install steps follow Dispatcharr 0.34, and it now says markers need Dispatcharr's **Enable Comskip** on
   with **Comskip mode** set to **Mark**.
+- The README says how to update: upload the new zip and replace the installed one; deleting it first resets its
+  settings.
+
+### Fixed
+
+- `get_edl` called with `params` that isn't an object, or with a `recording_id` of infinity, answers with an ordinary
+  error instead of failing with a server-log traceback. The addon never sends such values.
 
 ## [0.13.7] - 2026-12-01
 
