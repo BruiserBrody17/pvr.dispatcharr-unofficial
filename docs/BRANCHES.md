@@ -101,7 +101,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`4f54dd8`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`ca28c11`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -364,6 +364,9 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `e55f82c` | `5db502c` (by hand, the same script with `Omega`'s own counts and wording; all five apply, the docs and code they cite being the same on both branches) | The 2026-12-18 documentation sweep's improvements filed: five entries under Upstream (Dispatcharr) or documentation accuracy |
 | `77d3581` | `89f646a` (`git cherry-pick -x`; `OPEN_ITEMS.md` by hand from the same script with `Omega`'s own entries and counts, `CLOSED_ITEMS.md` kept as `Omega` already had the four Kodi 21 records, `BRANCHES.md` left out; plus the `CONTRIBUTING.md` PR-target and `CLAUDE.md` glue-ABI sentences `Omega` lacked) | The 2026-12-18 review sweep's stale claims and drift fixed and its findings filed: fourteen entries here, sixteen on `Omega` (the Kodi 22 group-name entry here; the Kodi 21 text-truncation, silent-fallback and held-writes entries there). |
 | `4f54dd8` | `938b279` (`git cherry-pick -x`, without `[skip ci]`; left out as `Piers` only: `StreamWarmUp.h` and its test, and the `PlanInProgressSegmentCacheUpdate` case, `Omega`'s count-only reseed check having no subtraction to guard; `TEST_COVERAGE.md`'s `Piers`-only sections kept out) | The 2026-12-18 test-effectiveness sweep's test gaps closed. |
+| `173ecfc` | `1a581d2` (by hand, the same script with `Omega`'s own counts; all twenty entries and the four additions apply, the code each cites being the same on both branches) | The 2026-12-19 eight-part sweep's open findings filed |
+| `e7041ba`, `ad27130` | `9ca051e` (`git cherry-pick -x` of `e7041ba` with `ad27130`'s `kodi_abi.h` helper folded in, its catch-up call shape differing on Kodi 21; left out as `Piers` only: the `streams2` scenario and the README's `warm_up` line; `TEST_COVERAGE.md`'s duplicate 2026-10-19 paragraph kept out; fast-forwarded) | The 2026-12-19 eight-part sweep's test and harness gaps closed. |
+| `ca28c11` | `ce68a26` (`git cherry-pick -x`; `CHANGELOG.md`'s Linux entry and `OPEN_ITEMS.md`'s counts by hand with `Omega`'s own wording; `MANUAL_TESTING.md`'s change left out, its Kodi 22-only check not being on `Omega`; plus the `Omega`-only removal of the `GetStreamTimes called` debug line, which `147334e` had already dropped here; fast-forwarded) | The 2026-12-19 eight-part sweep's small fixes: rule adoption retired, the admin level, 14-digit guide dates, two setting texts, the plugins' malformed input, and docs. |
 
 ## Dependencies that differ by Kodi release
 
