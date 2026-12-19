@@ -23,6 +23,7 @@
 #include <arpa/inet.h>
 #include <csignal>
 #include <cstdlib>
+#include <filesystem>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -375,8 +376,24 @@ int main(int argc, char** argv)
   g_port = atoi(argv[1]);
   std::string what = argv[2];
   int dur = argc > 3 ? atoi(argv[3]) : 10000;
-  char tmpl[] = "/tmp/pvr_glue_userdata_XXXXXX";
-  g_userPath = mkdtemp(tmpl);
+  // The addon's userdata folder. run.sh makes it and removes it after the run (a timeout's kill skips any cleanup
+  // here); run by hand, the driver makes its own and removes it at a normal exit. Every scenario used to leave one in
+  // /tmp (2026-12-19 test-robustness sweep, ROB-5).
+  if (const char* given = getenv("GLUE_USERDATA"); given && *given)
+  {
+    g_userPath = given;
+  }
+  else
+  {
+    char tmpl[] = "/tmp/pvr_glue_userdata_XXXXXX";
+    g_userPath = mkdtemp(tmpl);
+    std::atexit(
+        []
+        {
+          std::error_code ignored;
+          std::filesystem::remove_all(g_userPath, ignored);
+        });
+  }
   InitKodiStub();
   curl_global_init(CURL_GLOBAL_ALL);
   set("host", "127.0.0.1");
@@ -1640,6 +1657,392 @@ int main(int argc, char** argv)
         FAIL("a five-second outage reported [%s], expected only [connected]", Joined(ConnSnapshot()).c_str());
     }
   }
+  else if (what == "fault_probe")
+  {
+    // fault_probe <ms> <ops> [<fault ctl>]: what Kodi is left with when one PVR data endpoint misbehaves (the fake's
+    // f_<alias>=<mode> knobs, see FAULT_ROUTES in fake_dispatcharr.py). Prints, and judges only with the FP_EXPECT_*
+    // environment checks at the end, so it serves both exploring and (with those) a regression. FP_DUMP=1 lists every
+    // entry Kodi got, FP_DB=1 prints the fake's stored recordings, rules and settings.
+    //   ops    a comma list, run in order after the baseline lists:
+    //            lists    a wake (which ages every cache), then every list three times, 2.5 s apart
+    //            add      one timer of each type      mutate  update, then delete, every scheduled timer made before
+    //                     (FP_PRE=add); update and delete are its halves
+    //            catchup  the stream properties of a past programme on a catch-up channel
+    //            rec      rename, then delete, a recording     pad  a padding change pushed to the server
+    //            clear    the fault lifted, a wake, 2.5 s (what comes back by itself)
+    //   fault  set on the fake after the baseline; a fault from the start is run.sh's CTL instead.
+    const std::string ops = argc > 4 ? argv[4] : "lists";
+    const std::string fault = argc > 5 ? argv[5] : "";
+    for (int i = 0; i < 80; i++)
+    {
+      int n = 0;
+      if (A()->GetChannelsAmount(I(), &n) == PVR_ERROR_NO_ERROR && n > 0)
+        break;
+      sleep_ms(100);
+    }
+    long slowestMs = 0;
+    std::string slowestName;
+    auto timed = [&](const char* name, const std::function<int()>& call)
+    {
+      const long t0 = ms();
+      const int e = call();
+      const long took = ms() - t0;
+      INFO("  %-22s err=%d %ld ms", name, e, took);
+      if (took > slowestMs)
+      {
+        slowestMs = took;
+        slowestName = name;
+      }
+      return e;
+    };
+    int zeroIds = 0, catchupErr = 1;
+    std::string catchupUrl;
+    struct Seen
+    {
+      size_t channels, groups, members, epg, timers, recs;
+      int eChannels, eGroups, eEpg, eTimers, eRecs;
+      int nChannels, nGroups, nTimers, nRecs;
+    };
+    unsigned epgChannel = 0;
+    auto lists = [&](const char* label)
+    {
+      Collected c;
+      Seen s{};
+      s.nChannels = s.nGroups = s.nTimers = s.nRecs = -99;
+      INFO("%s:", label);
+      timed("GetChannelGroupsAmount", [&] { return (int)A()->GetChannelGroupsAmount(I(), &s.nGroups); });
+      s.eGroups = timed("GetChannelGroups", [&] { return (int)A()->GetChannelGroups(I(), (PVR_HANDLE)&c, false); });
+      std::vector<PVR_CHANNEL_GROUP> groups;
+      {
+        std::lock_guard<std::mutex> g(c.mu);
+        groups = c.groups;
+      }
+      for (auto& gr : groups)
+        A()->GetChannelGroupMembers(I(), (PVR_HANDLE)&c, &gr);
+      timed("GetChannelsAmount", [&] { return (int)A()->GetChannelsAmount(I(), &s.nChannels); });
+      s.eChannels = timed("GetChannels", [&] { return (int)A()->GetChannels(I(), (PVR_HANDLE)&c, false); });
+      if (!epgChannel && !c.channels.empty())
+        epgChannel = c.channels[0].iUniqueId;
+      s.eEpg = timed("GetEPGForChannel",
+                     [&]
+                     {
+                       return (int)A()->GetEPGForChannel(I(), (PVR_HANDLE)&c, (int)epgChannel, time(nullptr) - 86400,
+                                                         time(nullptr) + 2 * 86400);
+                     });
+      timed("GetTimersAmount", [&] { return (int)A()->GetTimersAmount(I(), &s.nTimers); });
+      s.eTimers = timed("GetTimers", [&] { return (int)A()->GetTimers(I(), (PVR_HANDLE)&c); });
+      timed("GetRecordingsAmount", [&] { return (int)A()->GetRecordingsAmount(I(), false, &s.nRecs); });
+      s.eRecs = timed("GetRecordings", [&] { return (int)A()->GetRecordings(I(), (PVR_HANDLE)&c, false); });
+      // An id the addon could not read must not reach Kodi as channel 0 or recording "0" (FP_EXPECT_IDS).
+      for (auto& ch : c.channels)
+        if (ch.iUniqueId == 0 || ch.iUniqueId > 0x7FFFFFFFu)
+          zeroIds++;
+      for (auto& r : c.recordings)
+        if (abi::str(r.strRecordingId) == "0")
+          zeroIds++;
+      s.channels = c.channels.size();
+      s.groups = c.groups.size();
+      s.members = c.members.size();
+      s.epg = c.epg.size();
+      s.timers = c.timers.size();
+      s.recs = c.recordings.size();
+      INFO("%s: channels=%zu(amount %d, err %d) groups=%zu(amount %d, err %d) members=%zu epg=%zu(err %d) "
+           "timers=%zu(amount %d, err %d) recs=%zu(amount %d, err %d) triggers=%ld notifications=%ld conn=[%s]",
+           label, s.channels, s.nChannels, s.eChannels, s.groups, s.nGroups, s.eGroups, s.members, s.epg, s.eEpg,
+           s.timers, s.nTimers, s.eTimers, s.recs, s.nRecs, s.eRecs, g_triggerCount.load(), g_notifyCount.load(),
+           Joined(ConnSnapshot()).c_str());
+      if (getenv("FP_DUMP"))
+      {
+        for (auto& ch : c.channels)
+          INFO("   ch uid=%u num=%u.%u name=%s radio=%d", ch.iUniqueId, ch.iChannelNumber, ch.iSubChannelNumber,
+               ch.strChannelName, ch.bIsRadio);
+        for (auto& x : c.timers)
+          INFO("   timer idx=%08x type=%u state=%d title=%s parent=%08x", x.iClientIndex, x.iTimerType, x.state,
+               x.strTitle, x.iParentClientIndex);
+        for (auto& r : c.recordings)
+          INFO("   rec id=%s title=%s", r.strRecordingId, r.strTitle);
+      }
+      return s;
+    };
+    // The first guide load runs on the background thread; the baseline waits for it (not when it never comes).
+    for (int i = 0; i < (getenv("FP_NO_EPG_WAIT") ? 0 : 50); i++)
+    {
+      Collected c;
+      int n = 0;
+      A()->GetChannelsAmount(I(), &n);
+      A()->GetChannels(I(), (PVR_HANDLE)&c, false);
+      if (!c.channels.empty() &&
+          A()->GetEPGForChannel(I(), (PVR_HANDLE)&c, (int)c.channels[0].iUniqueId, time(nullptr) - 86400,
+                                time(nullptr) + 2 * 86400) == PVR_ERROR_NO_ERROR)
+        break;
+      sleep_ms(100);
+    }
+    const Seen base = lists("baseline");
+    Collected baseC;
+    all_lists(baseC, true);
+    std::vector<PVR_TIMER> made;
+    auto add_timers = [&]
+    {
+      time_t now = time(nullptr);
+      if (baseC.channels.empty())
+      {
+        INFO("  add: no channels to make a timer on");
+        return;
+      }
+      const PVR_CHANNEL& ch = baseC.channels[0];
+      PVR_TIMER t{};
+      t.iTimerType = 1;
+      t.iClientChannelUid = (int)ch.iUniqueId;
+      t.state = PVR_TIMER_STATE_SCHEDULED;
+      t.startTime = now + 7200;
+      t.endTime = now + 9000;
+      t.iEpgUid = PVR_TIMER_NO_EPG_UID;
+      abi::setf(t.strTitle, "Probe manual");
+      timed("AddTimer manual", [&] { return (int)A()->AddTimer(I(), &t); });
+      PVR_TIMER e{};
+      e.iTimerType = 3;
+      e.iClientChannelUid = (int)ch.iUniqueId;
+      e.state = PVR_TIMER_STATE_SCHEDULED;
+      for (auto& g : baseC.epg)
+        if (g.iUniqueChannelId == ch.iUniqueId && g.startTime > now + 10800)
+        {
+          e.startTime = g.startTime;
+          e.endTime = g.endTime;
+          e.iEpgUid = g.iUniqueBroadcastId;
+          break;
+        }
+      abi::setf(e.strTitle, "Probe epg");
+      if (e.startTime)
+        timed("AddTimer epg", [&] { return (int)A()->AddTimer(I(), &e); });
+      PVR_TIMER s{};
+      s.iTimerType = 2;
+      s.iClientChannelUid = (int)ch.iUniqueId;
+      abi::setf(s.strTitle, "Show %u-1", ch.iChannelNumber);
+      abi::setf(s.strEpgSearchString, "Show %u-1", ch.iChannelNumber);
+      s.state = PVR_TIMER_STATE_SCHEDULED;
+      s.bStartAnyTime = true;
+      s.bEndAnyTime = true;
+      timed("AddTimer series", [&] { return (int)A()->AddTimer(I(), &s); });
+      PVR_TIMER r{};
+      r.iTimerType = 4;
+      r.iClientChannelUid = (int)ch.iUniqueId;
+      abi::setf(r.strTitle, "Probe recurring");
+      r.startTime = now + 3600;
+      r.endTime = now + 5400;
+      r.firstDay = now;
+      r.iWeekdays = 0x7F;
+      r.state = PVR_TIMER_STATE_SCHEDULED;
+      timed("AddTimer recurring", [&] { return (int)A()->AddTimer(I(), &r); });
+    };
+    // FP_PRE=add: timers made before the fault, for mutate to work on.
+    static Collected madeC;
+    if (getenv("FP_PRE"))
+    {
+      add_timers();
+      sleep_ms(2500);
+      A()->GetTimers(I(), (PVR_HANDLE)&madeC);
+      for (auto& x : madeC.timers)
+        if (x.state == PVR_TIMER_STATE_SCHEDULED)
+          made.push_back(x);
+      INFO("made %zu scheduled timers before the fault", made.size());
+    }
+    // What the fault must not shrink (FP_EXPECT_KEEP): the lists as they stand right before it.
+    const Seen before = getenv("FP_PRE") ? lists("before the fault") : base;
+    zeroIds = 0;
+    if (!fault.empty())
+    {
+      INFO("fault: %s", fault.c_str());
+      ctl(fault);
+    }
+    http("/__reset");
+    Seen last = base;
+    size_t p = 0;
+    while (p <= ops.size())
+    {
+      size_t comma = ops.find(',', p);
+      const std::string op = ops.substr(p, comma == std::string::npos ? std::string::npos : comma - p);
+      p = comma == std::string::npos ? ops.size() + 1 : comma + 1;
+      if (op == "lists")
+      {
+        A()->OnSystemWake(I());
+        for (int round = 1; round <= 3; round++)
+        {
+          sleep_ms(2500);
+          last = lists(("faulted round " + std::to_string(round)).c_str());
+        }
+      }
+      else if (op == "add")
+        add_timers();
+      else if (op == "mutate" || op == "update" || op == "delete")
+      {
+        for (auto& x : made)
+        {
+          if (op == "delete")
+            break;
+          PVR_TIMER u = x;
+          abi::setf(u.strTitle, "%s!", abi::str(x.strTitle).c_str());
+          if (u.iTimerType == 1 || u.iTimerType == 3)
+          {
+            u.startTime += 60;
+            u.endTime += 120;
+          }
+          char name[64];
+          snprintf(name, sizeof name, "UpdateTimer type %u", u.iTimerType);
+          timed(name, [&] { return (int)A()->UpdateTimer(I(), &u); });
+        }
+        for (auto& x : made)
+        {
+          if (op == "update")
+            break;
+          char name[64];
+          snprintf(name, sizeof name, "DeleteTimer type %u", x.iTimerType);
+          timed(name, [&] { return (int)A()->DeleteTimer(I(), &x, false); });
+        }
+      }
+      else if (op == "catchup")
+      {
+        const EPG_TAG* tag = nullptr;
+        time_t now = time(nullptr);
+        for (auto& g : baseC.epg)
+          if (g.iUniqueChannelId % 2 == 0 && g.endTime < now - 600 && g.startTime > now - 20000)
+          {
+            tag = &g;
+            break;
+          }
+        if (!tag)
+          INFO("  catchup: no past programme on a catch-up channel");
+        else
+        {
+          bool playable = false;
+          A()->IsEPGTagPlayable(I(), tag, &playable);
+          std::vector<std::pair<std::string, std::string>> props;
+          const long t0 = ms();
+          const int e = abi::EpgTagStreamProperties(I(), tag, props);
+          INFO("  catchup: playable=%d GetEPGTagStreamProperties err=%d props=%zu %ld ms", playable, e, props.size(),
+               ms() - t0);
+          catchupErr = e;
+          if (ms() - t0 > slowestMs)
+          {
+            slowestMs = ms() - t0;
+            slowestName = "GetEPGTagStreamProperties";
+          }
+          for (const auto& [name, value] : props)
+          {
+            INFO("     %s=%s", name.c_str(), value.c_str());
+            if (name == "streamurl")
+              catchupUrl = value;
+          }
+        }
+      }
+      else if (op == "rec")
+      {
+        PVR_RECORDING rec{};
+        abi::setf(rec.strRecordingId, "%d", 908);
+        abi::setf(rec.strTitle, "Renamed");
+        timed("RenameRecording", [&] { return (int)A()->RenameRecording(I(), &rec); });
+        timed("DeleteRecording", [&] { return (int)A()->DeleteRecording(I(), &rec); });
+      }
+      else if (op == "pad")
+      {
+        const long t0 = ms();
+        pvr->OnAddonSettingChanged("recording_pre_offset_minutes", kodi::addon::CSettingValue("8"));
+        INFO("  padding change delivered in %ld ms", ms() - t0);
+        sleep_ms(3000);
+        // From /__db, not the settings route: that one may be the faulted endpoint.
+        auto db = nlohmann::json::parse(http("/__db"), nullptr, false);
+        int pre = -1;
+        if (db.is_object() && db.contains("settings") && db["settings"].contains("1"))
+          pre = db["settings"]["1"]["value"].value("pre_offset_minutes", -1);
+        INFO("  server pre padding now %d, stored setting '%s'", pre, stored("recording_pre_offset_minutes").c_str());
+      }
+      else if (op == "clear")
+      {
+        size_t q = 0;
+        while (q < fault.size())
+        {
+          size_t amp = fault.find('&', q);
+          const std::string kv = fault.substr(q, amp == std::string::npos ? std::string::npos : amp - q);
+          ctl(kv.substr(0, kv.find('=')) + "=off");
+          q = amp == std::string::npos ? fault.size() : amp + 1;
+        }
+        if (const char* startFault = getenv("FP_CLEAR"))
+          ctl(startFault);
+        INFO("fault cleared");
+        A()->OnSystemWake(I());
+        sleep_ms(2500);
+        last = lists("after clear");
+      }
+      else if (op.rfind("sleep", 0) == 0)
+        sleep_ms(atoi(op.c_str() + 5));
+      else if (op == "relist")
+        last = lists("relist");
+    }
+    {
+      std::lock_guard<std::mutex> lock(g_notifyMu);
+      for (auto& m : g_notifyMessages)
+        INFO("notification: %s", m.c_str());
+    }
+    INFO("conn=[%s]", Joined(ConnSnapshot()).c_str());
+    // FP_EXPECT_KEEP=1: the last lists must hold what Kodi had before the fault (nothing wiped, nothing invented).
+    if (getenv("FP_EXPECT_KEEP"))
+    {
+      if (before.channels == 0 || before.epg == 0)
+        FAIL("the scenario's premise: no channels or no guide before the fault");
+      if (last.channels != before.channels || last.groups != before.groups || last.members != before.members)
+        FAIL("the channel lists changed under the fault: %zu/%zu channels, %zu/%zu groups, %zu/%zu members",
+             last.channels, before.channels, last.groups, before.groups, last.members, before.members);
+      if (last.epg != before.epg)
+        FAIL("the guide changed under the fault: %zu/%zu entries", last.epg, before.epg);
+      if (last.timers != before.timers || last.recs != before.recs)
+        FAIL("the timer or recording lists changed under the fault: %zu/%zu timers, %zu/%zu recordings", last.timers,
+             before.timers, last.recs, before.recs);
+    }
+    // FP_EXPECT_IDS=1: no channel or recording reached Kodi with an id the addon could not read.
+    if (getenv("FP_EXPECT_IDS") && zeroIds)
+      FAIL("%d channel or recording entries were handed to Kodi with id 0 (or a channel id past INT_MAX)", zeroIds);
+    // FP_EXPECT_CATCHUP=ok|fail: the catchup op's outcome; ok also wants the session's URL on this server.
+    if (const char* want = getenv("FP_EXPECT_CATCHUP"))
+    {
+      const bool ok = catchupErr == PVR_ERROR_NO_ERROR;
+      if (ok != (std::string(want) == "ok"))
+        FAIL("the catch-up properties call answered %d, expected %s", catchupErr, want);
+      if (ok && catchupUrl != "http://127.0.0.1:" + std::to_string(g_port) + "/proxy/catchup/s1/index.m3u8")
+        FAIL("the catch-up stream URL is '%s'", catchupUrl.c_str());
+    }
+    // FP_EXPECT_MAX_MS=N: no single call into the addon took longer.
+    if (const char* maxMs = getenv("FP_EXPECT_MAX_MS"))
+      if (slowestMs > atol(maxMs))
+        FAIL("%s took %ld ms, over the %s ms allowed", slowestName.c_str(), slowestMs, maxMs);
+    // FP_EXPECT_MAX="<stats key>=<n>;...": the fake counted no more requests under a key since the fault was set.
+    if (const char* maxSpec = getenv("FP_EXPECT_MAX"))
+    {
+      std::string spec = maxSpec;
+      size_t q = 0;
+      while (q < spec.size())
+      {
+        size_t semi = spec.find(';', q);
+        const std::string item = spec.substr(q, semi == std::string::npos ? std::string::npos : semi - q);
+        q = semi == std::string::npos ? spec.size() : semi + 1;
+        const size_t eq = item.rfind('=');
+        const int seen = StatCount(item.substr(0, eq)), allowed = atoi(item.c_str() + eq + 1);
+        INFO("requests under '%s': %d (allowed %d)", item.substr(0, eq).c_str(), seen, allowed);
+        if (seen > allowed)
+          FAIL("%d requests under '%s', more than the %d allowed", seen, item.substr(0, eq).c_str(), allowed);
+      }
+    }
+    // FP_EXPECT_CONN_LAST=<state>: the last connection state reported to Kodi (connected, lost, mismatch ...).
+    if (const char* want = getenv("FP_EXPECT_CONN_LAST"))
+    {
+      const std::vector<std::string> states = ConnSnapshot();
+      if (states.empty() || states.back() != want)
+        FAIL("the connection states reported were [%s], expected the last to be %s", Joined(states).c_str(), want);
+    }
+    // FP_EXPECT_NOTIFY=N: exactly that many notifications.
+    if (const char* n = getenv("FP_EXPECT_NOTIFY"))
+      if (g_notifyCount != atol(n))
+        FAIL("%ld notifications, expected %s", g_notifyCount.load(), n);
+    INFO("db=%s", http("/__db").substr(0, getenv("FP_DB") ? 20000 : 0).c_str());
+  }
   else if (what == "timer_id_range")
   {
     // A recording or recurring rule whose id no ClientIndex can carry (dispatcharr::IsEncodableTimerId()) is left out
@@ -1802,11 +2205,21 @@ int main(int argc, char** argv)
     sleep_ms(3000);
     const int requests = stat("GET /output/epg");
     const int ftpConnects = stat("ftp_trap_connects");
-    INFO("guide requests %d, connections to the FTP target %d", requests, ftpConnects);
+    const int loopRedirects = stat("epg redirect loop");
+    const int ftpRedirects = stat("epg redirect ftp");
+    INFO("guide requests %d, redirects served %d (loop) %d (ftp), connections to the FTP target %d", requests,
+         loopRedirects, ftpRedirects, ftpConnects);
+    // A guide with no redirect met the old bounds (1 to 6 requests, no FTP connection), so a run whose knob was lost
+    // passed (2026-12-19 test-robustness sweep, ROB-3): each mode now proves its redirect was served and followed as
+    // far as the limit allows.
     if (requests < 1)
       FAIL("the background thread never fetched the guide");
-    if (requests > 6)
-      FAIL("%d guide requests for one fetch: the redirects were not limited to five", requests);
+    if (loopRedirects == 0 && ftpRedirects == 0)
+      FAIL("no redirect was served: run with CTL=\"epg_redirect=loop\" or \"epg_redirect=ftp\"");
+    if (loopRedirects > 0 && requests != 6)
+      FAIL("%d guide requests for one fetch: expected the first plus five redirects", requests);
+    if (ftpRedirects > 0 && requests != 1)
+      FAIL("%d guide requests for one fetch: the redirect to FTP was not the only answer", requests);
     if (ftpConnects != 0)
       FAIL("the guide fetch followed a redirect to FTP (%d connection(s))", ftpConnects);
   }

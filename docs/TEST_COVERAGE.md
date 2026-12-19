@@ -3246,6 +3246,25 @@ folded text and expects the same answers.
 value bound (`tests/test_json_response.cpp`; the existing case used arrays, which have no keys): with the count taken
 before the skip check it fails. Checked by mutation.
 
+The glue harness, from the 2026-12-19 fault-injection and test-robustness sweeps (`tests/glue/README.md` has the
+details):
+- `fault_probe` is the PVR data surface under answer faults (`fake_dispatcharr.py`'s `f_<alias>=<mode>` knobs, one per
+  endpoint and method: proxy and login pages, cut-off and dropped bodies, held requests, wrong shapes). Eight `ci.sh`
+  entries pin what holds today: the channel, group, guide, recording and rule lists keep what Kodi had under those
+  faults, a proxy's 502 page on every path reports the connection lost, catch-up session creation (which had no
+  harness coverage) succeeds, fails cleanly on an HTML answer and stays bounded when never answered, and a realtime
+  socket closed after each upgrade is not retried in a loop. The checks that fail today (ids read as 0, the timer
+  helpers' full timeouts, an empty guide replacing a full one, repeated recordings fetches, the null `user_level`
+  warning) are filed in `docs/OPEN_ITEMS.md` with their commands and go into `ci.sh` with their fixes.
+- A scenario no longer passes without its fault. The fake answers 400 for a knob it never reads, and `run.sh` and the
+  drivers' knob helper (`driver_common.h`) fail the run on it; `run.sh` fails when the fake never answered.
+  `epg_redirect` requires its redirect served on the fake's counters and exactly six requests for the loop. `EXPECT_STATS` lets the
+  `manifest_route=1` and `plugin_v034_errors=1` variants prove their knob was used. Before, a misspelt knob passed,
+  and 20 of the 34 knob-carrying `ci.sh` scenarios passed with their knob removed.
+- `run.sh` makes and removes the PVR driver's userdata folder, which every scenario used to leave in `/tmp`.
+- The plugin-integration fake Redis client shares one connection under a lock; a connection per thread leaked about
+  0.35 KB per file-server request, which looked like a plugin leak in a soak.
+
 ### What the C++ suite does not test
 
 `PVRDispatcharr`/`DispatcharrClient`/`WebSocketClient`'s actual PVR API
@@ -4127,6 +4146,12 @@ break it targets):
   `_merge_listed_segments()` drops a carried-over entry with live.m3u8's first sequence.
 - `_write_owner_file()` stays best effort when the rename is refused (`PermissionError`).
 
+2026-12-19, from the test-robustness sweep: an autouse fixture (`_only_our_own_processes_in_proc`) answers
+`_read_proc_pid_stat()` for this process and its own children only, so the tests that use literal pids (1111, 1234,
+4242) and stub `os.killpg` no longer read whatever real process holds that pid. A stopped one there (state `T`) made
+`_stop_ffmpeg()` send an extra `SIGCONT` and ten tests fail; they pass under a fake `/proc` that answers every unused
+pid as stopped.
+
 Left untested on purpose:
 - The body deadline's `remaining / body_min_rate_bytes_per_second` term. Only a timed slow reader shows it, which would
   be a flaky test.
@@ -4195,6 +4220,16 @@ two server-date parsers must saturate, nothing outside `TimeUtil.h` calls the C 
 counted), and CI's `unit-tests-32bit` job runs the whole C++ suite built with `-m32`. Its first run caught
 `FindEpgEntryIndexCoveringRecording()` failing an exact 80% overlap on x87 (a double ratio against 0.8); the check is integer
 arithmetic now (`tests/test_epg_program_match.cpp` already pinned 79%, 80% and 100%).
+
+2026-12-19, from the test-robustness sweep: `tools/tests/test_locale_ctype_guard.py` forbids the locale-dependent
+character functions (`tolower`, `isalnum`, `isspace` and the rest; `isdigit` and `isxdigit` are locale-independent by
+the C standard) in `src/` outside `StringUtil.h`, with the two remaining `isspace` uses on ASCII-by-contract input
+counted. The Catch2 test of the Turkish-locale fix needs a Turkish locale, which no CI job installs, so putting
+`std::isalnum` back passed the suite; the guard fails on it. `test_timezone_table_vs_zoneinfo.py` reads each alias of
+`TimeZoneUtil.cpp` through the machine's database or, where the name is missing (Ubuntu 24.04 without
+tzdata-legacy has none of `US/*`, `Canada/*`, `GB` ...), through its tz link (the machine's `tzdata.zi`, or the pinned
+`tzdata` package in `dispatcharr-plugin/requirements-dev.txt`), with the rules still from the machine's database; an
+alias neither knows fails. It used to skip such aliases silently, and pointing `US/Pacific` at `America/Denver` passed.
 
 2026-10-19: `tools/tests/test_scrub_zip_paths.py`'s `test_a_string_ending_at_the_prefix_keeps_nothing_of_it` pins that a
 binary string ending at the prefix (`/home/<user>` with nothing after it, or no `/` after it) keeps nothing of the

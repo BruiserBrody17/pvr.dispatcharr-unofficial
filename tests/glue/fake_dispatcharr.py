@@ -13,6 +13,7 @@ import hashlib
 import select
 import functools
 import json
+import re
 import sys
 import time
 import threading
@@ -48,6 +49,30 @@ LAST_KEEPALIVE_VIEWER = {"v": None}  # the same for the last live.m3u8 request (
 LAST_HEARTBEAT = {"params": None}  # the params of the last heartbeat, for /__lastheartbeat
 WS_PUSHED = []  # realtime messages pushed through /__ctl?ws_push= (every connected client gets all of them)
 REC_SIZE = 3 * 1024 * 1024 + 5
+
+
+def _knobs_this_file_reads():
+    """The knob names this file reads (CTL["x"], CTL.get("x"), ctl_int("x"), a /__ctl action k == "x", the
+    f_<alias> fault knobs) and a pattern for the "name_%d" families. /__ctl refuses any other name with a 400, so a
+    misspelt or retired knob fails its scenario instead of running it fault-free (a misspelt epg_redirect passed:
+    2026-12-19 test-robustness sweep, ROB-3)."""
+    with open(__file__, encoding="utf-8") as f:
+        text = f.read()
+    names = set(re.findall(r'CTL\[\s*"([a-z0-9_]+)"\s*\]', text))
+    names |= set(re.findall(r'CTL\.get\(\s*"([a-z0-9_]+)"', text))
+    names |= set(re.findall(r'ctl_int\(\s*"([a-z0-9_]+)"', text))
+    names |= set(re.findall(r'\bk == "([a-z0-9_]+)"', text))
+    for _, _, alias in FAULT_ROUTES:
+        names |= {"f_" + alias, "f_" + alias + "_n"}
+    # A knob read through "name_%d" % n (one per recording id) is a family: name_ followed by digits.
+    families = set(re.findall(r'(?:CTL\[|ctl_int\(|CTL\.get\()\s*"([a-z0-9_]+)%d"', text))
+    return names, re.compile(
+        "(?:" + "|".join(re.escape(f) for f in sorted(families)) + r")\d+\Z" if families else r"\Z."
+    )
+
+
+def is_known_knob(name):
+    return name in KNOWN_KNOBS or bool(KNOWN_KNOB_FAMILIES.match(name))
 
 
 def ctl_int(k, d=0):
@@ -187,6 +212,171 @@ def ip_count():
     if IP_FROZEN_AT["n"] is not None:
         return IP_FROZEN_AT["n"]
     return int((time.time() - T0["ip"]) * 1000 / ctl_int("ip_seg_ms", 300))
+
+
+# ---------------- Per-endpoint answer faults (the PVR data surface)
+# f_<alias>=<mode>[,<mode>...] changes the answer of one endpoint, whatever its handler would have sent; f_<alias>_n=N
+# limits it to the next N requests. The aliases are FAULT_ROUTES' third column. Modes:
+#   s<code>html   that status with a reverse proxy's HTML error page          200html  a 200 carrying an HTML page
+#   login302      a redirect to /login/, which answers 200 with an HTML page   empty200 a 200 with no body
+#   emptytv       (the guide) a well-formed <tv/> with nothing in it          channelsonly  no programmes
+#   trunc         the body cut in half (a complete HTTP answer)     drop     half the body, then the socket closed
+#   slow<ms>      the answer held that long                         hang     never answered (40 s, then closed)
+#   empty  []     null  null     object  {}     string  "x"     number  7
+#   paged         {"count", "next": null, "results": [...]}     paged_next  the same with a next page
+#   nullitems     every list item replaced by null              nullfields  every item's fields null
+#   strids        every "id" a string                           noids       every "id" removed
+#   dupids        every list item twice                         negids      every "id" negated
+#   big<N>        the list repeated N times with distinct ids   hugeids     every "id" plus 2^40
+#   strnums       every number a string
+#   status<code>  the handler's own body with another status   refuse<code>  that status and an HTML page, with
+#   the handler not run, so a write is not applied (every other mode applies the write, then spoils the answer)
+FAULT_ROUTES = (
+    ("GET", r"/api/channels/channels/$", "channels"),
+    ("GET", r"/api/channels/groups/$", "groups"),
+    ("GET", r"/output/epg$", "epg"),
+    ("GET", r"/api/channels/recordings/$", "recs"),
+    ("POST", r"/api/channels/recordings/$", "rec_create"),
+    ("GET", r"/api/channels/recordings/\d+/$", "rec_get"),
+    ("PATCH", r"/api/channels/recordings/\d+/$", "rec_patch"),
+    ("DELETE", r"/api/channels/recordings/\d+/$", "rec_delete"),
+    ("POST", r"/api/channels/recordings/\d+/stop/$", "rec_stop"),
+    ("POST", r"/api/channels/recordings/\d+/update-metadata/$", "rec_rename"),
+    ("GET", r"/api/channels/series-rules/$", "series"),
+    ("POST", r"/api/channels/series-rules/evaluate/$", "series_eval"),
+    ("POST", r"/api/channels/series-rules/$", "series_create"),
+    ("DELETE", r"/api/channels/series-rules/", "series_delete"),
+    ("GET", r"/api/channels/recurring-rules/$", "recurring"),
+    ("POST", r"/api/channels/recurring-rules/$", "recurring_create"),
+    ("GET", r"/api/channels/recurring-rules/\d+/$", "recurring_get"),
+    ("PATCH", r"/api/channels/recurring-rules/\d+/$", "recurring_patch"),
+    ("DELETE", r"/api/channels/recurring-rules/\d+/$", "recurring_delete"),
+    ("GET", r"/api/core/settings/$", "settings"),
+    ("PATCH", r"/api/core/settings/\d+/$", "settings_patch"),
+    ("GET", r"/api/core/version/$", "version"),
+    ("GET", r"/api/core/timezones/$", "timezones"),
+    ("GET", r"/api/accounts/users/me/$", "me"),
+    ("GET", r"/api/epg/epgdata/\d+/$", "epgdata"),
+    ("GET", r"/api/epg/programs/search/$", "search"),
+    ("POST", r"/api/catchup/sessions/$", "catchup"),
+    ("GET", r"/api/accounts/api-keys/$", "apikeys"),
+)
+FAULT_ROUTES = tuple((m, re.compile(rx), a) for m, rx, a in FAULT_ROUTES)
+KNOWN_KNOBS, KNOWN_KNOB_FAMILIES = _knobs_this_file_reads()
+HTML_PAGE = (
+    b"<!DOCTYPE html>\n<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1>"
+    b"</center><hr><center>nginx</center>" + b"<!-- padding -->" * 40 + b"</body></html>\n"
+)
+
+
+def fault_for(method, p):
+    """The fault modes set for this request, or []."""
+    for m, rx, alias in FAULT_ROUTES:
+        if m == method and rx.match(p):
+            modes = CTL["f_" + alias]
+            if not modes or modes == "off":  # /__ctl cannot set an empty value; "off" lifts a fault
+                return []
+            with lock:
+                if CTL["f_" + alias + "_n"] != "":
+                    left = ctl_int("f_" + alias + "_n")
+                    if left <= 0:
+                        return []
+                    CTL["f_" + alias + "_n"] = str(left - 1)
+                counts["fault " + alias] += 1
+            return modes.split(",")
+    return []
+
+
+def _walk_ids(obj, fn):
+    if isinstance(obj, dict):
+        for k in list(obj):
+            if k == "id":
+                r = fn(obj[k])
+                if r is _walk_ids:
+                    del obj[k]
+                else:
+                    obj[k] = r
+            else:
+                _walk_ids(obj[k], fn)
+    elif isinstance(obj, list):
+        for x in obj:
+            _walk_ids(x, fn)
+
+
+def _the_list(doc):
+    """The list inside an answer and a function that puts a replacement back."""
+    if isinstance(doc, list):
+        return doc, lambda new: new
+    if isinstance(doc, dict):
+        for key in ("results", "rules", "timezones"):
+            if isinstance(doc.get(key), list):
+                return doc[key], lambda new, key=key: dict(doc, **{key: new})
+    return None, None
+
+
+def fault_body(mode, body):
+    """A JSON body rewritten by one shape mode; None when the mode is not a shape mode."""
+    fixed = {"empty": b"[]", "null": b"null", "object": b"{}", "string": b'"x"', "number": b"7"}
+    if mode in fixed:
+        return fixed[mode]
+    try:
+        doc = json.loads(body)
+    except ValueError:
+        return None
+    lst, put = _the_list(doc)
+    if mode == "paged" and lst is not None:
+        return json.dumps({"count": len(lst), "next": None, "previous": None, "results": lst}).encode()
+    if mode == "paged_next" and lst is not None:
+        half = lst[: max(1, len(lst) // 2)]
+        return json.dumps(
+            {"count": len(lst), "next": "http://127.0.0.1:%d/next?page=2" % PORT, "previous": None, "results": half}
+        ).encode()
+    if mode == "nullitems" and lst is not None:
+        return json.dumps(put([None] * len(lst))).encode()
+    if mode == "nullfields":
+        if lst is not None:
+            return json.dumps(put([{k: None for k in x} if isinstance(x, dict) else x for x in lst])).encode()
+        if isinstance(doc, dict):
+            return json.dumps({k: None for k in doc}).encode()
+    if mode == "dupids" and lst is not None:
+        return json.dumps(put([x for x in lst for _ in (0, 1)])).encode()
+    if mode.startswith("big") and lst is not None:
+        out = []
+        for rep in range(int(mode[3:])):
+            for x in lst:
+                x = json.loads(json.dumps(x))
+                if rep and isinstance(x, dict):
+                    if isinstance(x.get("id"), int):
+                        x["id"] += rep * 1000
+                    for k in ("uuid", "name", "tvg_id"):
+                        if isinstance(x.get(k), str):
+                            x[k] += "-%d" % rep
+                    if isinstance(x.get("channel_number"), (int, float)):
+                        x["channel_number"] += rep * 10
+                out.append(x)
+        return json.dumps(put(out)).encode()
+    idfn = {
+        "strids": lambda v: str(v),
+        "noids": lambda v: _walk_ids,
+        "negids": lambda v: -v if isinstance(v, int) else v,
+        "hugeids": lambda v: v + (1 << 40) if isinstance(v, int) else v,
+    }.get(mode)
+    if mode == "strnums":  # every number a string, as a serializer change or a proxy rewriting the JSON would send
+
+        def conv(o):
+            if isinstance(o, bool) or o is None or isinstance(o, str):
+                return o
+            if isinstance(o, (int, float)):
+                return str(o)
+            if isinstance(o, list):
+                return [conv(x) for x in o]
+            return {k: conv(v) for k, v in o.items()}
+
+        return json.dumps(conv(doc)).encode()
+    if idfn:
+        _walk_ids(doc, idfn)
+        return json.dumps(doc).encode()
+    return None
 
 
 # ---------------- PVR model (for the PVRDispatcharr harness)
@@ -384,8 +574,12 @@ def pvr_route(h, method, p, q, body):
     if p == "/output/epg":
         LAST_EPG_QUERY["q"] = {k: v[0] for k, v in q.items()}
         if CTL["epg_redirect"] == "loop":  # a proxy that redirects the guide to itself, forever
+            with lock:
+                counts["epg redirect loop"] += 1
             return h.send(302, b"", extra={"Location": "/output/epg"})
         if CTL["epg_redirect"] == "ftp":  # a redirect to another scheme; the trap counts any connection it gets
+            with lock:
+                counts["epg redirect ftp"] += 1
             return h.send(302, b"", extra={"Location": "ftp://127.0.0.1:%d/epg.xml" % FTP_TRAP["port"]})
         if CTL["epg_slow_ms"]:
             time.sleep(ctl_int("epg_slow_ms") / 1000.0)
@@ -618,6 +812,17 @@ def pvr_route(h, method, p, q, body):
             return h.J(200, r)
     if p.startswith("/api/channels/logos/"):
         return h.send(200, b"PNG", "image/png")
+    if p == "/api/catchup/sessions/" and method == "POST":
+        # Dispatcharr's CatchupSessionCreateView: 201 with a relative playback_url.
+        return h.J(
+            201,
+            {
+                "session_id": "s1",
+                "playback_url": "/proxy/catchup/s1/index.m3u8",
+                "channel_uuid": body.get("channel_uuid"),
+                "expires_at": iso(time.time() + 3600),
+            },
+        )
     return None
 
 
@@ -628,6 +833,44 @@ class H(BaseHTTPRequestHandler):
         pass
 
     def send(self, code, body=b"", ctype="application/json", extra=None, head=False):
+        drop = False
+        for mode in getattr(self, "fault", None) or []:
+            m = re.match(r"s(\d+)html$", mode)
+            if m or mode == "200html":
+                code, body, ctype = int(m.group(1)) if m else 200, HTML_PAGE, "text/html"
+            elif mode == "login302":
+                code, body, ctype = 302, b"", "text/html"
+                extra = dict(extra or {}, Location="/login/?next=" + urllib.parse.quote(self.path))
+            elif mode == "empty200":
+                code, body = 200, b""
+            elif mode == "emptytv":  # a well-formed guide with nothing in it, as while the server rebuilds its own
+                code, body = 200, b'<?xml version="1.0" encoding="UTF-8"?><tv></tv>'
+            elif mode == "channelsonly":  # the guide's channels with every programme gone
+                body = re.sub(rb"<programme .*?</programme>", b"", body, flags=re.S)
+            elif mode.startswith("status"):
+                code = int(mode[6:])
+            elif mode == "trunc":
+                body = body[: len(body) // 2]
+            elif mode == "drop":
+                drop = True
+            elif mode.startswith("slow") or mode == "hang":
+                pass  # held in handle_any(), before the handler takes any lock
+            else:
+                changed = fault_body(mode, body)
+                if changed is not None:
+                    body = changed
+        self.fault = None
+        if drop:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body[: len(body) // 2])
+            self.wfile.flush()
+            self.close_connection = True
+            with contextlib.suppress(OSError):
+                self.connection.shutdown(socket.SHUT_RDWR)
+            return True
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -674,6 +917,8 @@ class H(BaseHTTPRequestHandler):
         """A plugin action's own {"status": "error"} result. plugin_v034_errors=1 sends it the way Dispatcharr 0.34.0
         does (apps/plugins/tasks.py's PluginActionResultError): HTTP 500, "success": false, the result alongside."""
         if CTL["plugin_v034_errors"] == "1":
+            with lock:
+                counts["plugin error as 0.34"] += 1
             return self.J(500, {"success": False, "error": result.get("message", ""), "result": result})
         return self.J(200, {"success": True, "result": result})
 
@@ -699,9 +944,17 @@ class H(BaseHTTPRequestHandler):
     def websocket(self):
         """Dispatcharr's realtime socket: a connection_established message, then whatever /__ctl?ws_push= queues, as
         text frames, until the client goes away (or ~2 minutes pass). Control frames from the client are not read."""
+        # ws_mode: s<code> an HTML error page for the upgrade (a proxy with no WebSocket pass-through), badaccept a 101
+        # whose Sec-WebSocket-Accept is wrong, close a 101 and then the socket closed, garbage a 101 and 4 KiB that is
+        # no frame, bigframe a text frame that claims 2^40 bytes, binary/ping_flood/empty_text frames of that kind.
+        mode = CTL["ws_mode"]
+        if re.match(r"s\d+$", mode):
+            return self.send(int(mode[1:]), HTML_PAGE, "text/html")
         accept = base64.b64encode(
             hashlib.sha1((self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
         ).decode()
+        if mode == "badaccept":
+            accept = base64.b64encode(b"x" * 20).decode()
         self.send_response(101)
         self.send_header("Upgrade", "websocket")
         self.send_header("Connection", "Upgrade")
@@ -716,6 +969,27 @@ class H(BaseHTTPRequestHandler):
             return head + data
 
         try:
+            if mode == "close":
+                return True
+            if mode in ("garbage", "bigframe", "binary", "ping_flood", "empty_text"):
+                if mode == "garbage":
+                    self.wfile.write(b"\xff" * 4096)
+                elif mode == "bigframe":
+                    self.wfile.write(bytes([0x81, 127]) + struct.pack(">Q", 1 << 40) + b"{" * 65536)
+                elif mode == "binary":
+                    self.wfile.write(bytes([0x82, 4]) + b"\x00\x01\x02\x03")
+                elif mode == "empty_text":
+                    self.wfile.write(bytes([0x81, 0]) * 2000)
+                self.wfile.flush()
+                end = time.time() + 30
+                while time.time() < end:
+                    if mode == "ping_flood":
+                        self.wfile.write(bytes([0x89, 0]) * 200)
+                        self.wfile.flush()
+                    readable, _, _ = select.select([self.connection], [], [], 0.05)
+                    if readable and not self.connection.recv(4096, socket.MSG_PEEK):
+                        break
+                return True
             self.wfile.write(frame(json.dumps({"type": "connection_established", "data": {"success": True}})))
             self.wfile.flush()
             deadline = time.time() + 120
@@ -751,6 +1025,21 @@ class H(BaseHTTPRequestHandler):
             key = method + " /hls/seg"
         with lock:
             counts[key] += 1
+        self.fault = fault_for(method, p)
+        for mode in self.fault:
+            if mode.startswith("slow"):
+                time.sleep(int(mode[4:]) / 1000.0)
+            elif mode.startswith("refuse"):  # that status with an HTML page, the handler never run (nothing applied)
+                self.fault = None
+                return self.send(int(mode[6:]), HTML_PAGE, "text/html")
+            elif mode == "hang":  # accepted, never answered
+                time.sleep(40)
+                self.close_connection = True
+                with contextlib.suppress(OSError):
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                return None
+        if p == "/login/":
+            return self.send(200, HTML_PAGE, "text/html")
         if p == "/ws/" and self.headers.get("Upgrade", "").lower() == "websocket":
             return self.websocket()
         if p == "/__stats":
@@ -770,6 +1059,9 @@ class H(BaseHTTPRequestHandler):
         if p == "/__lastheartbeat":
             return self.J(200, LAST_HEARTBEAT["params"])
         if p == "/__ctl":
+            unknown = sorted(k for k in q if not is_known_knob(k))
+            if unknown:
+                return self.J(400, {"error": "unknown knob(s): " + ", ".join(unknown)})
             for k, v in q.items():
                 CTL[k] = v[0]
                 if k == "live_freeze":
@@ -918,6 +1210,10 @@ class H(BaseHTTPRequestHandler):
             with contextlib.suppress(OSError):
                 self.connection.shutdown(socket.SHUT_RDWR)
             return
+        # proxy_page=<code>: a reverse proxy whose upstream Dispatcharr is down: every path answers that status with the
+        # proxy's HTML error page (200 for a captive portal or a login page served to everything).
+        if ctl_int("proxy_page"):
+            return self.send(ctl_int("proxy_page"), HTML_PAGE, "text/html")
         if ctl_int("api_delay_ms") and not p.startswith("/tsbuf/"):
             time.sleep(ctl_int("api_delay_ms") / 1000.0)
         if CTL["api_hang"] == "1" and not p.startswith("/tsbuf/"):
