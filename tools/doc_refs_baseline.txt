@@ -137,7 +137,9 @@ docs/OPEN_ITEMS.md|function|Destroy
 docs/OPEN_ITEMS.md|function|GetClient
 docs/OPEN_ITEMS.md|function|GetContentRanges
 docs/OPEN_ITEMS.md|function|GetWindow
+docs/OPEN_ITEMS.md|function|NormalizeHostSetting
 docs/OPEN_ITEMS.md|function|OnPreInstall
+docs/OPEN_ITEMS.md|function|QueueDelete
 docs/OPEN_ITEMS.md|function|UpdateEPG
 docs/OPEN_ITEMS.md|function|WaitForUpdateFinish
 docs/OPEN_ITEMS.md|function|_dvr_capture_url
@@ -153,6 +155,8 @@ docs/OPEN_ITEMS.md|function|remove_child
 docs/OPEN_ITEMS.md|function|resolve_safe_local_data_path
 docs/OPEN_ITEMS.md|function|scan_member
 docs/OPEN_ITEMS.md|setting|dvr_settings
+docs/OPEN_ITEMS.md|setting|new_client_behind_seconds
+docs/OPEN_ITEMS.md|setting|prepare_first_join_chunk
 docs/PVR_HTS_COMPARISON.md|function|SendSubscribe
 docs/PVR_HTS_COMPARISON.md|function|SwitchToChannel
 docs/PVR_HTS_COMPARISON.md|function|profile_chain_work
