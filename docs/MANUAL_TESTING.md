@@ -261,8 +261,7 @@ disk during a recording (both need the real conditions).
 - Several recorded streams in one Kodi 22 (`Piers` branch only; Kodi 21 keeps one). Kodi opens a second recorded
   stream before it closes the first. With debug logging on, start a recording, then start another within a second
   or two (JSON-RPC `Player.Open` twice in a loop does it): pass is the second plays while the first tears down,
-  `kodi.log` shows `OpenRecordedStream: ... streamId=` with different ids and `openStreams=` going 1, 2, 1, and
-  nothing logs an unknown id. Repeat with a completed and an in-progress recording. Stop playback:
+  `kodi.log` shows `OpenRecordedStream: ... streamId=` with different ids and `openStreams=` going 1, 2, 1. Repeat with a completed and an in-progress recording. Stop playback:
   `CloseRecordedStream: ... openStreams=0`. The same recording twice cannot be had this way (checked live
   2026-10-17): Kodi 22 does not reopen the item already playing (`Player.Open` of it leaves the one stream playing
   on), and its stream-details probe skips a recording it still counts as in progress. The case Kodi 22 does produce

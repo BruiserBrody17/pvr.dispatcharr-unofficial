@@ -1733,6 +1733,14 @@ def test_stream_attribution_headers_no_params_returns_none():
     assert timeshift_buffer_plugin._stream_attribution_headers({}, logger) is None
 
 
+@pytest.mark.parametrize("key", ["username", "client_ip"])
+@pytest.mark.parametrize("value", [5, ["192.168.1.42"], {"a": 1}, True])
+def test_stream_attribution_headers_a_value_that_is_not_a_string_is_absent(key, value):
+    """The addon always sends strings, but another caller's number, list or object raised AttributeError on .strip()
+    before the best-effort blocks, failing start_buffer instead of streaming anonymously (the fuzz sweep's FUZ-3)."""
+    assert timeshift_buffer_plugin._stream_attribution_headers({key: value}, _FakeLogger()) is None
+
+
 def test_stream_attribution_headers_valid_client_ip():
     logger = _FakeLogger()
     result = timeshift_buffer_plugin._stream_attribution_headers({"client_ip": "192.168.1.42"}, logger)
@@ -1920,6 +1928,12 @@ def test_is_stale_access_token_false_when_nothing_usable_was_supplied(supplied):
 @pytest.mark.parametrize("state", [{}, {"access_token": ""}, {"access_token": None}])
 def test_is_stale_access_token_false_when_the_state_predates_access_tokens(state):
     assert not timeshift_buffer_plugin._is_stale_access_token(state, "whatever")
+
+
+def test_is_stale_access_token_treats_an_unencodable_token_as_a_mismatch():
+    """A lone surrogate is valid in a JSON body but cannot be encoded: it raised UnicodeEncodeError out of heartbeat,
+    get_live_manifest and stop_buffer (the fuzz sweep's FUZ-1). It cannot be this buffer's token."""
+    assert timeshift_buffer_plugin._is_stale_access_token({"access_token": "tok"}, "\ud800")
 
 
 def test_apply_heartbeat_sets_last_heartbeat():
@@ -3191,6 +3205,19 @@ def test_get_live_manifest_basic(tmp_path):
         {"filename": "seg0.ts", "sequence": 5, "byte_size": 100, "duration_ms": 2000},
         {"filename": "seg1.ts", "sequence": 6, "byte_size": 200, "duration_ms": 2500},
     ]
+
+
+def test_get_live_manifest_skips_a_listed_name_with_a_nul(tmp_path):
+    """Path.stat() raises ValueError, not OSError, for a name with a NUL in a damaged playlist (the fuzz sweep's FUZ-5):
+    the one entry is dropped, as a segment deleted under the listing is, not the whole manifest."""
+    channel_dir = tmp_path / _UUID
+    _write_playlist(channel_dir, media_sequence=0, segments=[("seg0.ts", b"a" * 100, "2.0")])
+    with (channel_dir / "live.m3u8").open("a") as playlist:
+        playlist.write("#EXTINF:2.0,\nseg\x001.ts\n")
+
+    manifest = timeshift_buffer_plugin._get_live_manifest(_make_state(tmp_path), _FakeLogger())
+
+    assert [segment["filename"] for segment in manifest["segments"]] == ["seg0.ts"]
 
 
 def test_get_live_manifest_malformed_duration_defaults_to_zero(tmp_path):
@@ -4901,6 +4928,23 @@ def test_iter_buffer_states_skips_a_channel_that_is_not_a_string(monkeypatch):
     assert logged == ["k1", "k2"]
 
 
+def test_iter_buffer_states_skips_a_deeply_nested_value(monkeypatch):
+    """A value json.loads() cannot parse without RecursionError must cost only itself (the fuzz sweep's FUZ-5)."""
+    values = {"k1": "[" * 100_000, "k2": json.dumps({"channel_uuid": _UUID})}
+
+    class _Client:
+        def get(self, key):
+            return values[key]
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: _Client())
+    monkeypatch.setattr(timeshift_buffer_plugin, "_list_buffer_keys", lambda: list(values))
+    logged = []
+    monkeypatch.setattr(timeshift_buffer_plugin, "_log_unreadable_state_once", logged.append)
+
+    assert [state["channel_uuid"] for state in timeshift_buffer_plugin._iter_buffer_states()] == [_UUID]
+    assert logged == ["k1"]
+
+
 def test_iter_buffer_states_skips_a_key_that_vanished_between_listing_and_read(monkeypatch):
     """A buffer torn down between the key listing and its read: get() answers None, which json.loads() raises TypeError
     on, not the ValueError caught for an unreadable state."""
@@ -5349,6 +5393,22 @@ def test_run_adopts_the_stop_token_before_ensuring_its_threads(monkeypatch):
     _run_lifecycle_only(monkeypatch, client, order)
 
     assert order == [("http", "disable:new"), ("reaper", "disable:new")]
+
+
+@pytest.mark.parametrize("params", [[1], "x", 5])
+def test_run_treats_params_that_are_not_a_dict_as_empty(monkeypatch, params):
+    """Dispatcharr passes any truthy params through unchanged (`params or {}`): a list, string or number raised
+    AttributeError at the first params.get() (the fuzz sweep's FUZ-2). Now it is an ordinary missing-channel error."""
+    monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: _FakeReaperRedisClient())
+    monkeypatch.setattr(timeshift_buffer_plugin, "_stop_orphaned_threads", lambda logger: None)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_ensure_http_server_running", lambda *a, **k: None)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_ensure_reaper_running", lambda *a, **k: None)
+    monkeypatch.setattr(timeshift_buffer_plugin.Path, "mkdir", lambda *a, **k: None)
+
+    result = timeshift_buffer_plugin.Plugin().run("heartbeat", params, {"settings": {}, "logger": _FakeLogger()})
+
+    assert result["status"] == "error"
+    assert "channel_uuid is required" in result["message"]
 
 
 def test_an_action_racing_the_teardown_still_stops_once_stop_returns(monkeypatch):
@@ -7243,6 +7303,21 @@ def test_read_owner_file_ignores_anything_unusable(tmp_path, content):
 
 
 def test_read_owner_file_is_none_when_absent(tmp_path):
+    assert timeshift_buffer_plugin._read_owner_file(tmp_path) is None
+
+
+def test_read_owner_file_an_integer_start_too_large_for_a_float_is_unknown(tmp_path):
+    """float() of a 400-digit integer raises OverflowError, which escaped the damage-tolerant reader (the fuzz sweep's
+    FUZ-5)."""
+    (tmp_path / timeshift_buffer_plugin._OWNER_FILE_NAME).write_text('{"pid": 4242, "started_at": 1' + "0" * 400 + "}")
+    owner = timeshift_buffer_plugin._read_owner_file(tmp_path)
+    assert owner == {"pid": 4242, "pid_start_ticks": None, "started_at": None}
+
+
+def test_read_owner_file_deeply_nested_json_is_unusable(tmp_path):
+    """json.loads raises RecursionError, not ValueError, on deep nesting: a damaged owner file must not fail every
+    start of the channel (the fuzz sweep's FUZ-5, found again by the pre-merge review)."""
+    (tmp_path / timeshift_buffer_plugin._OWNER_FILE_NAME).write_text("[" * 100000)
     assert timeshift_buffer_plugin._read_owner_file(tmp_path) is None
 
 
@@ -10707,6 +10782,23 @@ def test_numbered_by_filename_leaves_a_list_of_other_names_as_listed():
     assert timeshift_buffer_plugin._numbered_by_filename(entries) == entries
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("seg_" + "9" * 5000 + ".ts", id="5000-digits"),
+        pytest.param("seg_" + "1" * 19 + ".ts", id="19-digits"),
+        pytest.param("seg_\u0661\u0662.ts", id="non-ascii-digits"),
+    ],
+)
+def test_a_segment_name_ffmpeg_never_writes_is_not_numbered(name):
+    """int() of 4,300+ digits raises ValueError, and \\d matched non-ASCII digits: such a name in a damaged playlist
+    raised out of the manifest and the sweep (the fuzz sweep's FUZ-5). It is not one of this plugin's names."""
+    entries = [(7, "seg_00007.ts", 2000), (8, name, 2000)]
+
+    assert timeshift_buffer_plugin._numbered_by_filename(entries) == entries
+    assert timeshift_buffer_plugin._stray_segment_names([name], 27, 3) == []
+
+
 def test_a_second_restart_carries_both_earlier_runs_over(tmp_path):
     _write_numbered_playlist(tmp_path, [0, 1, 2])
     assert timeshift_buffer_plugin._carry_playlist_over(tmp_path, 6) == 3
@@ -10740,6 +10832,11 @@ def test_a_second_restart_carries_both_earlier_runs_over(tmp_path):
 )  # fmt: skip
 def test_parse_earlier_segments(text, expected):
     assert timeshift_buffer_plugin._parse_earlier_segments(text) == expected
+
+
+def test_parse_earlier_segments_deep_nesting_costs_only_the_file():
+    """json.loads() of 100,000 nested brackets raises RecursionError, not ValueError (the fuzz sweep's FUZ-5)."""
+    assert timeshift_buffer_plugin._parse_earlier_segments("[" * 100_000) == []
 
 
 def test_merge_listed_segments_drops_a_carried_over_entry_live_m3u8_already_lists():

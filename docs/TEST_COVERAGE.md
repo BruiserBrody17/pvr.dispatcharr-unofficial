@@ -661,6 +661,11 @@ that only failed; confirmed live, `supportstimers: false`).
 
 2026-11-02: `DvrAccessFromAnsweredUserJson()` (`tests/test_dvr_access.cpp`): an answer from `/api/accounts/users/me/` with no usable `user_level` (missing, not a number, not an object) settles the level as "manage" with `levelKnown` false, and one with a level gives that level. The wiring (`GetCurrentUserDvrAccess()` succeeding on such an answer, so the held `CONNECTED` goes out) is a `connection_state` run with `CTL="me_no_level=1"`, expecting `connected`; on the code before the fix it reported nothing in 4 s. In CI (`docs/CLOSED_ITEMS.md`, "CONNECTED is held back with no limit while the DVR access level is unknown").
 
+2026-12-19: `ParseAdminFromUserJson()` (`tests/test_dvr_access.cpp`): the admin check reads a numeric `user_level` only,
+and a `null`, a string, a list or no level leaves the flag alone and reports failure, which used to read as level 0 and
+warn a Server-side user the account "isn't an admin" (`CLOSED_ITEMS.md`, "A `user_level` that is not a number read as
+level 0..."). The fault behind it was reproduced in the glue harness (`f_me=nullfields`).
+
 ### `EdlDecision`
 
 `EdlDecision` (2026-10-10) is `ShouldAskPluginForEdl()` and `WithoutBreaksCoveringRecording()`, with `ParseComskipInfo()`
@@ -1118,8 +1123,11 @@ so a playlist that names an address of the server's own ends up at the configure
 ### `ManagedRecurringRule`
 
 `ManagedRecurringRule` (added 2026-10-02, fixing two real bugs -- see `docs/OPEN_ITEMS.md` and `docs/RECURRING_RULES.md`): which recurring rules the addon owns and may renew. Ownership is a `[Kodi]` tag at the end of the rule's stored name (`IsManagedRuleName()`/`AddManagedRuleMarker()`/`StripManagedRuleMarker()`; a rule has no free-form field), Kodi is shown the name without it,
-`ParseRecordingFields()` strips it from the titles of the occurrences a rule generates, and `ShouldRenewRecurringRule()` renews only an owned rule -- reviving an owned, enabled one that has run past its end date, which used to stay dead because the addon could not tell it from a user's finished rule. `EvaluateInitialAdoption()`/`RecurringRuleAdoptionState` do the one-time tagging of rules that predate this (state persisted in
-`recurring_rule_adoption.json`, resumable across restarts, skipping a rule with a recording starting), and `HasActiveOrImminentOccurrence()` is the occurrence-safety check shared with renewal. Confirmed live against the real instance, including a rename through Kodi's edit dialog keeping the tag, and (2026-10-03) creation from Kodi's Add timer dialog: a rule typed in the dialog was stored at exactly the typed times with the tag, every day and a 30-day window, and Kodi listed it with its 31 occurrences (see `docs/CLOSED_ITEMS.md`'s "Unchanged recurring-rule times were re-sent on every edit for a rule near UTC midnight").
+`ParseRecordingFields()` strips it from the titles of the occurrences a rule generates, and `ShouldRenewRecurringRule()` renews only an owned rule -- reviving an owned, enabled one that has run past its end date, which used to stay dead because the addon could not tell it from a user's finished rule. `EvaluateInitialAdoption()`/`RecurringRuleAdoptionState` did the one-time tagging of rules that predate this (state persisted in
+`recurring_rule_adoption.json`, resumable across restarts, skipping a rule with a recording starting; since 2026-12-19 no
+new tagging starts, and a missing state file is done at once, the case its test pins, while a state file with rules
+pending is still finished: `docs/CLOSED_ITEMS.md`, "A fresh install took over recurring rules made in Dispatcharr's web
+UI"), and `HasActiveOrImminentOccurrence()` is the occurrence-safety check shared with renewal. Confirmed live against the real instance, including a rename through Kodi's edit dialog keeping the tag, and (2026-10-03) creation from Kodi's Add timer dialog: a rule typed in the dialog was stored at exactly the typed times with the tag, every day and a 30-day window, and Kodi listed it with its 31 occurrences (see `docs/CLOSED_ITEMS.md`'s "Unchanged recurring-rule times were re-sent on every edit for a rule near UTC midnight").
 
 2026-11-12: `HasActiveOrImminentOccurrence()` compares `startTime - now` in 64 bits. An upcoming occurrence whose start
 parsed to `kEarliestRepresentableTime` overflowed a 32-bit `time_t` there and stopped holding a rule PATCH back
@@ -2907,6 +2915,11 @@ last digit).
 From the 2026-12-18 test-effectiveness sweep: `ParseXmlTvTime()` refuses a 13-digit time (`tests/test_xmltv_parser.cpp`): with the length
 check at 13 it fails. Checked by mutation.
 
+2026-12-19: `NormalizeXmlTvDateToW3C()` takes the date from 8 to 14 digits (a prefix of `YYYYMMDDhhmmss`), alone or with
+a space and an offset, and leaves 15 digits, digits run into a letter and `YYYYMM` with an offset alone. Before, 14
+digits passed through and Kodi read the month from the wrong characters (`CLOSED_ITEMS.md`, "A 14-digit XMLTV `<date>`
+reached Kodi unchanged...").
+
 ### Glue and threading notes (not unit-tested)
 
 `EnsureEpgLoaded()` defers when the forced channel refresh it follows did not happen (not unit-tested -- member state --
@@ -3463,6 +3476,11 @@ scrub's walk:
 
 Left as equivalent: dropping `_remove_orphaned_sidecars_in()`'s `S_ISREG` check. The listing reports only regular
 files and links to them, so the check matters only in a race between the listing and the removal.
+
+2026-12-19, still the unreleased 0.2.6, from the eight-part sweep's fuzzing (`CLOSED_ITEMS.md`, "The plugins raised on
+malformed action parameters..."): `get_edl` with `params` that is not an object (a list, a string, a number) answers
+"recording_id is required", and a `recording_id` of infinity answers "Invalid recording_id" (the fake model's `int()`
+raises `OverflowError` as Django's integer key does). Both failed with a traceback before.
 
 ### `timeshift_buffer`
 
@@ -4235,6 +4253,14 @@ Left untested on purpose:
   be a flaky test.
 - The `%zone` strip in `_client_key()`. Python 3.9 and later parse a scoped IPv6 address and drop the scope from the
   /64, so the case in `test_the_per_client_key_groups_an_ipv6_host_by_its_64` passes either way.
+
+2026-12-19, still the unreleased 0.8.22, from the eight-part sweep's fuzzing (`CLOSED_ITEMS.md`, "The plugins raised on
+malformed action parameters..."), each test failing without its fix: an unencodable `access_token` is a mismatch, not a
+`UnicodeEncodeError`; `run()` treats `params` that is not an object as empty; a `username` or `client_ip` that is not a
+string is absent, not an `AttributeError` before the best-effort block; and the damage-tolerant readers keep their
+promise on deeply nested JSON (`_iter_buffer_states()`, `_parse_earlier_segments()`), an integer `started_at` too large
+for a float (`_read_owner_file()`), a segment name with thousands of digits, 19 digits or non-ASCII digits
+(`_numbered_by_filename()`, `_stray_segment_names()`) and a playlist name with a NUL (`_get_live_manifest()`).
 
 ## Tools
 

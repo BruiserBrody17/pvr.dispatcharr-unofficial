@@ -2038,15 +2038,8 @@ void PVRDispatcharr::AdoptExistingRecurringRulesOnce(std::vector<RecurringRule>&
 
   if (!m_recurringAdoption.known)
   {
-    m_recurringAdoption = dispatcharr::EvaluateInitialAdoption(rules, now);
+    m_recurringAdoption = dispatcharr::EvaluateInitialAdoption();
     SaveRecurringAdoptionState();
-    if (!m_recurringAdoption.done)
-    {
-      kodi::Log(ADDON_LOG_INFO,
-                "pvr.dispatcharr-unofficial: marking %zu existing recurring rule(s) as managed by this addon (they "
-                "get a \"[Kodi]\" tag and are renewed automatically from now on)",
-                m_recurringAdoption.pending.size());
-    }
   }
   if (m_recurringAdoption.done)
     return;

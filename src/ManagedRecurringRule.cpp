@@ -111,24 +111,11 @@ bool ParseAdoptionState(const std::string& text, RecurringRuleAdoptionState& out
   return true;
 }
 
-RecurringRuleAdoptionState EvaluateInitialAdoption(const std::vector<RecurringRule>& rules, time_t now)
+RecurringRuleAdoptionState EvaluateInitialAdoption()
 {
   RecurringRuleAdoptionState state;
   state.known = true;
-  const bool anyTagged =
-      std::any_of(rules.begin(), rules.end(), [](const RecurringRule& r) { return IsManagedRuleName(r.name); });
-  if (rules.empty() || anyTagged)
-  {
-    state.done = true;
-    return state;
-  }
-  for (const auto& rule : rules)
-  {
-    if (rule.endDate > 0 && rule.endDate <= now)
-      continue; // already ran its course
-    state.pending.push_back(rule.id);
-  }
-  state.done = state.pending.empty();
+  state.done = true;
   return state;
 }
 

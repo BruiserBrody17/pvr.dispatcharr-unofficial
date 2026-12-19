@@ -494,12 +494,26 @@ TEST_CASE("NormalizeXmlTvDateToW3C leaves an already-hyphenated value unchanged"
   CHECK(NormalizeXmlTvDateToW3C("2025-12") == "2025-12");
 }
 
+TEST_CASE("NormalizeXmlTvDateToW3C takes the date from a longer YYYYMMDDhhmmss prefix", "[XmlTvParser]")
+{
+  // Dispatcharr's export after 0.34.1 writes a stored "2024-01-05 06:00:00" as 14 digits; passed through unchanged,
+  // Kodi read month 10, day 06 from it.
+  CHECK(NormalizeXmlTvDateToW3C("20240105060000") == "2024-01-05");
+  CHECK(NormalizeXmlTvDateToW3C("20240105060000 +0000") == "2024-01-05");
+  CHECK(NormalizeXmlTvDateToW3C("202401050600") == "2024-01-05");
+  CHECK(NormalizeXmlTvDateToW3C("2024010506") == "2024-01-05");
+  CHECK(NormalizeXmlTvDateToW3C("20251225 +0100") == "2025-12-25");
+}
+
 TEST_CASE("NormalizeXmlTvDateToW3C leaves a malformed value unchanged rather than guessing", "[XmlTvParser]")
 {
   CHECK(NormalizeXmlTvDateToW3C("") == "");
   CHECK(NormalizeXmlTvDateToW3C("abc") == "abc");
-  CHECK(NormalizeXmlTvDateToW3C("2025122") == "2025122");   // 7 digits: no recognized form
-  CHECK(NormalizeXmlTvDateToW3C("2025122X") == "2025122X"); // 8 chars but not all-digit
+  CHECK(NormalizeXmlTvDateToW3C("2025122") == "2025122");                 // 7 digits: no recognized form
+  CHECK(NormalizeXmlTvDateToW3C("2025122X") == "2025122X");               // 8 chars but not all-digit
+  CHECK(NormalizeXmlTvDateToW3C("20240105X") == "20240105X");             // digits run into a letter
+  CHECK(NormalizeXmlTvDateToW3C("202401050600001") == "202401050600001"); // 15 digits: longer than the form
+  CHECK(NormalizeXmlTvDateToW3C("202512 +0000") == "202512 +0000");       // YYYYMM only on its own
 }
 
 // ---------------------------------------------------------------------

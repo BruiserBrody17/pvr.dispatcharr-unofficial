@@ -28,6 +28,9 @@ in the main repo.
 
 Nothing to set in the plugin or in Kodi: recordings made from then on show the markers on Kodi's seekbar.
 
+To update, upload the new zip the same way and answer **replace** when Dispatcharr says the plugin is already
+installed. Don't delete the old one first: deleting a plugin discards its settings.
+
 ## Actions
 
 | Action | What it does | Destructive? |

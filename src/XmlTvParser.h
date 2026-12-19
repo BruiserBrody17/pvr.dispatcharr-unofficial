@@ -128,9 +128,10 @@ private:
 // unchanged -- the former already round-trips correctly through
 // SetFromW3CDate() as-is (year known, month/day intentionally default to
 // January 1st), matching EpgEntry::firstAired's own documented "YYYY-MM-DD
-// or just YYYY" contract. Only a plain 6-digit ("YYYYMM") or 8-digit
-// ("YYYYMMDD") all-digit value gets hyphens inserted; anything else
-// (malformed, or an XMLTV form this addon has no real coverage for) is
+// or just YYYY" contract. A plain 6-digit ("YYYYMM") value becomes
+// "YYYY-MM"; 8 to 14 digits (a prefix of "YYYYMMDDhhmmss"), alone or
+// followed by a space and an offset, become "YYYY-MM-DD" from the first 8.
+// Anything else (malformed, 7 digits, digits run into other characters) is
 // returned unchanged rather than guessed at.
 std::string NormalizeXmlTvDateToW3C(const std::string& dateStr);
 

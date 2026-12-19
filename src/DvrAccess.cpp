@@ -20,6 +20,14 @@ DvrAccess ComputeDvrAccess(int userLevel, const std::string& customDvrAccess)
   return DvrAccess::kView;
 }
 
+bool ParseAdminFromUserJson(const nlohmann::json& user, bool& isAdminOut)
+{
+  if (!user.is_object() || !user.contains("user_level") || !user["user_level"].is_number())
+    return false;
+  isAdminOut = FieldOr(user, "user_level", 0) >= 10;
+  return true;
+}
+
 bool ParseDvrAccessFromUserJson(const nlohmann::json& user, DvrAccess& out)
 {
   if (!user.is_object() || !user.contains("user_level") || !user["user_level"].is_number())

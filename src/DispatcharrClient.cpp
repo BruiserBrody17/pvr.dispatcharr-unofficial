@@ -2587,13 +2587,11 @@ bool DispatcharrClient::IsCurrentUserAdmin(bool& isAdminOut, std::string& error)
   const auto answer = GetReusableAnswer(kCurrentUserPath, m_currentUserAnswer, error);
   if (!answer)
     return false;
-  const json& response = answer->value;
-  if (!response.contains("user_level"))
+  if (!dispatcharr::ParseAdminFromUserJson(answer->value, isAdminOut))
   {
-    error = "user/me response has no user_level value";
+    error = "user/me response has no numeric user_level value";
     return false;
   }
-  isAdminOut = FieldOr(response, "user_level", 0) >= 10;
   return true;
 }
 

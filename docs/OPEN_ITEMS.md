@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**103 open, 528 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**103 open, 534 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -44,7 +44,7 @@ confirmed. The open ones came from:
   troubleshooting guide, setting text against behaviour, resource buildup over long uptime, test-suite robustness and
   a fuzz run): three to check live, nine fixes known (wrong ids, waits, an empty guide, retries, time zone and host
   settings, logging), two design decisions, five on Dispatcharr's next release and a CI fuzz smoke test. Nothing grew
-  without bound and the fuzz run found no C++ defect. Its test gaps and its small fixes are on two separate branches;
+  without bound and the fuzz run found no C++ defect. Its test gaps and its small fixes were fixed the same day;
   four open entries gained new facts.
 
 Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
@@ -61,7 +61,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 15 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 469 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 475 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -153,7 +153,7 @@ request setup and `WebSocketClient`). Off-mode live TV (`BuildLiveStreamUrl()`, 
 `xbmc/filesystem/CurlFile.cpp`; Kodi 21 the same). So with HTTPS and a self-signed certificate the channels, guide and
 recordings list load and Server-side timeshift plays, but Off-mode live TV and catch-up fail and logos are missing. From
 reading Kodi's source; Local mode and the experimental catch-up option (inputstream.ffmpegdirect opens the URL) not
-checked. The help text (strings.po #30012) and TROUBLESHOOTING are corrected separately to say what the setting covers. Fix: when
+checked. The help text (strings.po #30012) and TROUBLESHOOTING now say what the setting covers. Fix: when
 verification is off, add `verifypeer=false` to the `|` options of every URL given to Kodi (a pure helper beside the
 stream property builders, unit-tested), then check each path live against a self-signed server. Behaviour change.
 
@@ -892,7 +892,7 @@ times `-j` small.
 **Opened 2026-12-19, from the 2026-12-19 eight-part sweep (fuzz refresh); LOW; test infrastructure.** The sweep's own
 seeded mutation fuzzers (no libFuzzer or AFL in the build container) ran 14.1 million inputs over 26 C++ parser targets
 under ASan and UBSan with no finding, plus 810,000 plugin inputs and 350,000 file-server requests (its plugin findings
-are fixed separately). The drivers are kept by the maintainer outside the repo. A CI smoke run would catch a regression
+were fixed the same day). The drivers are kept by the maintainer outside the repo. A CI smoke run would catch a regression
 in a parser that the example-based tests miss: the C++ driver at about 2,000 inputs per target with a fixed seed, the
 WebSocket client against fuzzed handshakes, about 3,000 file-server requests, and the plugins' pure helpers. The
 state-shape plugin targets belong in it only once their readers' widened exception handling has landed.
@@ -1074,30 +1074,32 @@ Changes a shipped file, so the addon's version moves: batch it with another addo
 
 #### docs/TROUBLESHOOTING.md has no entries for the first-run failures, and its order doesn't follow setup
 
-**Opened 2026-12-18, from the 2026-12-18 human-facing documentation sweep; improvement, filed at the maintainer's request.** The guide covers playback and Kodi quirks well, but a new user who installs the addon and sees no channels, or no
-live TV, finds nothing, though the addon already raises a notification for most of these: (1) the account can't read
-the channel list ("This Dispatcharr account has the Streamer role..." or "Dispatcharr refused this account access to
-the channel list...", `ChannelAccess.cpp`); (2) "too many requests" after wrong credentials (README has it,
+**Opened 2026-12-18, from the 2026-12-18 human-facing documentation sweep; improvement, filed at the maintainer's
+request.** The guide covers playback and Kodi quirks well, but a new user who installs the addon and sees no channels,
+or no live TV, finds nothing, though the addon already raises a notification for most of these: (1) the account can't
+read the channel list ("This Dispatcharr account has the Streamer role..." or "Dispatcharr refused this account access
+to the channel list...", `ChannelAccess.cpp`); (2) "too many requests" after wrong credentials (README has it,
 TROUBLESHOOTING doesn't); (3) Server-side mode with an account that "isn't an admin -- live channels will fail to play"
 (`PVRDispatcharr.cpp`), plus the plugin README's log lines ("the stream was refused with HTTP 403", "the buffer could
-not connect to ...") and the restart after a plugin update; (4) Local mode, or "Improve catch-up seek reliability",
-without `inputstream.ffmpegdirect` installed (strings.po #30028, #30048: "must be installed, or live playback fails");
-(5) Kodi refusing the addon with "Unknown error" and `version 'CURL_OPENSSL_4' not found` on LibreELEC and other
-non-Debian Linux until the next release, and glibc older than 2.38. Recording and timer problems with a known cause or
-message but no entry: a repeating timer an hour off after a clock change (the "Recurring timer: timezone" setting),
-"...doesn't support partial downloads" (a reverse proxy must pass `Range`), "Catch-up is disabled for this Dispatcharr
-account or instance", "Two series rules share one timer in Kodi..." (belongs in the Series timers section), recording
-padding greyed out (not an admin), commercials not skipped (the recording_edl plugin and Dispatcharr's Comskip option). Also: the symptom
-table opens with playback rows and its order differs from the sections'; regroup both by stage (installing and
-starting; channels and guide; live TV; recordings and timers; Kodi's own quirks). Smaller: the buffer-ended-after-30-s
-bullet could name the plugin's **Idle timeout (seconds)** setting; "Kodi's own player decides how long to wait" could
-give Kodi's 20 s default and point at `curllowspeedtime`; the Stalls section lacks the You see / Why / What to do
-labels; "check that the installs are up to date" could name the release that fixed it. Each entry 2-4 lines.
+not connect to ...") and the restart after a plugin update; (4) Local mode, or "Catch-up through
+inputstream.ffmpegdirect (experimental)", without `inputstream.ffmpegdirect` installed (strings.po #30028, #30048: "must
+be installed, or live playback fails"); (5) Kodi refusing the addon with "Unknown error" and `version 'CURL_OPENSSL_4'
+not found` on LibreELEC and other non-Debian Linux until the next release, and glibc older than 2.38. Recording and
+timer problems with a known cause or message but no entry: a repeating timer an hour off after a clock change (the
+"Recurring timer: timezone" setting), "...doesn't support partial downloads" (a reverse proxy must pass `Range`),
+"Catch-up is disabled for this Dispatcharr account or instance", "Two series rules share one timer in Kodi..." (belongs
+in the Series timers section), recording padding greyed out (not an admin), commercials not skipped (the recording_edl
+plugin and Dispatcharr's Comskip option). Also: the symptom table opens with playback rows and its order differs from
+the sections'; regroup both by stage (installing and starting; channels and guide; live TV; recordings and timers;
+Kodi's own quirks). Smaller: the buffer-ended-after-30-s bullet could name the plugin's **Idle timeout (seconds)**
+setting; "Kodi's own player decides how long to wait" could give Kodi's 20 s default and point at `curllowspeedtime`;
+the Stalls section lacks the You see / Why / What to do labels; "check that the installs are up to date" could name the
+release that fixed it. Each entry 2-4 lines.
 
 **Corrected 2026-12-19** (the 2026-12-19 eight-part sweep, logs vs TROUBLESHOOTING). Item (2)'s "too many requests" is
 not text a user sees anywhere: 0.34.1 answers a throttled login with `{"detail": "Too many login attempts. Try again
 later."}`, and the addon raises no notification or connection state for a login 429, so the only trace is `initial login
-failed: Dispatcharr returned HTTP 429` in `kodi.log` (the README is corrected separately). The entry should describe
+failed: Dispatcharr returned HTTP 429` in `kodi.log` (the README now says so). The entry should describe
 that.
 
 #### The bug report template doesn't ask for what a diagnosis needs
