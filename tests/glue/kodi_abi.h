@@ -170,6 +170,23 @@ inline unsigned RecordingStreamPropertyCount(const AddonInstance_PVR* inst, cons
   return n;
 }
 
+// The answer and the name/value pairs the addon hands back for a guide entry (catch-up).
+inline int EpgTagStreamProperties(const AddonInstance_PVR* inst, const EPG_TAG* tag,
+                                  std::vector<std::pair<std::string, std::string>>& out)
+{
+  PVR_NAMED_VALUE** props = nullptr;
+  unsigned n = 0;
+  const int err = static_cast<int>(inst->toAddon->GetEPGTagStreamProperties(inst, tag, &props, &n));
+  out.clear();
+  if (props)
+  {
+    for (unsigned i = 0; i < n; i++)
+      out.emplace_back(str(props[i]->strName), str(props[i]->strValue));
+    inst->toAddon->FreeProperties(inst, props, n);
+  }
+  return err;
+}
+
 // The EDL entries the addon returns for a recording.
 inline std::vector<PVR_EDL_ENTRY> RecordingEdl(const AddonInstance_PVR* inst, const PVR_RECORDING* recording)
 {

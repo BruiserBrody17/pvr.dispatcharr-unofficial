@@ -2055,25 +2055,23 @@ int main(int argc, char** argv)
         {
           bool playable = false;
           A()->IsEPGTagPlayable(I(), tag, &playable);
-          PVR_NAMED_VALUE** props = nullptr;
-          unsigned n = 0;
+          std::vector<std::pair<std::string, std::string>> props;
           const long t0 = ms();
-          const int e = (int)A()->GetEPGTagStreamProperties(I(), tag, &props, &n);
-          INFO("  catchup: playable=%d GetEPGTagStreamProperties err=%d props=%u %ld ms", playable, e, n, ms() - t0);
+          const int e = abi::EpgTagStreamProperties(I(), tag, props);
+          INFO("  catchup: playable=%d GetEPGTagStreamProperties err=%d props=%zu %ld ms", playable, e, props.size(),
+               ms() - t0);
           catchupErr = e;
           if (ms() - t0 > slowestMs)
           {
             slowestMs = ms() - t0;
             slowestName = "GetEPGTagStreamProperties";
           }
-          for (unsigned i = 0; props && i < n; i++)
+          for (const auto& [name, value] : props)
           {
-            INFO("     %s=%s", abi::str(props[i]->strName).c_str(), abi::str(props[i]->strValue).c_str());
-            if (abi::str(props[i]->strName) == "streamurl")
-              catchupUrl = abi::str(props[i]->strValue);
+            INFO("     %s=%s", name.c_str(), value.c_str());
+            if (name == "streamurl")
+              catchupUrl = value;
           }
-          if (props)
-            A()->FreeProperties(I(), props, n);
         }
       }
       else if (op == "rec")
