@@ -138,6 +138,29 @@ def _clear_manifest_cache():
     timeshift_buffer_plugin._manifest_cache.clear()
 
 
+_real_read_proc_pid_stat = timeshift_buffer_plugin._read_proc_pid_stat
+
+
+@pytest.fixture(autouse=True)
+def _only_our_own_processes_in_proc(monkeypatch):
+    """Many tests use literal pids (1111, 1234, 4242) and stub os.killpg but not the /proc read, so they looked at
+    whatever real process held that pid: a stopped one (state T) made _stop_ffmpeg() send an extra SIGCONT and the
+    exact signal lists fail (2026-12-19 test-robustness sweep, ROB-4). The real read is kept for this process and its
+    own children (the real-ffmpeg tests, test_is_stopped_reads_a_real_process_state); any other pid reads as no such
+    process. A test that replaces _read_proc_pid_stat itself still wins."""
+
+    def read(pid):
+        text = _real_read_proc_pid_stat(pid)
+        if text is None or pid == os.getpid():
+            return text
+        fields = text.rpartition(")")[2].split()
+        if len(fields) > 1 and fields[1] == str(os.getpid()):
+            return text
+        return None
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_read_proc_pid_stat", read)
+
+
 @pytest.fixture(autouse=True)
 def _fixed_audio_map(monkeypatch):
     """_usable_audio_map() runs ffmpeg once per process; tests of _start_ffmpeg() get a fixed spelling instead, and

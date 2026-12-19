@@ -58,7 +58,11 @@ static std::string http(const std::string& path, int port = 0)
   curl_easy_cleanup(c);
   return out;
 }
+// The fake answers a knob it never reads with a 400 naming it, so a misspelt knob fails the scenario instead of running
+// it with no fault set.
 static void ctl(const std::string& kv)
 {
-  http("/__ctl?" + kv);
+  std::string answer = http("/__ctl?" + kv);
+  if (answer.find("unknown knob") != std::string::npos)
+    FAIL("the fake refused /__ctl?%s: %s", kv.c_str(), answer.c_str());
 }

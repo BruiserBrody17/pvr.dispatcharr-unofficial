@@ -186,25 +186,72 @@ def test_every_table_zone_matches_the_tz_database_through_2030(table):
     assert not problems, "the DST table disagrees with the tz database:\n" + "\n".join(problems)
 
 
+def _system_has_zone(name):
+    return any((Path(base) / name).is_file() for base in zoneinfo.TZPATH)
+
+
+def _tz_database_links():
+    """Every `L <target> <alias>` link the machine's tzdata.zi files and the PyPI `tzdata` package know.
+
+    Ubuntu 24.04 moved the backward-compatible names (US/*, Canada/*, GB, Asia/Calcutta ...) into
+    tzdata-legacy, so a runner without it has none of them; the pinned `tzdata` package
+    (dispatcharr-plugin/requirements-dev.txt) ships them as links. Only the link is taken from the
+    package: the rules are still read from the machine's own database, so a pinned package older than
+    the machine's database cannot make an alias disagree with its zone."""
+    sources = [Path(base) / "tzdata.zi" for base in zoneinfo.TZPATH]
+    try:
+        import importlib.resources
+
+        sources.append(importlib.resources.files("tzdata") / "zoneinfo" / "tzdata.zi")
+    except ModuleNotFoundError:
+        pass
+    links = {}
+    for source in sources:
+        try:
+            text = source.read_text(encoding="utf-8")
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        for line in text.splitlines():
+            parts = line.split()
+            if len(parts) == 3 and parts[0] == "L":
+                links.setdefault(parts[2], parts[1])
+    return links
+
+
 def test_every_alias_resolves_to_a_zone_with_the_same_rules(table):
+    """Each alias is read through the machine's database where it has the name, else through its tz link.
+
+    An alias neither knows fails, naming the fix, rather than being skipped: the skip hid 35 of 55
+    aliases on a machine without tzdata-legacy, and pointing US/Pacific at America/Denver passed
+    (2026-12-19 test-robustness sweep, ROB-1)."""
     zones, aliases = table
     _require_database("America/New_York")
     old_manitoba = _database_predates_2026_manitoba_change()
+    links = _tz_database_links()
+    unknown = []
     for alias, canonical in sorted(aliases.items()):
         assert canonical in zones, f"{alias} -> {canonical}: not a table zone"
         if old_manitoba and canonical == _MANITOBA:
             continue
-        try:
-            zoneinfo.ZoneInfo(alias)
-        except zoneinfo.ZoneInfoNotFoundError:
-            continue  # an alias this machine's database no longer carries
+        if _system_has_zone(alias):
+            rules_from = alias
+        elif alias in links and _system_has_zone(links[alias]):
+            rules_from = links[alias]
+        else:
+            unknown.append(alias)
+            continue
         standard, family, permanent = zones[canonical]
         for at in _instants():
             if at.day % 5:  # a sample is enough: the canonical zone is checked exhaustively above
                 continue
             assert _table_offset_minutes(standard, family, permanent, at) == _real_offset_minutes(
-                alias, at
-            ), f"{alias} ({canonical}) at {at.isoformat()}"
+                rules_from, at
+            ), f"{alias} ({canonical}, rules of {rules_from}) at {at.isoformat()}"
+    assert not unknown, (
+        f"{len(unknown)} alias(es) are in neither this machine's tz database nor a tz link it can read, so "
+        "their targets went unchecked: pip install -r dispatcharr-plugin/requirements-dev.txt (the tzdata "
+        "package) or install tzdata-legacy. Missing: " + ", ".join(unknown)
+    )
 
 
 def test_an_old_tz_database_is_recognised_so_the_module_skips_instead_of_failing(monkeypatch):

@@ -72,30 +72,30 @@ run "live (file server unreachable)" TMO=30 T=120 -- live_fileserver_unreachable
 run "live (first segment after 25 s)" TMO=30 T=120 -- live_late_start
 # The same plugin answers sent the way Dispatcharr 0.34 sends a plugin's own error (an HTTP 500 with the result).
 run "live (start retried while the plugin answers retryable)" TMO=30 T=60 -- live_start_retryable
-run "live (start retried while the plugin answers retryable, 0.34 error replies)" TMO=30 T=60 CTL="plugin_v034_errors=1" -- live_start_retryable
-run "live (first segment after 25 s, 0.34 error replies)" TMO=30 T=120 CTL="plugin_v034_errors=1" -- live_late_start
-run "live (buffer dies at the tail, 0.34 error replies)" TMO=30 T=120 CTL="plugin_v034_errors=1" -- live_fatal_ends tail
-run "live (paused viewer whose buffer was replaced, 0.34 error replies)" TMO=30 T=120 CTL="plugin_v034_errors=1" -- live_paused_replaced
+run "live (start retried while the plugin answers retryable, 0.34 error replies)" TMO=30 T=60 EXPECT_STATS="plugin error as 0.34>=1" CTL="plugin_v034_errors=1" -- live_start_retryable
+run "live (first segment after 25 s, 0.34 error replies)" TMO=30 T=120 EXPECT_STATS="plugin error as 0.34>=1" CTL="plugin_v034_errors=1" -- live_late_start
+run "live (buffer dies at the tail, 0.34 error replies)" TMO=30 T=120 EXPECT_STATS="plugin error as 0.34>=1" CTL="plugin_v034_errors=1" -- live_fatal_ends tail
+run "live (paused viewer whose buffer was replaced, 0.34 error replies)" TMO=30 T=120 EXPECT_STATS="plugin error as 0.34>=1" CTL="plugin_v034_errors=1" -- live_paused_replaced
 run "live (refresh throttle on 429)" TMO=30 T=120 -- live_refresh_throttle
 run "live (stream times while Close lands mid-poll)" TMO=30 T=60 -- live_times_close
 run "live (stream times while Close and a new Open land mid-poll)" TMO=30 T=60 -- live_times_close reopen
 # timeshift_buffer 0.8.19's manifest route: polled instead of the action, and the action again while it fails.
 run "live (manifest from the file server)" TMO=30 T=120 -- live_manifest_route
 run "live (manifest route with ETags, 304 while unchanged)" TMO=30 T=120 -- live_manifest_route_etag
-run "live (buffer dies at the tail, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_fatal_ends tail
-run "live (buffer dies at the tail, manifest route with ETags)" TMO=30 T=120 CTL="manifest_route=1&route_etag=1" -- live_fatal_ends tail
-run "live (buffer dies behind the tail, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_fatal_ends behind
-run "live (paused viewer whose buffer was replaced, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_paused_replaced
-run "live (buffer dies behind the tail, manifest route, 0.34 error replies)" TMO=30 T=120 CTL="manifest_route=1&plugin_v034_errors=1" -- live_fatal_ends behind
-run "live (paused viewer whose buffer was replaced, manifest route, 0.34 error replies)" TMO=30 T=120 CTL="manifest_route=1&plugin_v034_errors=1" -- live_paused_replaced
-run "live (paused through a busy task pool, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_paused_queue_stall
+run "live (buffer dies at the tail, manifest route)" TMO=30 T=120 EXPECT_STATS="GET /tsbuf/manifest>=1" CTL="manifest_route=1" -- live_fatal_ends tail
+run "live (buffer dies at the tail, manifest route with ETags)" TMO=30 T=120 EXPECT_STATS="GET /tsbuf/manifest>=1" CTL="manifest_route=1&route_etag=1" -- live_fatal_ends tail
+run "live (buffer dies behind the tail, manifest route)" TMO=30 T=120 EXPECT_STATS="GET /tsbuf/manifest>=1" CTL="manifest_route=1" -- live_fatal_ends behind
+run "live (paused viewer whose buffer was replaced, manifest route)" TMO=30 T=120 EXPECT_STATS="GET /tsbuf/manifest>=1" CTL="manifest_route=1" -- live_paused_replaced
+run "live (buffer dies behind the tail, manifest route, 0.34 error replies)" TMO=30 T=120 EXPECT_STATS="GET /tsbuf/manifest>=1|plugin error as 0.34>=1" CTL="manifest_route=1&plugin_v034_errors=1" -- live_fatal_ends behind
+run "live (paused viewer whose buffer was replaced, manifest route, 0.34 error replies)" TMO=30 T=120 EXPECT_STATS="GET /tsbuf/manifest>=1|plugin error as 0.34>=1" CTL="manifest_route=1&plugin_v034_errors=1" -- live_paused_replaced
+run "live (paused through a busy task pool, manifest route)" TMO=30 T=120 EXPECT_STATS="GET /tsbuf/manifest>=1" CTL="manifest_route=1" -- live_paused_queue_stall
 run "live (first segment after 6 s, manifest route)" TMO=30 T=120 -- live_route_cold_start
-run "live (first segment after 25 s, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_late_start
+run "live (first segment after 25 s, manifest route)" TMO=30 T=120 EXPECT_STATS="GET /tsbuf/manifest>=1" CTL="manifest_route=1" -- live_late_start
 run "live (file server unreachable, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_fileserver_unreachable
 # 2 s segments, as by default: most polls bring the same manifest back, which is not parsed again.
-run "live (manifest route, 2 s segments)" TMO=30 T=120 CTL="manifest_route=1&seg_ms=2000" -- live
-run "live (chaos seeker, manifest route, 2 s segments)" TMO=30 T=120 CTL="manifest_route=1&seg_ms=2000" -- live_chaos
-run "live (chaos seeker, manifest route with ETags, 2 s segments)" TMO=30 T=120 CTL="manifest_route=1&route_etag=1&seg_ms=2000" -- live_chaos
+run "live (manifest route, 2 s segments)" TMO=30 T=120 EXPECT_STATS="GET /tsbuf/manifest>=1" CTL="manifest_route=1&seg_ms=2000" -- live
+run "live (chaos seeker, manifest route, 2 s segments)" TMO=30 T=120 EXPECT_STATS="GET /tsbuf/manifest>=1" CTL="manifest_route=1&seg_ms=2000" -- live_chaos
+run "live (chaos seeker, manifest route with ETags, 2 s segments)" TMO=30 T=120 EXPECT_STATS="GET /tsbuf/manifest>=1" CTL="manifest_route=1&route_etag=1&seg_ms=2000" -- live_chaos
 run "live (6 s API latency)"     TMO=30 T=300 -- live_slow_open
 run "live (recycled segment, then 404s)" TMO=30 T=120 -- live_segment_recycled
 run "live (a read in a gap)"     TMO=30 T=60 -- live_read_gap
@@ -191,6 +191,16 @@ run_long "PVR: view-only account, learned late" BIN=pvr_harness T=150 CTL="user_
 run "PVR: connection report scheduled during destroy" BIN=pvr_harness T=60 CTL="me_status=500" -- dtor_late_report
 run "PVR: connection, lost mid-session" BIN=pvr_harness T=120 -- connection_loss
 run "PVR: connection, five-second blip" BIN=pvr_harness T=60 -- connection_blip
+# The PVR data surface under answer faults (fault_probe, the fake's f_<alias>=<mode> knobs): a proxy's error or login
+# page, a cut-off or wrong-shaped body or a page with more to come must leave Kodi the lists and guide it had.
+run "PVR faults: channel lists and guide keep what Kodi had" BIN=pvr_harness T=90 FP_PRE=add FP_EXPECT_KEEP=1 FP_EXPECT_IDS=1 -- fault_probe 0 lists "f_channels=200html&f_groups=login302&f_epg=trunc"
+run "PVR faults: recordings and rules keep what Kodi had" BIN=pvr_harness T=90 FP_PRE=add FP_EXPECT_KEEP=1 FP_EXPECT_IDS=1 -- fault_probe 0 lists "f_recs=trunc&f_series=s502html&f_recurring=object"
+run "PVR faults: unfinished pages, a dropped body, an empty 200" BIN=pvr_harness T=90 FP_PRE=add FP_EXPECT_KEEP=1 -- fault_probe 0 lists "f_channels=paged_next&f_recs=paged_next&f_recurring=drop&f_series=empty200"
+run "PVR faults: a proxy's 502 page on every path reports the connection lost" BIN=pvr_harness T=120 FP_EXPECT_KEEP=1 FP_EXPECT_CONN_LAST=lost FP_EXPECT_NOTIFY=0 -- fault_probe 0 lists,sleep25000,relist "proxy_page=502"
+run "PVR catch-up: session created" BIN=pvr_harness T=60 FP_EXPECT_CATCHUP=ok -- fault_probe 0 catchup
+run "PVR catch-up: an HTML page for the session" BIN=pvr_harness T=60 FP_EXPECT_CATCHUP=fail -- fault_probe 0 catchup "f_catchup=200html"
+run "PVR catch-up: session request never answered" BIN=pvr_harness T=90 TMO=30 FP_EXPECT_CATCHUP=fail FP_EXPECT_MAX_MS=9000 -- fault_probe 0 catchup "f_catchup=hang"
+run "PVR realtime: a socket closed after each upgrade is not retried in a loop" BIN=pvr_harness T=90 RT=1 CTL="ws_mode=close" FP_EXPECT_KEEP=1 FP_EXPECT_MAX="GET /ws/=6" -- fault_probe 0 sleep30000,relist
 start_all; wait; show_finished
 # A scenario whose shell died before its mv (killed, or a full temp directory) leaves no file. Counting FAIL lines in the
 # files that exist passed such a run, and show_finished stops at the gap, so every result after it went unprinted.

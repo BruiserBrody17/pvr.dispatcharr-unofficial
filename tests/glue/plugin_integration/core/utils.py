@@ -9,26 +9,26 @@ class ResponseError(Exception):
 
 
 class _Client:
+    # One connection shared under a lock, as redis-py shares a pool. A connection per thread was never closed: the
+    # plugin's file server answers each request on its own thread, so every request left a finalized socket behind,
+    # about 0.35 KB that looked like a plugin leak in any soak (2026-12-19 resource sweep, RES-1).
     def __init__(self, port):
         self.port = port
-        self.local = threading.local()
-
-    def _sock(self):
-        s = getattr(self.local, "s", None)
-        if s is None:
-            s = socket.create_connection(("127.0.0.1", self.port))
-            self.local.s = s
-            self.local.f = s.makefile("rb")
-        return s, self.local.f
+        self.lock = threading.Lock()
+        self.s = None
+        self.f = None
 
     def _cmd(self, *args):
-        s, f = self._sock()
         parts = [b"*%d\r\n" % len(args)]
         for x in args:
             b = x if isinstance(x, bytes) else str(x).encode()
             parts.append(b"$%d\r\n%s\r\n" % (len(b), b))
-        s.sendall(b"".join(parts))
-        return self._read(f)
+        with self.lock:
+            if self.s is None:
+                self.s = socket.create_connection(("127.0.0.1", self.port))
+                self.f = self.s.makefile("rb")
+            self.s.sendall(b"".join(parts))
+            return self._read(self.f)
 
     def _read(self, f):
         line = f.readline()
