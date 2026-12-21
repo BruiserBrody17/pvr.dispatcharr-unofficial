@@ -43,7 +43,8 @@ confirmed. The open ones came from:
   through the glue harness, a look ahead at Dispatcharr's `dev` branch, upgrades and saved state, logs against the
   troubleshooting guide, setting text against behaviour, resource buildup over long uptime, test-suite robustness and
   a fuzz run): three to check live, nine fixes known (wrong ids, waits, an empty guide, retries, time zone and host
-  settings, logging), two design decisions, five on Dispatcharr's next release and a CI fuzz smoke test. Nothing grew
+  settings, logging), two design decisions, five on Dispatcharr's next release (0.35.0, out 2026-12-21; the five
+  entries now say what shipped) and a CI fuzz smoke test. Nothing grew
   without bound and the fuzz run found no C++ defect. Its test gaps and its small fixes were fixed the same day;
   four open entries gained new facts.
 
@@ -978,6 +979,10 @@ upstream report to Dispatcharr (traceback and counts above), and until Dispatcha
 Confirmed live 2026-11-18 on Kodi 22: 17 minutes at the live edge took 9 `run/` calls instead of about 2,600, and a
 5½-minute pause none; on Kodi 21, 19 minutes with a pause took 25, 16 of them during one 10 s fallback after the
 file server dropped a request (the TIMESHIFT.md section has both checks).
+**Not fixed in 0.35.0 (2026-12-21; read in its source, not measured):** `PluginRunAPIView._run_via_worker()` still calls
+`apply_async()` from the gevent web worker (`gevent = 400` in `docker/uwsgi.ini`). 0.35.0's changelog fix for leaked
+descriptors in gevent workers is a different leak: the epoll and eventfd handles of live-proxy threads in a uWSGI
+process started without the monkey-patch options. Re-count the descriptors on 0.35 if a server gets upgraded anyway.
 
 #### Dispatcharr schedules a recurring rule's occurrence that starts inside a spring-forward gap to end before it starts
 
@@ -1165,7 +1170,7 @@ that whole call (`PVRClient.cpp`, both lines). Instruction-sized windows; Kodi s
 threads first. The addon's `Shutdown()` relies on Kodi's guarantee. Optional hardening: a shared lock at each entry
 point and an exclusive one in `Shutdown()` after `AbortInFlightRequests()`; otherwise only worth a Kodi report.
 
-#### Dispatcharr's next release changes how a live channel starts and where a new client joins
+#### Dispatcharr 0.35.0 changes how a live channel starts and where a new client joins
 
 **Opened 2026-12-19, from the 2026-12-19 eight-part sweep (Dispatcharr look-ahead, `dev` 90 commits past v0.34.1);
 MEDIUM; behaviour shift; re-time on the release candidate.** On `dev` (a3bd42c0, 8efad618, c63bcf38, edb06808):
@@ -1178,8 +1183,14 @@ unchanged, so nothing breaks; a provider with no opening burst should start a fe
 mid-GOP join failures the plugin works around may go away server-side. When it ships: re-run the cold-start timings
 (first play, twenty cold starts, `start_buffer` to first segment) with the setting on and off, and move
 `timeshift_buffer`'s "5 by default" comment and `_DEFAULT_NEW_CLIENT_BEHIND_SECONDS` fallback to 6.
+**Shipped in 0.35.0 (2026-12-21; checked against the `v0.35.0` tag's source, not yet live):** all four commits are in
+it, the setting was renamed before release to `advanced_stream_analysis` ("Advanced stream analysis", Settings → Proxy;
+`apps/proxy/config.py` defaults it to true), and `new_client_behind_seconds` defaults to 6 for fresh installs only.
+The `live:channel:{uuid}:metadata` hash still carries `stream_id` and `stream_switch_time`, which the plugin's
+stream-switch detection reads; 0.35.0 only adds keys. The re-timing is now due, and should note which value the lab
+server's saved proxy settings hold.
 
-#### Dispatcharr's next release drops the guide's `xmltv_ns` episode number for season 0 or episode 0
+#### Dispatcharr 0.35.0 drops the guide's `xmltv_ns` episode number for season 0 or episode 0
 
 **Opened 2026-12-19, from the 2026-12-19 eight-part sweep (Dispatcharr look-ahead); LOW; behaviour shift; tests and
 comments only.** On `dev` (5adb6f21) `generate_epg` writes `xmltv_ns` only when season and episode are both 0 or more,
@@ -1187,8 +1198,15 @@ so a special no longer arrives as `-1.N.`. With an `onscreen_episode` such as `S
 episode 3); without one the export writes `E3` and the special's season becomes unknown, so `SetSeriesNumber(0)` is no
 longer called. When it ships: a parser test for the onscreen-only shapes, and reword the `XmlTvParser.cpp` comment (and
 its test) that says Dispatcharr's export writes -1 for season 0.
+**Shipped in 0.35.0 (2026-12-21; read in the `v0.35.0` tag's `apps/output/epg.py`):** unchanged from `dev`. The
+onscreen element is `onscreen_episode` when the stored guide data has one, else `E<episode>`, so a special keeps season
+0 only when its guide source supplied an onscreen number, and an
+episode 0 of a real season now loses that season too (it used to arrive as `<s>.-1.`). The addon cannot recover the
+season from that export; the comments to reword are `src/PVRDispatcharr.cpp`'s at `SetSeriesNumber` and
+`tests/test_xmltv_parser.cpp`'s specials test. Keep `ParseEpisodeNum()` accepting -1 for servers before 0.35.
+Whether to raise the lost season with Dispatcharr is the maintainer's call.
 
-#### Dispatcharr's next release reworks the catch-up proxy pool and applies per-user network limits to recordings
+#### Dispatcharr 0.35.0 reworks the catch-up proxy pool and applies per-user network limits to recordings
 
 **Opened 2026-12-19, from the 2026-12-19 eight-part sweep (Dispatcharr look-ahead); LOW; behaviour shift; re-test when
 it ships.** On `dev` (3242be2d, fd6127f3) a catch-up session holds one provider slot shared by its streams, and a seek
@@ -1197,6 +1215,10 @@ that displaces a running stream joins at once instead of waiting up to 2 s and f
 `allowed_networks.STREAMS` excludes the client, and the recording `file` and `hls` views get the same check (0034b622),
 so an account with a personal network list that excludes the Kodi box can no longer play recordings or catch-up. When it
 ships: re-run `CATCHUP.md`'s seek timing, and add a TROUBLESHOOTING line for the 403 if it turns up.
+**Shipped in 0.35.0 (2026-12-21; checked against the `v0.35.0` tag's source, not yet live):** all three commits are in
+it (changelog: #2080, and the two STREAMS network-restriction entries under Security). `apps/timeshift/views.py` drops
+the busy-session preempt and wait for per-stream holds on one shared slot; `network_access_allowed(..., "STREAMS")`
+guards catch-up and both recording views. Seek timing is now due.
 
 #### Dispatcharr's plugin framework: a new 503 from `run/`, safe mode, and stricter manifest versions on a branch
 
@@ -1208,13 +1230,22 @@ loads, so Server-side mode fails on every channel open and no EDL markers arrive
 only: an invalid or unknown `manifest_version` is refused at enable (ours declare none, legacy version 0, which still
 loads), and plugins can serve sandboxed pages, which could host a buffer status page. When the release lands: the 503 in
 the comment, a safe-mode line in both plugin READMEs, and a note on any future move to manifest version 1 or 2.
+**Shipped in 0.35.0 (2026-12-21; read in the `v0.35.0` tag's source):** the targeted reload, the 503 (raised as
+`PluginRefreshError` from `discover_plugins()`, which `run/` calls first) and safe mode (`dispatcharr/safe_mode.py`)
+are in it; the manifest-version check and plugin pages are not. Also new in 0.35.0 and harmless here: `run/`'s
+"started" answer gains a `trigger` field, and the plugin list no longer returns settings to non-admins (neither the
+addon nor the plugins read that list).
 
-#### Dispatcharr's next release gives channel groups a saved order Kodi could use
+#### Dispatcharr 0.35.0 gives channel groups a saved order Kodi could use
 
 **Opened 2026-12-19, from the 2026-12-19 eight-part sweep (Dispatcharr look-ahead); LOW; optional feature.** On `dev`
 (migration `0042_channelgroup_sort_order`) `/api/channels/groups/` items gain `sort_order` (null when unset) and
 `min_channel_number`; the list order itself is unchanged and the addon ignores unknown fields. If the admin's group
 order should show in Kodi, `GetChannelGroups()` could sort by it once the release ships.
+**Shipped in 0.35.0 (2026-12-21):** unchanged from `dev`, with `POST /api/channels/groups/reorder/` (admin only) to
+save the order. In 0.35.0 the order already decides the category order its own Xtream Codes output sends
+(`get_live_categories`), with unranked groups after the ranked ones by lowest channel number, so following the same rule
+in Kodi would match what other clients show.
 
 ### Known gaps, deliberately deferred
 

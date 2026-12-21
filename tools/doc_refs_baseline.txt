@@ -147,7 +147,9 @@ docs/OPEN_ITEMS.md|function|_dvr_capture_url
 docs/OPEN_ITEMS.md|function|_ghost_timeout_for_client
 docs/OPEN_ITEMS.md|function|_resolve_recording_storage_path
 docs/OPEN_ITEMS.md|function|_stream_limit_response
+docs/OPEN_ITEMS.md|function|apply_async
 docs/OPEN_ITEMS.md|function|build_repository
+docs/OPEN_ITEMS.md|function|discover_plugins
 docs/OPEN_ITEMS.md|function|ftruncate
 docs/OPEN_ITEMS.md|function|is_relative_to
 docs/OPEN_ITEMS.md|function|plain_http_urls
@@ -155,6 +157,7 @@ docs/OPEN_ITEMS.md|function|plugin_members
 docs/OPEN_ITEMS.md|function|remove_child
 docs/OPEN_ITEMS.md|function|resolve_safe_local_data_path
 docs/OPEN_ITEMS.md|function|scan_member
+docs/OPEN_ITEMS.md|setting|advanced_stream_analysis
 docs/OPEN_ITEMS.md|setting|dvr_settings
 docs/OPEN_ITEMS.md|setting|new_client_behind_seconds
 docs/OPEN_ITEMS.md|setting|prepare_first_join_chunk
