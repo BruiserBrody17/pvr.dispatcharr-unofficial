@@ -2398,9 +2398,11 @@ def test_teardown_buffer_proceeds_when_redis_holds_the_same_instance(monkeypatch
     # Heartbeats and viewers change all the time; they don't make it a different buffer.
     current = {"channel_uuid": _UUID, "pid": 100, "started_at": 5.0, "last_heartbeat": 99.0, "viewers": ["a"]}
     steps = _teardown_probe(monkeypatch, current)
+    logger = _FakeLogger()
 
-    assert timeshift_buffer_plugin._teardown_buffer(stale, _FakeLogger()) is True
+    assert timeshift_buffer_plugin._teardown_buffer(stale, logger) is True
     assert steps == ["set", "stop", "remove", "delete"]
+    assert ("info", f"timeshift_buffer: ended the buffer for channel {_UUID} (ffmpeg pid 100)") in logger.calls
 
 
 def test_teardown_buffer_leaves_a_buffer_a_concurrent_start_replaced(monkeypatch):
@@ -2761,6 +2763,30 @@ def test_buffer_failed_message_names_a_failed_connection(line, target):
     assert "Internal base URL" in message and "modular install" in message
     assert "concurrent-stream limit" not in message
     assert message.endswith("last ffmpeg.log lines: " + " | ".join(lines))
+
+
+@pytest.mark.parametrize(
+    ("line", "logged"),
+    [
+        ("Error opening input http://tv.example/live/acct/pw/12.ts", "Error opening input http://tv.example/..."),
+        ("[in#0] 'HTTPS://tv.example:8443/x?token=abc': denied", "[in#0] 'HTTPS://tv.example:8443/..."),
+        ("http://tv.example?user=acct", "http://tv.example/..."),
+        ("Opening http://[::1]:9191/proxy/ts", "Opening http://[::1]:9191/..."),
+        # Where the account ends is a guess once there is an '@', so nothing after the scheme is kept.
+        ("http://acct@tv.example/a", "http://..."),
+        ("http://acct/p@tv.example/a", "http://..."),
+        ("http://ac@ct@tv.example/a", "http://..."),
+        ("http://acct p@tv.example/a", "http://..."),
+        # A quote or a space does not end a path: what follows can still be part of it.
+        ("http://tv.example/live/acct's/pw/1.ts", "http://tv.example/..."),
+        ("http://tv.example/live/ac ct/pw/1.ts", "http://tv.example/..."),
+        ("a http://tv.example/x/1.ts | b | c http://web:9191 d", "a http://tv.example/... | b | c http://web:9191 d"),
+        ("Connection to tcp://web:9191 failed: refused", "Connection to tcp://web:9191 failed: refused"),
+        ("no address here", "no address here"),
+    ],
+)
+def test_urls_cut_to_host_keeps_only_scheme_and_host(line, logged):
+    assert timeshift_buffer_plugin._urls_cut_to_host(line) == logged
 
 
 def test_buffer_failed_message_keeps_the_provider_hint_otherwise():
@@ -4116,7 +4142,7 @@ def test_run_get_live_manifest_fatal_buffer_failure_tears_down(monkeypatch, tmp_
     monkeypatch.setattr(timeshift_buffer_plugin, "_get_buffer_state", lambda uuid: dict(state))
 
     def _raise_fatal(*a, **k):
-        raise timeshift_buffer_plugin.BufferFailedError("ffmpeg exited")
+        raise timeshift_buffer_plugin.BufferFailedError("ffmpeg exited: http://tv.example/acct/1.ts")
 
     monkeypatch.setattr(timeshift_buffer_plugin, "_get_live_manifest", _raise_fatal)
     teardown_calls = []
@@ -4124,10 +4150,29 @@ def test_run_get_live_manifest_fatal_buffer_failure_tears_down(monkeypatch, tmp_
         timeshift_buffer_plugin, "_teardown_buffer", lambda s, logger, **kw: teardown_calls.append(s["channel_uuid"])
     )
 
-    result, _logger = _run(monkeypatch, "get_live_manifest", {"channel_uuid": _UUID}, {}, tmp_path)
+    result, logger = _run(monkeypatch, "get_live_manifest", {"channel_uuid": _UUID}, {}, tmp_path)
 
-    assert result == {"status": "error", "fatal": True, "message": "ffmpeg exited"}
+    assert result == {"status": "error", "fatal": True, "message": "ffmpeg exited: http://tv.example/acct/1.ts"}
     assert teardown_calls == [_UUID]
+    # The teardown deletes ffmpeg.log, so Dispatcharr's log is the only place on the server that keeps the reason.
+    warnings = [message for level, message in logger.calls if level == "warning"]
+    assert warnings == [
+        f"timeshift_buffer: the buffer for channel {_UUID} failed: ffmpeg exited: http://tv.example/..."
+    ]
+
+
+def test_run_get_live_manifest_logs_no_failure_while_the_buffer_is_being_restarted(monkeypatch, tmp_path):
+    def _raise_fatal(*a, **k):
+        raise timeshift_buffer_plugin.BufferFailedError("ffmpeg exited")
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_get_buffer_state", lambda uuid: {"channel_uuid": _UUID})
+    monkeypatch.setattr(timeshift_buffer_plugin, "_get_live_manifest", _raise_fatal)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_teardown_buffer", lambda s, logger, **kw: False)
+
+    result, logger = _run(monkeypatch, "get_live_manifest", {"channel_uuid": _UUID}, {}, tmp_path)
+
+    assert "fatal" not in result
+    assert not [message for level, message in logger.calls if level == "warning"]
 
 
 def test_run_get_live_manifest_for_an_ended_buffer_serves_the_manifest_and_does_not_tear_it_down(monkeypatch, tmp_path):

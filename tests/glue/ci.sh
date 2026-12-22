@@ -186,6 +186,18 @@ run "PVR faults: recordings without ids are a failed fetch" BIN=pvr_harness T=90
 run "PVR catch-up: session created" BIN=pvr_harness T=60 FP_EXPECT_CATCHUP=ok -- fault_probe 0 catchup
 run "PVR catch-up: an HTML page for the session" BIN=pvr_harness T=60 FP_EXPECT_CATCHUP=fail -- fault_probe 0 catchup "f_catchup=200html"
 run "PVR catch-up: session request never answered" BIN=pvr_harness T=90 TMO=30 FP_EXPECT_CATCHUP=fail FP_EXPECT_MAX_MS=9000 -- fault_probe 0 catchup "f_catchup=hang"
+run "PVR faults: an empty guide does not replace a full one" BIN=pvr_harness T=90 FP_EXPECT_KEEP=1 -- fault_probe 0 lists "f_epg=emptytv"
+run "PVR faults: a failing recordings list is not asked for on every call" BIN=pvr_harness T=90 FP_EXPECT_KEEP=1 FP_EXPECT_MAX="GET /api/channels/recordings/=3" -- fault_probe 0 lists "f_recs=s502html"
+run "PVR faults: failing rule lists are not asked for on every call" BIN=pvr_harness T=90 FP_PRE=add FP_EXPECT_KEEP=1 FP_EXPECT_MAX="GET /api/channels/series-rules/=3;GET /api/channels/recurring-rules/=3" -- fault_probe 0 lists "f_series=s502html&f_recurring=s502html"
+run "PVR faults: a server that never answers is waited for once" BIN=pvr_harness T=90 TMO=12 FP_EXPECT_MAX="GET /api/channels/recordings/=1;GET /api/channels/series-rules/=0;GET /api/channels/recurring-rules/=0" -- fault_probe 0 lists "f_recs=hang&f_series=hang&f_recurring=hang"
+run "PVR faults: an unanswered rules request holds back the rest" BIN=pvr_harness T=90 TMO=12 FP_EXPECT_MAX="GET /api/channels/series-rules/=1;GET /api/channels/recurring-rules/=0" -- fault_probe 0 lists "f_series=hang&f_recurring=hang"
+run "PVR faults: failing lists get one early retry, not a loop" BIN=pvr_harness T=90 FP_EXPECT_SLEEP_TRIGGERS=2 -- fault_probe 0 lists,sleep9000,relist,sleep13000 "f_recs=s502html"
+run "PVR timers: a skipped series evaluation is asked for again" BIN=pvr_harness T=90 EXPECT_STATS="POST /api/channels/series-rules/evaluate/>=2" FP_EXPECT_MAX="POST /api/channels/series-rules/evaluate/=2" -- fault_probe 0 add,sleep34000 "eval_busy=1"
+run "PVR timers: a programme search never answered" BIN=pvr_harness T=90 TMO=30 FP_EXPECT_MAX_MS=9000 -- fault_probe 0 add "f_search=hang"
+run "PVR timers: a guide-data lookup never answered" BIN=pvr_harness T=90 TMO=30 FP_EXPECT_MAX_MS=9000 -- fault_probe 0 add "f_epgdata=hang"
+run "PVR timers: a series evaluation never answered" BIN=pvr_harness T=90 TMO=30 FP_EXPECT_MAX_MS=9000 -- fault_probe 0 add "f_series_eval=hang"
+run "PVR: the Host setting holds a whole address" BIN=pvr_harness T=60 HOST_SETTING=" http://127.0.0.1:%PORT%/ " -- connection_state 4000 connected
+run "PVR: no username set" BIN=pvr_harness T=60 -- no_username 3000
 run "PVR realtime: a socket closed after each upgrade is not retried in a loop" BIN=pvr_harness T=90 RT=1 CTL="ws_mode=close" FP_EXPECT_KEEP=1 FP_EXPECT_MAX="GET /ws/=6" -- fault_probe 0 sleep30000,relist
 start_all; wait; show_finished
 # A scenario whose shell died before its mv (killed, or a full temp directory) leaves no file. Counting FAIL lines in the

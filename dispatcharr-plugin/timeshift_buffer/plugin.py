@@ -3796,6 +3796,27 @@ _FFMPEG_CONNECT_FAILED_RE = re.compile(
 )
 
 
+# A URL's scheme, its host as far as that is certain, and the rest of the line.
+_URL_IN_LINE_RE = re.compile(r"(\b[a-z][a-z0-9+.-]*://)([^\s/?#@'\"]*)(.*)", re.IGNORECASE)
+
+
+def _urls_cut_to_host(text: str) -> str:
+    """`text` with every URL reduced to its scheme and host. For ffmpeg's lines (joined by " | ") on their way into
+    Dispatcharr's log, which people paste into bug reports: on a Redirect-profile channel they can name the provider's
+    own URL, account included. Accounts and passwords come unescaped in such URLs, so nothing is taken to end one but
+    the end of its line, and what stands before the first '/' counts as the host only when no '@' follows."""
+
+    def cut(match):
+        scheme, host, rest = match.groups()
+        if "@" in rest:
+            return scheme + "..."
+        if rest[:1] in ("/", "?", "#"):
+            return f"{scheme}{host}/..."
+        return scheme + host + _URL_IN_LINE_RE.sub(cut, rest)
+
+    return " | ".join(_URL_IN_LINE_RE.sub(cut, line) for line in text.split(" | "))
+
+
 def _buffer_failed_message(ffmpeg_log_lines) -> str:
     """The message for a buffer whose ffmpeg exited before its first segment, from the lines of its ffmpeg.log.
 
@@ -4161,6 +4182,7 @@ def _teardown_buffer(state: dict, logger, abort_if=None, holds_start_lock: bool 
     if outcome == "absent":
         # Inside the start lock, so nothing can have been started meanwhile.
         _delete_buffer_state(state["channel_uuid"])
+        _log_buffer_ended(state, logger)
         return True
     deleted = _delete_buffer_state_if_instance(state["channel_uuid"], state)
     if deleted == "replaced":
@@ -4174,7 +4196,15 @@ def _teardown_buffer(state: dict, logger, abort_if=None, holds_start_lock: bool 
             "timeshift_buffer: couldn't delete the state of channel %s atomically -- it expires on its own",
             state["channel_uuid"],
         )
+    _log_buffer_ended(state, logger)
     return True
+
+
+def _log_buffer_ended(state: dict, logger):
+    """The counterpart of "started ffmpeg pid=...", so the log shows when a buffer's provider stream was let go."""
+    logger.info(
+        "timeshift_buffer: ended the buffer for channel %s (ffmpeg pid %s)", state["channel_uuid"], state.get("pid")
+    )
 
 
 def _teardown_untracked_buffer(state: dict, logger) -> bool:
@@ -4203,6 +4233,7 @@ def _teardown_untracked_buffer(state: dict, logger) -> bool:
         _stop_ffmpeg(state, logger)
         _remove_channel_files(state, logger)
         _delete_buffer_state(channel_uuid)
+        _log_buffer_ended(state, logger)
         return True
 
 
@@ -6521,6 +6552,11 @@ class Plugin:
                 is False
             ):
                 return {"status": "error", "message": "the buffer is being restarted -- retry in a moment"}
+            # The teardown has just removed ffmpeg.log, and the answer reaches only the Kodi that asked. Once per
+            # failure: the state is gone, so the next poll is answered above.
+            logger.warning(
+                "timeshift_buffer: the buffer for channel %s failed: %s", channel_uuid, _urls_cut_to_host(str(exc))
+            )
             return {"status": "error", "fatal": True, "message": str(exc)}
         except RuntimeError as exc:
             # Not ready yet. The addon keeps asking while it waits for the first playlist, so this is where a start

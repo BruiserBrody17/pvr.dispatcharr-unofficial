@@ -402,8 +402,20 @@ int main(int argc, char** argv)
   curl_global_init(CURL_GLOBAL_ALL);
   set("host", "127.0.0.1");
   set("port", std::to_string(g_port));
-  set("username", "u");
-  set("password", "p");
+  set("username", what == "no_username" ? "" : "u");
+  set("password", what == "no_username" ? "" : "p");
+  // HOST_SETTING: the Host field as a user might type it, "%PORT%" standing for the fake's port. The Port setting is
+  // then the unused 9191, so only the typed port reaches the fake.
+  if (const char* typedHost = getenv("HOST_SETTING"))
+  {
+    std::string typed = typedHost;
+    if (const size_t at = typed.find("%PORT%"); at != std::string::npos)
+    {
+      typed.replace(at, 6, std::to_string(g_port));
+      set("port", "9191");
+    }
+    set("host", typed);
+  }
   set("timeout", getenv("TMO") ? getenv("TMO") : "5");
   set("live_timeshift_mode", "2");
   set("api_key", "");
@@ -1661,6 +1673,23 @@ int main(int argc, char** argv)
           FAIL("a report carried the message '%s'; an empty one makes Kodi use its own localized text", m.c_str());
     }
   }
+  else if (what == "no_username")
+  {
+    // The state after an install: no login may be sent (Dispatcharr throttles them per address), and the user must be
+    // told once what is missing.
+    sleep_ms(dur);
+    int n = -1;
+    A()->GetChannelsAmount(I(), &n);
+    const int logins = StatCount("POST /api/accounts/token/");
+    const std::string states = Joined(ConnSnapshot());
+    INFO("logins %d, notifications %ld, conn=[%s]", logins, g_notifyCount.load(), states.c_str());
+    if (logins != 0)
+      FAIL("%d logins were sent with no username", logins);
+    if (g_notifyCount != 1)
+      FAIL("%ld notifications, expected exactly one", g_notifyCount.load());
+    if (!states.empty()) // Kodi shows "access denied" as a notice of its own beside the addon's
+      FAIL("the connection states reported were [%s], expected none", states.c_str());
+  }
   else if (what == "connection_resend")
   {
     // Kodi drops a ConnectionStateChange() made while the client's calls are blocked (on Kodi 21 a PVR manager
@@ -2016,6 +2045,7 @@ int main(int argc, char** argv)
     }
     http("/__reset");
     Seen last = base;
+    long sleepTriggers = 0;
     size_t p = 0;
     while (p <= ops.size())
     {
@@ -2133,7 +2163,11 @@ int main(int argc, char** argv)
         last = lists("after clear");
       }
       else if (op.rfind("sleep", 0) == 0)
+      {
+        const long triggersBefore = g_triggerCount;
         sleep_ms(atoi(op.c_str() + 5));
+        sleepTriggers += g_triggerCount - triggersBefore;
+      }
       else if (op == "relist")
         last = lists("relist");
     }
@@ -2197,6 +2231,10 @@ int main(int argc, char** argv)
       if (states.empty() || states.back() != want)
         FAIL("the connection states reported were [%s], expected the last to be %s", Joined(states).c_str(), want);
     }
+    // FP_EXPECT_SLEEP_TRIGGERS=N: how often the addon asked Kodi to refresh a list during the sleep ops.
+    if (const char* n = getenv("FP_EXPECT_SLEEP_TRIGGERS"))
+      if (sleepTriggers != atol(n))
+        FAIL("%ld list triggers during the sleep, expected %s", sleepTriggers, n);
     // FP_EXPECT_NOTIFY=N: exactly that many notifications.
     if (const char* n = getenv("FP_EXPECT_NOTIFY"))
       if (g_notifyCount != atol(n))

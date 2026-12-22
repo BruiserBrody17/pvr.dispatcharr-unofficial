@@ -656,8 +656,11 @@ private:
   // The addon's own writes (AddTimer()/UpdateTimer()/DeleteTimer()/...)
   // don't wait out this TTL at all -- see
   // InvalidateAndTriggerRecordingUpdate()/InvalidateAndTriggerTimerUpdate().
+  // After a failed fetch both leave the server alone for kRecordingsAndTimersFailureRetrySeconds, unless an
+  // invalidation came since. ignoreFailureGate is for a timer the user is editing or deleting, whose lookup is worth
+  // the one request.
   bool EnsureRecordingsLoaded();
-  bool EnsureTimerRulesLoaded();
+  bool EnsureTimerRulesLoaded(bool ignoreFailureGate = false);
   const dispatcharr::Channel* FindChannelByUid(int uid) const;
   // Shared by GetTimers() (SetEPGUid) and GetRecordings() (SetEPGEventId)
   // -- the broadcast id (see dispatcharr::ComputeBroadcastId(), EpgTagUtil.h)
@@ -728,6 +731,11 @@ private:
   void InvalidateAndTriggerTimerUpdate();
   // Both, timers first: the order the in-progress latch depends on (see HandleRealtimeUpdateMessage()), under one lock.
   void InvalidateAndTriggerTimerAndRecordingUpdate();
+  // The same, `delay` from now on a tracked thread.
+  void InvalidateAndTriggerTimerAndRecordingUpdateLater(std::chrono::seconds delay);
+  // Asks for a saved series rule's evaluation again, on a tracked thread, until it is known to have happened (a few
+  // times at most), refreshing the lists after each. For CreateSeriesRule()'s evaluationPendingOut.
+  void EvaluateSeriesRulesLater(const std::string& tvgId);
   // AddTimer(), UpdateTimer() and DeleteTimer(), one method per timer kind (series rule, recurring rule, one-time
   // recording): each answers whether it succeeded and sets `error` when not, for the override's common tail.
   // UpdateOneTimeTimer() alone can also answer Kodi early, skipping that tail (a recording that is gone, or an edit
@@ -747,7 +755,8 @@ private:
   // The tvg_id a series rule on this channel is created with (DispatcharrClient::ResolveSeriesRuleTvgId()), or ""
   // for an unknown channel; shared by AddSeriesTimer() and UpdateSeriesTimer() for a channel the rule cache does not
   // answer. Takes m_dataMutex for the channel lookup only.
-  std::string ResolveChannelSeriesRuleTvgId(int channelUid);
+  // False, with `error` set, when the server did not answer the lookup.
+  bool ResolveChannelSeriesRuleTvgId(int channelUid, std::string& tvgIdOut, std::string& error);
   // If m_client's current API key differs from keyBefore (captured by the
   // caller right before whatever DispatcharrClient call may have
   // self-healed it -- see OpenRecordedStream()'s own comment for why this
@@ -887,12 +896,8 @@ private:
   // every one of potentially hundreds of channels independently retried
   // the full fetch -- up to `timeout`*4 (120s default) each for a
   // genuine timeout -- rather than one failure being noticed once and
-  // left alone for a short while. Not applied to
-  // m_recordingsCachedAt/m_seriesRulesCachedAt's
-  // own much shorter (2-second) TTL -- those are refreshed far less
-  // densely (not in a per-channel loop), and that cache's whole point is
-  // favoring freshness, so a failure backoff there would be a bigger,
-  // more deliberate design tradeoff than this fix intends to make.
+  // left alone for a short while. Recordings and timer rules have their
+  // own, much shorter one (kRecordingsAndTimersFailureRetrySeconds).
   std::chrono::steady_clock::time_point m_channelsLastFailedAt{};
   std::chrono::steady_clock::time_point m_epgLastFailedAt{};
   // Consecutive /output/epg failures that were a durable rejection (a 4xx,
@@ -977,6 +982,24 @@ private:
   // above. Two separate timestamps: recordings and timer-rules are
   // fetched (and go stale) independently of each other.
   static constexpr int kRecordingsAndTimersCacheTtlSeconds = 2;
+  // How long a failed fetch of either is left alone. One Kodi refresh asks for the timers and then the recordings, and
+  // without this each call sent its own requests and waited out its own full timeouts. A failure with no answer at all
+  // holds back both lists, not just its own: the next request would only wait out another timeout, by which time a
+  // stamp on the first alone has expired. An invalidation clears it, so a change made by the user or announced by the
+  // server never waits.
+  static constexpr int kRecordingsAndTimersFailureRetrySeconds = 10;
+  // EvaluateSeriesRulesLater()'s wait before each try, and how many: the wait is the request timeout's default, which
+  // is how long the addon used to give the evaluation.
+  static constexpr int kLateEvaluationRetrySeconds = 30;
+  static constexpr int kLateEvaluationMaxTries = 3;
+  std::chrono::steady_clock::time_point m_recordingsLastFailedAt{};
+  std::chrono::steady_clock::time_point m_timerRulesLastFailedAt{};
+  // Whether the one early retry of a run of failures has been scheduled, reset by a success. Kodi was answered with
+  // the old list and asks again only at the next refresh (up to an hour), and the call after a failure, which used to
+  // recover from a single bad answer, is now held back. One per run, so a server that stays down is not asked in a
+  // loop. Guarded by m_dataMutex, as the two stamps are.
+  bool m_recordingsRetryScheduled = false;
+  bool m_timerRulesRetryScheduled = false;
   std::vector<dispatcharr::Recording> m_cachedRecordings;
   std::chrono::steady_clock::time_point m_recordingsCachedAt{};
   // Whether recordings / series rules have ever been committed, which invalidation does NOT reset. The cached-at

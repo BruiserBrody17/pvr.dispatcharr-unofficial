@@ -126,6 +126,7 @@ docs/CLOSED_ITEMS.md|setting|escaped_exception_ctor
 docs/CLOSED_ITEMS.md|setting|m_instances
 docs/CLOSED_ITEMS.md|setting|m_lowspeedtime
 docs/CLOSED_ITEMS.md|setting|new_client_behind_seconds
+docs/CLOSED_ITEMS.md|setting|no_username
 docs/CLOSED_ITEMS.md|setting|permission_classes_by_action
 docs/CLOSED_ITEMS.md|setting|redis_chunk_ttl
 docs/CLOSED_ITEMS.md|setting|system_settings
@@ -145,7 +146,6 @@ docs/OPEN_ITEMS.md|function|GetRecordedStreamTimes
 docs/OPEN_ITEMS.md|function|GetResumePoint
 docs/OPEN_ITEMS.md|function|GetWindow
 docs/OPEN_ITEMS.md|function|IsWindowActive
-docs/OPEN_ITEMS.md|function|NormalizeHostSetting
 docs/OPEN_ITEMS.md|function|OnPreInstall
 docs/OPEN_ITEMS.md|function|ReCreate
 docs/OPEN_ITEMS.md|function|SettingsWritesBlocked
@@ -224,9 +224,11 @@ docs/TEST_COVERAGE.md|function|check_doc_files
 docs/TEST_COVERAGE.md|function|check_prefix
 docs/TEST_COVERAGE.md|function|gmtime_r
 docs/TEST_COVERAGE.md|function|source_time
+docs/TEST_COVERAGE.md|setting|connection_state
 docs/TEST_COVERAGE.md|setting|dvr_settings
 docs/TEST_COVERAGE.md|setting|escaped_exception
 docs/TEST_COVERAGE.md|setting|escaped_exception_ctor
+docs/TEST_COVERAGE.md|setting|no_username
 docs/TEST_COVERAGE.md|setting|offset_cross_check
 docs/TEST_COVERAGE.md|setting|refresh_events
 docs/TIMESHIFT.md|function|CallChannelMenuHook

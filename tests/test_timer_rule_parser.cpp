@@ -166,3 +166,18 @@ TEST_CASE("ParseRecurringRuleJson keeps Sunday (6) from a parsed answer", "[Time
   // upper bound (the 2026-12-18 test-effectiveness sweep).
   CHECK(ParseRecurringRuleJson(json::parse(R"({"days_of_week":[0,6]})")).daysOfWeek == std::vector<int>{0, 6});
 }
+
+TEST_CASE("WasSeriesEvaluationSkipped recognises only the answer of a busy evaluation", "[TimerRuleParser]")
+{
+  const json busy = {{"status", "skipped"}, {"reason", "concurrent evaluation in progress"}};
+  CHECK(WasSeriesEvaluationSkipped({{"success", true}, {"scheduled", 0}, {"details", json::array({busy})}}));
+
+  CHECK_FALSE(WasSeriesEvaluationSkipped({{"success", true}, {"scheduled", 0}, {"details", json::array()}}));
+  CHECK_FALSE(WasSeriesEvaluationSkipped({{"scheduled", 2}, {"details", json::array({busy, busy})}}));
+  // A rule skipped for a reason of its own was looked at; asking again would not change it.
+  CHECK_FALSE(WasSeriesEvaluationSkipped(
+      {{"details", json::array({json{{"status", "skipped"}, {"reason", "no_channel_for_epg"}}})}}));
+  for (const json& odd :
+       {json(), json("skipped"), json::array({busy}), json{{"details", busy}}, json{{"details", {1}}}})
+    CHECK_FALSE(WasSeriesEvaluationSkipped(odd));
+}

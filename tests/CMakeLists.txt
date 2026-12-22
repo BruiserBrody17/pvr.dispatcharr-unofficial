@@ -119,6 +119,8 @@ add_executable(pvr_dispatcharr_tests
   test_recording_http_util.cpp
   test_recording_directory.cpp
   test_channel_renumbering.cpp
+  test_guide_load.cpp
+  test_host_setting.cpp
   test_channel_lineup_change.cpp
   test_api_key_recovery.cpp
   test_api_key_refusal.cpp

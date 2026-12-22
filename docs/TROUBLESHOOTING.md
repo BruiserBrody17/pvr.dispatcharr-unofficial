@@ -138,6 +138,14 @@ global IPv6 address.
 **What to do:** in Dispatcharr, open Settings, then Network Access, then "M3U / EPG Endpoints", and add the Kodi device's
 address or range.
 
+**If there is no HTTP 403**, look for the `guide loaded:` line in `kodi.log` (after `0.14.7` / `0.13.7`). It counts the
+programmes, and how many channels have a guide:
+
+- **0 programmes**, or `sent a guide with no programmes`: Dispatcharr has no guide data to give. Check its EPG sources.
+- **Programmes, but 0 channels with a guide:** the guide's channel ids match none of your channels. Please report it.
+- **`more than one channel uses channel number ...`:** Dispatcharr's guide can't tell channels with the same number
+  apart, so the addon gives them none rather than a wrong one. Give each its own number in Dispatcharr.
+
 ## The guide is empty or errors after moving a Kodi 21 profile to Kodi 22
 
 **You see:** after you start Kodi 22 on a profile that was used with Kodi 21, the guide is empty or shows errors while

@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**103 open, 527 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**97 open, 533 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -40,14 +40,13 @@ confirmed. The open ones came from:
   in-progress recording's resume point, the shorter guide refetch and other fixes, lifecycle notes, a Kodi
   limitation and the mutation pass's unfinished part. Its test gaps (on a test-only branch), stale comments and docs,
   and branch drift were fixed the same day; three open entries gained new facts.
-- Seventeen from the 2026-12-19 eight-part sweep (eight read-only reviews run one after another: fault injection
+- Eleven from the 2026-12-19 eight-part sweep (eight read-only reviews run one after another: fault injection
   through the glue harness, a look ahead at Dispatcharr's `dev` branch, upgrades and saved state, logs against the
   troubleshooting guide, setting text against behaviour, resource buildup over long uptime, test-suite robustness and
-  a fuzz run): two to check live, seven fixes known (waits, an empty guide, retries, host
-  settings, logging), two design decisions, five on Dispatcharr's next release (0.35.0, out 2026-12-21; the five
-  entries now say what shipped) and a CI fuzz smoke test. Nothing grew
-  without bound and the fuzz run found no C++ defect. Its test gaps and its small fixes were fixed the same day;
-  four open entries gained new facts.
+  a fuzz run): two to check live, one fix known (smaller logging fixes), two design decisions, five on Dispatcharr's
+  next release (0.35.0, out 2026-12-21; the five entries now say what shipped) and a CI fuzz smoke test. Nothing grew
+  without bound and the fuzz run found no C++ defect. Its test gaps and its small fixes were fixed the same day, six
+  more on 2026-12-22; four open entries gained new facts.
 - Two from the 2026-12-22 live checks (the certificate fix, and playback on Dispatcharr 0.35.0): artwork addresses saved
   with certificate checking off, and the slow open of a long recording Dispatcharr could not convert. The 0.35.0
   playback results are in the entries on how a live channel starts and on the catch-up proxy pool.
@@ -58,7 +57,7 @@ this branch's code); what each one found and how it was resolved here is in [CLO
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 7 |
-| Open: Fix known, not yet done | 37 |
+| Open: Fix known, not yet done | 31 |
 | Open: Architectural / concurrency | 4 |
 | Open: Design decision needed | 4 |
 | Open: Release, CI and manual testing | 7 |
@@ -66,7 +65,7 @@ this branch's code); what each one found and how it was resolved here is in [CLO
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 16 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 469 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 475 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 48 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -589,72 +588,6 @@ the file, passing `notifyViewer=false`, so if the file also fails (404, 403) the
 passes `viewerAsked` there (`ef4760b`). The `false` was meant to keep notices from opens the viewer did not ask for, but
 Kodi 21 never opens a recording unasked, so it only hides a real failure. Fix: drop the argument (default `true`) and
 update `finished_hls_gone`'s expectation on this branch.
-
-#### Adding a timer waits the full request timeout on each of its optional lookups
-
-**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (fault injection); LOW; bug (a long block on Kodi's call);
-glue.** The programme search behind an EPG timer, `ResolveSeriesRuleTvgId()`'s epgdata lookup and the series rule's
-`evaluate/` call are all best effort (the timer is created whatever they answer), but none passes
-`ShortRequestTimeoutMs()`, so each waits the configured timeout (30 s by default) against a server that accepts and
-never answers. Kodi calls `AddTimer()` synchronously (`PVRTimers.cpp`), so an EPG timer can hold the caller 30 s and a
-series rule up to 60 s. Reproduced: `TMO=30 FP_EXPECT_MAX_MS=9000 BIN=pvr_harness tests/glue/run.sh fault_probe 0 add
-"f_search=hang"` (also `f_epgdata=hang`, `f_series_eval=hang`) took 30 s per call. Fix: the short bound (5 s) on those
-three requests, as catch-up already has; add the run to `ci.sh`. Behaviour change.
-
-#### A well-formed guide with no programmes replaces a populated one for the whole refresh interval
-
-**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (fault injection); LOW; robustness; glue.**
-`EnsureEpgLoaded()` swaps in any successful parse, so a 200 with `<tv></tv>`, or channels with no `<programme>`,
-replaces a full guide and is stamped fresh for `epg_refresh_hours`. Kodi keeps the tags it has, so the visible guide
-does not blank, but nothing new arrives and the addon's own lookups (recording-to-programme links, catch-up checks) run
-on nothing until the next refresh. Truncated XML, HTML and empty bodies are already refused. Whether 0.34.1 can emit
-such a guide mid-refresh is not known. Reproduced: `FP_EXPECT_KEEP=1 BIN=pvr_harness tests/glue/run.sh fault_probe 0
-lists "f_epg=emptytv"` fails. Fix: when the held guide has programmes and the new parse has none, keep the old one and
-stamp a non-durable failure (the one-minute retry). Behaviour change.
-
-#### A failed recordings or timer-rules fetch is sent again on every Kodi call, each waiting the full timeout
-
-**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (fault injection); LOW; robustness (request storm, blocked PVR
-threads); glue.** Channels and guide have a one-minute failure gate (`kChannelEpgFailureRetryMinutes`);
-`EnsureRecordingsLoaded()` and `EnsureTimerRulesLoaded()` record no failure time. Under a failing recordings list each
-of `GetTimersAmount`, `GetTimers`, `GetRecordingsAmount` and `GetRecordings` sends its own request: 12 where a healthy
-pass sends 3, and against a server that never answers one Kodi refresh pass can block for 4 x the timeout. The stale
-lists are served correctly. Reproduced: `FP_EXPECT_MAX="GET /api/channels/recordings/=3" BIN=pvr_harness
-tests/glue/run.sh fault_probe 0 lists "f_recs=s502html"` fails. Related to "A failed first fetch of the recurring rules
-is answered to Kodi as no recurring rules". Fix: a short failure stamp (10-15 s) per cache, checked beside the TTL, with
-explicit invalidation still bypassing it. Behaviour change.
-
-#### The host and username settings are used unvalidated
-
-**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (setting text vs behaviour); LOW; robustness; unit-testable.**
-`FormatHostForUrl()` brackets anything containing `:` as IPv6, so a host entered as `http://name` or `name:9191` builds
-`http://[http://name]:9191`, and a leading or trailing space also gives a malformed URL; the user sees only
-"unreachable". A trailing `/` (`name/`) builds `http://name/:9191/api/...`, so the login POST, password included, goes
-to port 80 (or 443) of that host. An empty username (the state after install) is sent as a real login. Checked with curl
-against localhost for each shape. Fix: a pure `NormalizeHostSetting()` (trim, strip a scheme, strip a trailing `/` or
-path, split a non-IPv6 `:port`), and a "not configured" state with one notification while the username is empty.
-Behaviour change.
-
-#### An empty guide after a successful fetch is never logged, and the shared-number refusal needs both debug switches
-
-**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (logs vs TROUBLESHOOTING); MEDIUM; diagnosability; log and
-docs only.** "Guide empty, channels play" has four causes the log cannot tell apart once `/output/epg` answers 200: no
-programmes sent, XMLTV channel ids not matching the channels' keys (the lookup misses silently), two channels sharing a
-number (the addon then reports no guide for both, on purpose), or a stale guide kept. The guide load logs only failures,
-and `GetEPGForChannel()`'s shared-number refusal is a DEBUG line behind `m_debugLogging`. TROUBLESHOOTING has no entry
-for it. Fix: one line per guide load (programmes, channel ids, how many channels matched), one WARNING when
-`FindAmbiguousChannelNumbers()` is non-empty and changed, and a TROUBLESHOOTING entry for shared numbers.
-
-#### A timeshift buffer that fails for good writes nothing to Dispatcharr's log, and its ffmpeg.log is deleted with it
-
-**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (logs vs TROUBLESHOOTING); MEDIUM; diagnosability; plugin log
-only.** When ffmpeg exits before its first segment (a provider limit, a 403, no connection), the `BufferFailedError`
-branch of `timeshift_buffer`'s action handling tears the buffer down and returns the message, with no logger call; the
-server log shows `started ffmpeg pid=...` and then nothing. The cause and the last ffmpeg lines go only into the answer,
-which reaches `kodi.log`, and the teardown removes the channel folder with `ffmpeg.log`. The bug template asks for
-Dispatcharr's logs for a plugin issue. An ordinary stop is also unlogged. On 0.34 Celery may log the raised error on the
-action path (not confirmed); the file-server manifest route logs nothing. Fix: a WARNING with the channel and message in
-the fatal branch and an INFO line on teardown. Moves the plugin's version.
 
 #### Seven smaller logging fixes: levels, wording and missing lines
 

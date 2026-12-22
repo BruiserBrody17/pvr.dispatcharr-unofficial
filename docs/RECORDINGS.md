@@ -2255,7 +2255,10 @@ or the lookup fails, so a channel without this kind of drift (the common
 case) is unaffected. Confirmed end-to-end against the live instance:
 deleted the stale rule, recreated it through Kodi with the fix deployed,
 and Dispatcharr immediately scheduled a real recording for the specific
-upcoming episode that had never been matched before.
+upcoming episode that had never been matched before. (Since 2026-12-22 the
+fallback is for a lookup the server refused. One it never answered fails the
+save with an error instead: the rule could otherwise be saved under the wrong
+`tvg_id`, the very failure above.)
 
 **A series rule's own row in Kodi's Timer rules list showed `12/31/1969`
 as its start and end time -- reported live (2026-09-10), right after the

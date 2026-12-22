@@ -64,8 +64,8 @@ without guide data has none; open it from Kodi's Recordings list instead.
 7. If you have narrowed **Settings → Network Access → Stream Endpoints**, it must allow each Kodi device's address **and**
    loopback (`127.0.0.1`). The buffer reads the stream from inside the container: most channels are checked against
    the Kodi device's own address (as Kodi sees it on its local network, which is not the same address behind NAT or a
-   VPN), and channels whose stream profile is Redirect against loopback. A refused start shows in Kodi's log as
-   "the stream was refused with HTTP 403".
+   VPN), and channels whose stream profile is Redirect against loopback. A refused start shows in Kodi's and
+   Dispatcharr's logs as "the stream was refused with HTTP 403".
 
 ### Modular installs (Dispatcharr 0.34 and later)
 
@@ -75,7 +75,7 @@ Celery container:
 - Publish the Buffer server port on the `celery` service (for example `- 9192:9192` under its `ports:`).
 - Leave **Internal base URL** at its default, or set it to the web container's address (`http://web:9191` with the
   default compose file). `127.0.0.1` inside the Celery container is not Dispatcharr; a start that cannot connect shows
-  in Kodi's log as "the buffer could not connect to ...".
+  in Kodi's and Dispatcharr's logs as "the buffer could not connect to ...".
 - In step 7 above, the Celery container's own address (on its Docker network) takes loopback's place. If you set
   `DISPATCHARR_TRUSTED_PROXIES`, include that address too, or every buffer is judged by it instead of by the Kodi
   device's address.

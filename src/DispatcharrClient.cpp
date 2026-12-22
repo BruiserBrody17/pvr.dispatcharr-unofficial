@@ -695,6 +695,12 @@ bool DispatcharrClient::EnsureAuthenticated(std::string& error, long timeoutMsOv
     if (!m_accessToken.empty() && std::chrono::steady_clock::now() < m_accessTokenExpiry)
       return true;
   }
+  // The state after an install. Sent, it was a rejected login that counted toward Dispatcharr's login throttle.
+  if (m_config.username.empty())
+  {
+    error = "no Dispatcharr username is set in the addon's settings";
+    return false;
+  }
 
   // Only a thread that needs a new token waits here, one at a time, across the network calls below. After
   // getting the lock it looks again: whoever held it may have just authenticated, or failed and set a backoff
@@ -1511,10 +1517,10 @@ void DispatcharrClient::SendTimeshiftHeartbeat(const std::string& channelUuid, c
   }
 }
 
-bool DispatcharrClient::GetRecordings(std::vector<Recording>& out, std::string& error)
+bool DispatcharrClient::GetRecordings(std::vector<Recording>& out, std::string& error, long* httpStatusOut)
 {
   json response;
-  const json* list = FetchList(kRecordingsPath, "recordings", response, error);
+  const json* list = FetchList(kRecordingsPath, "recordings", response, error, {"results"}, httpStatusOut);
   if (!list)
     return false;
 
@@ -1853,13 +1859,13 @@ bool DispatcharrClient::ExtendRecording(int recordingId, int extraMinutes, std::
   return Request("POST", path, body, response, error);
 }
 
-bool DispatcharrClient::GetTimerRules(std::vector<TimerRule>& out, std::string& error)
+bool DispatcharrClient::GetTimerRules(std::vector<TimerRule>& out, std::string& error, long* httpStatusOut)
 {
   // Confirmed against a live instance: the response is {"rules": [...]}, not a bare array and not the usual DRF
   // {"results": [...]} wrapper, so "rules" is looked for first, "results" second. The truncation guard is harmless here
   // in practice (no DRF pagination on this endpoint, confirmed live) but every list goes through it.
   json response;
-  const json* list = FetchList(kSeriesRulesPath, "series-rules", response, error, {"rules", "results"});
+  const json* list = FetchList(kSeriesRulesPath, "series-rules", response, error, {"rules", "results"}, httpStatusOut);
   if (!list)
     return false;
 
@@ -1890,14 +1896,16 @@ bool DispatcharrClient::CreateOneTimeRecording(int channelId, time_t start, time
   // no title, no description and a timestamp for a file name. So the programme is looked up and sent the way
   // Dispatcharr's own guide sends it (id, title, sub_title, description, tvg_id); the id keeps the server's poster and
   // episode lookups working, which a bare title would not. The lookup is best effort: an older Dispatcharr without the
-  // search endpoint, or any failure, leaves the window-only body, i.e. the server's own enrichment, as before.
+  // search endpoint, or any failure, leaves the window-only body, i.e. the server's own enrichment, as before. So it
+  // gets the short bound: Kodi waits in AddTimer() for it.
   json programFields;
   if (isEpgBased && start > 0)
   {
     json lookup;
     std::string lookupError;
     if (Request("GET", std::string(kEpgProgramSearchPath) + dispatcharr::BuildProgramLookupQuery(channelId, start),
-                json(), lookup, lookupError))
+                json(), lookup, lookupError, /*withAuth=*/true, /*retryOnAuthFailure=*/1, /*httpStatusOut=*/nullptr,
+                ShortRequestTimeoutMs()))
     {
       programFields = dispatcharr::ParseProgramLookupResponse(lookup, start, end);
     }
@@ -1951,32 +1959,64 @@ bool DispatcharrClient::UpdateOneTimeRecording(int recordingId, time_t start, ti
   return Request("PATCH", std::string(kRecordingsPath) + std::to_string(recordingId) + "/", body, response, error);
 }
 
-std::string DispatcharrClient::ResolveSeriesRuleTvgId(int epgDataId, const std::string& fallbackTvgId)
+bool DispatcharrClient::ResolveSeriesRuleTvgId(int epgDataId, const std::string& fallbackTvgId, std::string& tvgIdOut,
+                                               std::string& error)
 {
+  tvgIdOut = fallbackTvgId;
   if (epgDataId <= 0)
-    return fallbackTvgId;
+    return true;
 
-  std::string error;
+  // The full bound here, unlike the lookup below: the rule's own POST needs the same sign-in right after.
   if (!EnsureAuthenticated(error))
-    return fallbackTvgId;
+    return false;
 
   json response;
+  long httpStatus = 0;
+  std::string lookupError;
   std::string path = std::string(kEpgDataPath) + std::to_string(epgDataId) + "/";
-  if (!Request("GET", path, json(), response, error))
+  if (!Request("GET", path, json(), response, lookupError, /*withAuth=*/true, /*retryOnAuthFailure=*/1, &httpStatus,
+               ShortRequestTimeoutMs()))
   {
-    kodi::Log(ADDON_LOG_DEBUG, "pvr.dispatcharr-unofficial: ResolveSeriesRuleTvgId: lookup failed for epg_data %d: %s",
-              epgDataId, error.c_str());
-    return fallbackTvgId;
+    if (httpStatus == 0)
+    {
+      error = "could not look up the channel's guide data: " + lookupError;
+      return false;
+    }
+    kodi::Log(
+        ADDON_LOG_WARNING,
+        "pvr.dispatcharr-unofficial: the lookup of guide data %d for a series rule failed, using the channel's own "
+        "tvg_id: %s",
+        epgDataId, lookupError.c_str());
+    return true;
   }
   std::string resolvedTvgId = FieldOr<std::string>(response, "tvg_id", "");
-  return resolvedTvgId.empty() ? fallbackTvgId : resolvedTvgId;
+  if (!resolvedTvgId.empty())
+    tvgIdOut = std::move(resolvedTvgId);
+  return true;
+}
+
+bool DispatcharrClient::EvaluateSeriesRules(const std::string& tvgId, long timeoutMsOverride)
+{
+  std::string error;
+  if (!EnsureAuthenticated(error))
+    return false;
+  json body = tvgId.empty() ? json::object() : json{{"tvg_id", tvgId}};
+  json response;
+  long httpStatus = 0;
+  if (!Request("POST", std::string(kSeriesRulesPath) + "evaluate/", body, response, error, /*withAuth=*/true,
+               /*retryOnAuthFailure=*/1, &httpStatus, timeoutMsOverride))
+    return httpStatus != 0;
+  return !dispatcharr::WasSeriesEvaluationSkipped(response);
 }
 
 bool DispatcharrClient::CreateSeriesRule(int channelId, const std::string& tvgId, const std::string& titlePattern,
                                          bool recordNewOnly, const std::string& titleMode,
                                          const std::string& description, const std::string& descriptionMode,
-                                         bool untaggedIsNew, int epgSourceId, std::string& error)
+                                         bool untaggedIsNew, int epgSourceId, std::string& error,
+                                         bool* evaluationPendingOut)
 {
+  if (evaluationPendingOut)
+    *evaluationPendingOut = false;
   if (!EnsureAuthenticated(error))
     return false;
 
@@ -2038,12 +2078,11 @@ bool DispatcharrClient::CreateSeriesRule(int channelId, const std::string& tvgId
 
   // Ask Dispatcharr to evaluate the new rule immediately so upcoming
   // recordings show up right away rather than waiting for its own
-  // background scheduler.
-  std::string evalError;
-  json evalBody = tvgId.empty() ? json::object() : json{{"tvg_id", tvgId}};
-  json evalResponse;
-  Request("POST", std::string(kSeriesRulesPath) + "evaluate/", evalBody, evalResponse, evalError);
-  // A failed evaluate call is non-fatal: the rule was still created.
+  // background scheduler. The short bound, since Kodi waits for this; the
+  // server goes on evaluating after it. Non-fatal: the rule was still created.
+  const bool evaluated = EvaluateSeriesRules(tvgId, ShortRequestTimeoutMs());
+  if (evaluationPendingOut)
+    *evaluationPendingOut = !evaluated;
   return true;
 }
 
@@ -2065,10 +2104,10 @@ bool DispatcharrClient::DeleteSeriesRule(const std::string& title, const std::st
   return Request("DELETE", path, json(), response, error);
 }
 
-bool DispatcharrClient::GetRecurringRules(std::vector<RecurringRule>& out, std::string& error)
+bool DispatcharrClient::GetRecurringRules(std::vector<RecurringRule>& out, std::string& error, long* httpStatusOut)
 {
   json response;
-  const json* list = FetchList(kRecurringRulesPath, "recurring-rules", response, error);
+  const json* list = FetchList(kRecurringRulesPath, "recurring-rules", response, error, {"results"}, httpStatusOut);
   if (!list)
     return false;
 
