@@ -147,7 +147,6 @@ docs/OPEN_ITEMS.md|function|GetWindow
 docs/OPEN_ITEMS.md|function|IsWindowActive
 docs/OPEN_ITEMS.md|function|NormalizeHostSetting
 docs/OPEN_ITEMS.md|function|OnPreInstall
-docs/OPEN_ITEMS.md|function|QueueDelete
 docs/OPEN_ITEMS.md|function|ReCreate
 docs/OPEN_ITEMS.md|function|SettingsWritesBlocked
 docs/OPEN_ITEMS.md|function|StopClient

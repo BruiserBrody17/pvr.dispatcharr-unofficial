@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**101 open, 527 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**103 open, 527 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -48,13 +48,16 @@ confirmed. The open ones came from:
   entries now say what shipped) and a CI fuzz smoke test. Nothing grew
   without bound and the fuzz run found no C++ defect. Its test gaps and its small fixes were fixed the same day;
   four open entries gained new facts.
+- Two from the 2026-12-22 live checks (the certificate fix, and playback on Dispatcharr 0.35.0): artwork addresses saved
+  with certificate checking off, and the slow open of a long recording Dispatcharr could not convert. The 0.35.0
+  playback results are in the entries on how a live channel starts and on the catch-up proxy pool.
 
 Every sweep, audit and live check not named above has nothing left open (most were made on `Piers` and checked against
 this branch's code); what each one found and how it was resolved here is in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 
 | Section | Entries |
 |---|---|
-| Open: Needs a live check | 6 |
+| Open: Needs a live check | 7 |
 | Open: Fix known, not yet done | 37 |
 | Open: Architectural / concurrency | 4 |
 | Open: Design decision needed | 4 |
@@ -62,7 +65,7 @@ this branch's code); what each one found and how it was resolved here is in [CLO
 | Open: Upstream (Dispatcharr) or documentation accuracy | 20 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
-| Open: Refactoring and optimization | 15 |
+| Open: Refactoring and optimization | 16 |
 | Closed (in CLOSED_ITEMS.md): Fixed | 469 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 48 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
@@ -178,6 +181,17 @@ The addon's keep-alive runs every 10 s with a 5 s retry and a 2 s bound (`Timesh
 10 s the keep-alive alone cannot hold a paused buffer. Manifest polls also refresh the buffer while Kodi asks for stream
 times, so a reap was not shown by reading. Check live with the value at 5 and a paused viewer; if it reaps, raise the
 minimum to 15 or 20 or state a floor in the help. Plugin behaviour change.
+
+#### Kodi can keep artwork addresses that skip the certificate check after the check is turned back on
+
+**Opened 2026-12-22, from the live check of the certificate fix (Kodi 22.0 RC2); LOW; lead; live-only.** With "Verify SSL
+certificate" off, `WithCertificateOption()` adds `verifypeer=false` to the artwork addresses Kodi fetches itself, and
+Kodi saves some of those addresses in its own databases. After the check was turned back on, a saved address still
+carried the option. The addon could not connect at that moment (the certificate was self-signed), so it could not hand
+Kodi new addresses. The next successful refresh is expected to replace them, which was not tested. Only artwork is
+affected: a stream's address is built at each play. Check live with a server whose certificate becomes valid: turn the
+check back on, let the lists and the guide refresh, and look for the option in Kodi's TV and guide databases. If it
+stays, a line in the setting's help is probably enough.
 
 ### Fix known, not yet done
 
@@ -1152,6 +1166,12 @@ it, the setting was renamed before release to `advanced_stream_analysis` ("Advan
 The `live:channel:{uuid}:metadata` hash still carries `stream_id` and `stream_switch_time`, which the plugin's
 stream-switch detection reads; 0.35.0 only adds keys. The re-timing is now due, and should note which value the lab
 server's saved proxy settings hold.
+**Playback checked live on 0.35.0 (2026-12-22; the lab server, Kodi 22.0 RC2 and 21.3 on Windows, `timeshift_buffer`
+0.8.21):** three channels on Kodi 22 and two on Kodi 21 played in Off mode, two on each in Local mode, and three and two
+in Server-side mode; every Local and Server-side play also survived a 12 s pause and a 10 s seek back, with no `Packet
+corrupt` line. Picture was moving about 2.5 to 3.3 s after the open in Off mode, 1.7 to 2.9 s in Local and 2.3 to 4.4 s
+in Server-side. A recording in progress and finished recordings played, paused and sought on both. Still due: the
+timings with the stream analysis switch on and off, the twenty cold starts, and the two constants.
 
 #### Dispatcharr 0.35.0 drops the guide's `xmltv_ns` episode number for season 0 or episode 0
 
@@ -1182,6 +1202,9 @@ ships: re-run `CATCHUP.md`'s seek timing, and add a TROUBLESHOOTING line for the
 it (changelog: #2080, and the two STREAMS network-restriction entries under Security). `apps/timeshift/views.py` drops
 the busy-session preempt and wait for per-stream holds on one shared slot; `network_access_allowed(..., "STREAMS")`
 guards catch-up and both recording views. Seek timing is now due.
+**Partly checked live on 0.35.0 (2026-12-22):** both recording views (the finished file and the HLS playlist) play for
+the lab account. Catch-up and its seek timing were not checked, and the 403 was not
+provoked.
 
 #### Dispatcharr's plugin framework: a new 503 from `run/`, safe mode, and stricter manifest versions on a branch
 
@@ -1529,3 +1552,18 @@ takes two runs instead of one. The tests that index the tuple by position need f
 on 8 cores, against 3.8 s for `tools/run_catch2_shards.py` with one shard per core and 5.4 s for `ctest -j`. CI and the
 Stop hook already shard (2026-11-27). Proposal: document the sharded runner or `ctest -j` as the everyday command,
 noting that the WebSocketClient cases assert wall-clock bounds and can flake under load.
+
+#### A long recording Dispatcharr could not convert takes about 13 s to open
+
+**Opened 2026-12-22, from the live check of playback on Dispatcharr 0.35.0; LOW payoff; rare.** When its final conversion
+fails (`remux_success` false), Dispatcharr keeps the HLS segments as the only copy, so the addon opens the finished
+recording through the in-progress path and `RefreshInProgressRecordingManifest()` asks for the size of every segment
+first. Measured on a long recording, a few thousand segments: 12.9 s of a 13.0 s open on Kodi 22, and much the same on
+Kodi 21, with the existing 16 requests at a time. Reopening within 15 minutes should use the cached sizes (not
+measured here). A possible fix is to size the first segments, start playing, and size the rest in the background, but
+Kodi would then see the length grow and a seek past the sized part would have to wait. Weigh that against how rare the
+case is.
+That recording also played badly (stutter, seeks landing at the start, thousands of `large audio sync error` lines), which
+is not the addon's doing: its audio timestamps stand still in the server's own segment files, 125 audio packets spanning
+0.00 s where the video spans 3.99 s. The fault is older than 0.35.0, and the converted
+recordings checked do not have it.
