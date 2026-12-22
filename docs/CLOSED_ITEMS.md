@@ -8,12 +8,13 @@
 
 #### Adding a timer waits the full request timeout on each of its optional lookups
 
-**Opened 2026-12-19, from the eight-part sweep (fault injection); fixed 2026-12-22; glue only, not run on a real Kodi.**
-The programme search behind an EPG timer, `ResolveSeriesRuleTvgId()`'s guide-data lookup and the series rule's
-`evaluate/` call are best effort, but each waited the configured timeout (30 s) while Kodi waited in `AddTimer()`.
-**Fixed:** all three use the short bound (`ShortRequestTimeoutMs()`, 5 s). The sign-in before the guide-data lookup keeps
-the full bound, because the rule's own POST needs it anyway. Three harness runs (`f_search`, `f_epgdata` and
-`f_series_eval=hang`) took 30 s per call before and must stay under 9 s. Two things the review of the branch found:
+**Opened 2026-12-19, from the eight-part sweep (fault injection); fixed 2026-12-22; confirmed live, except the two
+lookups.** The programme search behind an EPG timer, `ResolveSeriesRuleTvgId()`'s guide-data lookup and the series
+rule's `evaluate/` call are best effort, but each waited the configured timeout (30 s) while Kodi waited in
+`AddTimer()`. **Fixed:** all three use the short bound (`ShortRequestTimeoutMs()`, 5 s). The sign-in before the
+guide-data lookup keeps the full bound, because the rule's own POST needs it anyway. Three harness runs (`f_search`,
+`f_epgdata` and `f_series_eval=hang`) took 30 s per call before and must stay under 9 s. Two things the review of the
+branch found:
 
 - **`evaluate/` can still be running when the addon stops waiting**, and Dispatcharr runs one evaluation at a time: a
   second rule saved meanwhile is answered 200 at once with `details: [{"status": "skipped", "reason": "concurrent
@@ -22,6 +23,12 @@ the full bound, because the rule's own POST needs it anyway. Three harness runs 
   ask again 30 s later, three times at most, refreshing the lists after each. Harness: `eval_busy=1`.
 - **The guide-data lookup is not harmless to skip**: a rule saved under the channel's own `tvg_id` where its guide has
   another reports success and never records. With no answer the save now fails with an error; a refusal still falls back.
+
+**Confirmed live 2026-12-22** (Kodi 22.0 RC2 and 21.3 on Windows, a real Dispatcharr 0.35.0 behind a proxy holding the
+`evaluate/` answers back 12 s): two series rules added one after the other took about 6.5 s each, each evaluation was
+asked for again 35 s after the first request, and both rules had their recordings on the server and in Kodi. The
+"skipped" answer is real: 17 of 40 parallel `evaluate/` calls got it. The programme search and the guide-data lookup
+were not held back live.
 
 #### A well-formed guide with no programmes replaces a populated one for the whole refresh interval
 
@@ -34,49 +41,61 @@ aged out the empty one is taken. Whether Dispatcharr can really answer this way 
 
 #### A failed recordings or timer-rules fetch is sent again on every Kodi call, each waiting the full timeout
 
-**Opened 2026-12-19, from the eight-part sweep (fault injection); fixed 2026-12-22; glue only, not run on a real
-Kodi.** Neither `EnsureRecordingsLoaded()` nor `EnsureTimerRulesLoaded()` recorded a failure, so each of the four calls
-of one Kodi refresh sent its own request and waited its own timeout. **Fixed:** a failed fetch is left alone for 10 s
+**Opened 2026-12-19, from the eight-part sweep (fault injection); fixed 2026-12-22; confirmed live.** Neither
+`EnsureRecordingsLoaded()` nor `EnsureTimerRulesLoaded()` recorded a failure, so each of the four calls of one Kodi
+refresh sent its own request and waited its own timeout. **Fixed:** a failed fetch is left alone for 10 s
 (`kRecordingsAndTimersFailureRetrySeconds`). Every invalidation (a change made in Kodi, a realtime event, the periodic
 refresh, a wake) clears that, and one that arrives while the fetch is failing is not covered by it. Editing or deleting
 a timer ignores it, since those look the rule up. A failing recurring-rules list counts too, being fetched with the
-series rules, so a view-only account, always refused it, has both lists asked for every 10 s at most instead of 2.
-In the harness the failing recordings list went from 12 requests to 1. The review of the branch found two gaps, both
-fixed with it: against a server that never answers, the wait for the other lists outlasted the 10 s, so a failure with
-no answer now holds back both lists and skips the recurring rules (one refresh round of the harness, 12 s timeout: 84 s
+series rules, so a view-only account, always refused it, has both lists asked for every 10 s at most instead of 2. In
+the harness the failing recordings list went from 12 requests to 1. The review of the branch found two gaps, both fixed
+with it: against a server that never answers, the wait for the other lists outlasted the 10 s, so a failure with no
+answer now holds back both lists and skips the recurring rules (one refresh round of the harness, 12 s timeout: 84 s
 before, 12 s after); and a single bad answer left Kodi with the old list until its next refresh, so the first failure of
 a run has the lists asked for once more when the 10 s are over.
 
+**Confirmed live 2026-12-22** (the same two Kodis, 30 s timeout, a proxy that stopped answering during a refresh): the
+refresh waited for the recordings request alone, asked for neither rule list, and Kodi kept every timer. About 50 s
+after the proxy answered again the lists were fetched.
+
 #### The host and username settings are used unvalidated
 
-**Opened 2026-12-19, from the eight-part sweep (setting text vs behaviour); fixed 2026-12-22; glue and unit tests, not
-run on a real Kodi.** `http://name` and `name:9191` were bracketed as IPv6 literals, and `name/` sent the login, password
-included, to port 80 of that host. **Fixed:** `NormalizeHostSetting()` (`HostSetting.h`) takes off blanks, an http(s)
-scheme and a path. A port typed into **Host** wins over the **Port** setting, and `https://` turns HTTPS on, since
-ignoring it would have sent the password in clear text; `http://` never turns HTTPS off. What it does not understand it
-leaves as typed. The stored setting is not rewritten: only the client and the API key's owner stamp see the corrected
-address, because Kodi's deliveries are compared with what was typed. One log line names the address really used. With no
-username, `EnsureAuthenticated()` sends no login and one notification per start says what to enter. Kodi is not told
-"access denied" as well: it would show that as a second notice, and it ignores a client only after "connecting". The harness runs a pasted address (`HOST_SETTING`) and `no_username`; both fail with the fix taken
-out.
+**Opened 2026-12-19, from the eight-part sweep (setting text vs behaviour); fixed 2026-12-22; confirmed live.**
+`http://name` and `name:9191` were bracketed as IPv6 literals, and `name/` sent the login, password included, to port 80
+of that host. **Fixed:** `NormalizeHostSetting()` (`HostSetting.h`) takes off blanks, an http(s) scheme and a path. A
+port typed into **Host** wins over the **Port** setting, and `https://` turns HTTPS on, since ignoring it would have
+sent the password in clear text; `http://` never turns HTTPS off. What it does not understand it leaves as typed. The
+stored setting is not rewritten: only the client and the API key's owner stamp see the corrected address, because Kodi's
+deliveries are compared with what was typed. One log line names the address really used. With no username,
+`EnsureAuthenticated()` sends no login and one notification per start says what to enter. Kodi is not told "access
+denied" as well: it would show that as a second notice, and it ignores a client only after "connecting". The harness
+runs a pasted address (`HOST_SETTING`) and `no_username`; both fail with the fix taken out.
+
+**Confirmed live 2026-12-22** (Kodi 22.0 RC2 and 21.3): a whole address with blanks around it, and the wrong **Port**,
+connected and left the account's API key alone; with no username there was one notice, no login and no "access denied".
+Saving another setting in Kodi's dialog with such an address in **Host** was not tried.
 
 #### An empty guide after a successful fetch is never logged, and the shared-number refusal needs both debug switches
 
-**Opened 2026-12-19, from the eight-part sweep (logs vs TROUBLESHOOTING); fixed 2026-12-22; log text only.** Once
-`/output/epg` answered 200 the log could not tell the causes of an empty guide apart. **Fixed:** one line per guide load
-(`SummariseGuideLoad()`, `GuideLoad.h`) with the programmes, the channel ids, how many channels have a guide and how many
-share a number, a WARNING when no channel got one; one WARNING naming the shared channel numbers when that set changes;
-and one when an empty guide is refused. TROUBLESHOOTING's empty-guide section says what each means.
+**Opened 2026-12-19, from the eight-part sweep (logs vs TROUBLESHOOTING); fixed 2026-12-22; log text only, seen live.**
+Once `/output/epg` answered 200 the log could not tell the causes of an empty guide apart. **Fixed:** one line per guide
+load (`SummariseGuideLoad()`, `GuideLoad.h`) with the programmes, the channel ids, how many channels have a guide and
+how many share a number, a WARNING when no channel got one; one WARNING naming the shared channel numbers when that set
+changes; and one when an empty guide is refused. TROUBLESHOOTING's empty-guide section says what each means.
+
+Both the load line and the shared-number warning appeared on Kodi 22.0 RC2 and 21.3 against a real Dispatcharr, with
+plausible counts (2026-12-22).
 
 #### A timeshift buffer that fails for good writes nothing to Dispatcharr's log, and its ffmpeg.log is deleted with it
 
 **Opened 2026-12-19, from the eight-part sweep (logs vs TROUBLESHOOTING); fixed 2026-12-22 (`timeshift_buffer` 0.8.22);
-unit tests only.** The reason a buffer failed went only into the answer to Kodi, and the teardown deleted `ffmpeg.log`.
+unit tests only; the live check is an open item, "The failed-buffer log lines have not been seen on a real
+Dispatcharr".** The reason a buffer failed went only into the answer to Kodi, and the teardown deleted `ffmpeg.log`.
 **Fixed:** a WARNING with the channel and the message, once per failure and not while a restart is replacing the buffer,
-and an INFO line whenever a buffer ends, the counterpart of "started ffmpeg pid=...". ffmpeg's lines can name a provider's
-URL, account included, on a Redirect-profile channel, so in this log line every URL is cut to its scheme and host
-(`_urls_cut_to_host()`), and what follows it on that line is dropped, since a password can hold a space, a quote or a
-slash. The answer to Kodi is unchanged.
+and an INFO line whenever a buffer ends, the counterpart of "started ffmpeg pid=...". ffmpeg's lines can name a
+provider's URL, account included, on a Redirect-profile channel, so in this log line every URL is cut to its scheme and
+host (`_urls_cut_to_host()`), and what follows it on that line is dropped, since a password can hold a space, a quote or
+a slash. The answer to Kodi is unchanged.
 
 #### With **Verify SSL certificate** off, the URLs Kodi fetches itself still verified the certificate
 

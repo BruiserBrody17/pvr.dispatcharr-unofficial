@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**95 open, 544 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**96 open, 544 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -46,16 +46,17 @@ confirmed. The open ones came from:
   next release (0.35.0, out 2026-12-21; the five entries now say what shipped) and a CI fuzz smoke test. Nothing grew
   without bound and the fuzz run found no C++ defect. Its test gaps and its small fixes were fixed the same day, six
   more on 2026-12-22; four open entries gained new facts.
-- Two from the 2026-12-22 live checks (the certificate fix, and playback on Dispatcharr 0.35.0): artwork addresses saved
-  with certificate checking off, and the slow open of a long recording Dispatcharr could not convert. The 0.35.0
-  playback results are in the entries on how a live channel starts and on the catch-up proxy pool.
+- Three from the 2026-12-22 live checks (the certificate fix, playback on Dispatcharr 0.35.0, and the reliability
+  fixes): the failed-buffer log lines still to be seen on a real server, artwork addresses saved with certificate
+  checking off, and the slow open of a long recording Dispatcharr could not convert. The 0.35.0 playback results are in
+  the entries on how a live channel starts and on the catch-up proxy pool.
 
 Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
 in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 
 | Section | Entries |
 |---|---|
-| Open: Needs a live check | 6 |
+| Open: Needs a live check | 7 |
 | Open: Fix known, not yet done | 30 |
 | Open: Architectural / concurrency | 3 |
 | Open: Design decision needed | 4 |
@@ -175,6 +176,14 @@ Kodi new addresses. The next successful refresh is expected to replace them, whi
 affected: a stream's address is built at each play. Check live with a server whose certificate becomes valid: turn the
 check back on, let the lists and the guide refresh, and look for the option in Kodi's TV and guide databases. If it
 stays, a line in the setting's help is probably enough.
+
+#### The failed-buffer log lines have not been seen on a real Dispatcharr
+
+**Opened 2026-12-22, from the live check of the reliability fixes; LOW; diagnosability; `timeshift_buffer` 0.8.22.** The
+WARNING of a buffer that failed for good and the INFO line of an ended one have unit tests only; the rest of that change
+was confirmed on real Kodis the same day. To do, on a throwaway Dispatcharr whose log can be read: open a channel whose
+provider refuses the stream, best one with a Redirect profile, in Server-side mode. Expected: one WARNING naming the
+cause and one "ended the buffer" line, neither with an account or a token in it.
 
 ### Fix known, not yet done
 
