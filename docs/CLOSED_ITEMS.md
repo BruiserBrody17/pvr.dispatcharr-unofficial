@@ -6,10 +6,31 @@
 
 ### Fixed
 
+#### With **Verify SSL certificate** off, the URLs Kodi fetches itself still verified the certificate
+
+**Opened 2026-12-19, from the eight-part sweep (setting text vs behaviour); fixed 2026-12-22; confirmed live on Kodi 22.0
+RC2 and 21.3 (Windows).** `verify_ssl` reached only the addon's own curl handles. Off and Local mode live TV, catch-up,
+logos, posters and guide icons are fetched by Kodi, whose `CCurlFile` verifies the peer unless the URL carries the
+`verifypeer=false` protocol option, so with a self-signed certificate the lists loaded and Server-side timeshift played
+but the rest failed. **Fixed:** with verification off, `WithCertificateOption()` (`StreamPropertyUtil.h`, tested) adds
+that option to every https URL on the configured server that Kodi is given. An image on any other host stays verified.
+**What it cannot fix:** `CCurlFile` turns off `CURLOPT_SSL_VERIFYPEER` only, and libcurl still checks that the
+certificate names the host (measured with libcurl 8.5 and OpenSSL 3.0: accepted under the right name, error 60 under
+another), so a certificate made for another name, or without the IP address the user typed, still fails there. **What it
+also turns off:** the option covers redirects, so for a channel on Dispatcharr's Redirect profile the provider's
+certificate goes unchecked in Off and Local mode (it was checked before); Kodi has no per-host form. The help text and
+TROUBLESHOOTING say both. inputstream.ffmpegdirect's FFmpeg open mode ignores the option (from its source); the addon
+uses the default one. The harness's `tls_urls` checks every URL handed over. **Live, 2026-12-22,** with
+inputstream.ffmpegdirect 22.2.12 and 21.3.8, against the harness's fake server extended with real video, images and a
+self-signed certificate: live TV in Off and Local mode, catch-up with the option off and on, a channel logo, a guide
+icon, a poster and a channel redirected to a second self-signed server all worked; on the build before the fix live TV,
+catch-up and all three images failed. A certificate for another name still failed, on the server and on the redirect's
+target, and nothing was fetched with verification back on.
+
 #### Guide broadcast ids at or above 2^31 could not be found in Kodi's guide database, so Kodi reminders were deleted
 
 **Opened 2026-12-18, from the review sweep (Kodi's PVR call contract); fixed 2026-12-22; confirmed
-live on Kodi 22.0 RC2 (Windows), not on Kodi 21.** `ComputeBroadcastId()` used all 32 bits. Kodi 21 and 22 store `iBroadcastUid` with a
+live on Kodi 22.0 RC2 and 21.3 (Windows).** `ComputeBroadcastId()` used all 32 bits. Kodi 21 and 22 store `iBroadcastUid` with a
 signed `%i` and look it up with `%u` (`EpgDatabase.cpp`), so an id with the top bit set, about half of all channels, was
 never found by uid again once the entry was stored: `CPVRTimers::UpdateEntries()` deleted a Kodi reminder on it as "epg
 event no longer present", and a timer's guide link fell back to the first entry within two minutes. **Fixed:** the id is
@@ -18,7 +39,7 @@ the guide Kodi takes the new id over, since it matches them by start time, and `
 times, not ids. A programme that has already left the guide export keeps its old id in Kodi's database, so on those
 channels a past entry loses its recording marker and "Play recording" until it ages out (Kodi's past days, 1 by
 default); the recording itself is unaffected. Tested in `test_epg_tag_util.cpp`. **Live, 2026-12-22, before and after on
-one profile:** the old build left every guide row of the affected channels negative in `Epg22.db`, half of the rows with
+one profile, the same on both Kodi versions:** the old build left every guide row of the affected channels negative in `Epg22.db` (`Epg16.db`), half of the rows with
 a real server's guide, and reminders on two such channels were gone within three seconds of being set, while one on an
 unaffected channel stayed. After upgrading in place no row still to air was negative, reminders on affected channels
 survived a restart, and those that came due fired.
@@ -26,7 +47,7 @@ survived a restart, and those that came due fired.
 #### A channel or recording whose id could not be read reached Kodi as id 0, and Kodi deleted the real channels
 
 **Opened 2026-12-19, from the eight-part sweep (fault injection); fixed 2026-12-22; reproduced in the glue harness
-and on Kodi 22.0 RC2 (Windows).** The list fetches read `id` with `FieldOr(item, "id", 0)` and reported success whatever came back, so string, missing or
+and on Kodi 22.0 RC2 and 21.3 (Windows).** The list fetches read `id` with `FieldOr(item, "id", 0)` and reported success whatever came back, so string, missing or
 out-of-range ids made every channel `iUniqueId` 0: the guide went empty and Kodi deleted the real channels with their
 per-channel settings. Recordings all became recording 0 and the one-off timers vanished. **Fixed:** `ParseItemsWithIds()`
 (`JsonFieldUtil.h`) leaves out an item whose id is not a whole number from 1 to `INT_MAX`, logged as a warning once per
@@ -39,7 +60,7 @@ the new one kept all seven with their ids, and logged the warning.
 #### An unlisted server time zone silently put recurring timers on UTC and undid the user's own choice at every start
 
 **Opened 2026-12-19, from the eight-part sweep (setting text vs behaviour); fixed 2026-12-22; confirmed in the glue
-harness and on Kodi 22.0 RC2 (Windows), not on Kodi 21.** For a server zone the table lacks, `SyncTimezoneFromDispatcharr()` wrote `manual` on every
+harness and on Kodi 22.0 RC2 and 21.3 (Windows).** For a server zone the table lacks, `SyncTimezoneFromDispatcharr()` wrote `manual` on every
 start: with the manual offset left at 0, recurring timers ran off by the server's whole UTC offset with only a debug line
 to show for it, and a listed zone picked by hand was overwritten. **Fixed:** (1) saving a recurring timer while the zone
 is `manual`, the offset is 0 and the server is not on UTC shows a notice, once per session, and the sync logs a warning
@@ -50,8 +71,8 @@ zone is the one it was last synced against (`dispatcharr_timezone_info`); if the
 listed one was selected for the old zone and goes back to `manual`. That setting is therefore now written after the zone,
 not before it, and a write of it that Kodi drops is tried again. Zones on UTC all year (`IsAlwaysUtcZone()`, checked against the system's tz data for 2026 to 2028) are
 left alone. Tested in `test_timezone_util.cpp` and by the harness's four `zone_unlisted` scenarios. **Live, 2026-12-22,
-through Kodi's own timer dialog:** two new recurring timers gave one notice and one log warning, disabling a timer gave
-none (the popup then is Kodi's own "Timer disabled") and a new start time did; a listed pick survived two restarts, where
+through Kodi's own timer dialog:** two new recurring timers gave one notice and one log warning; disabling a timer gave
+none (the popup then is Kodi's own "Timer disabled") and a new start time did (both on Kodi 22 only); a listed pick survived two restarts, where
 the old build put it back to `manual` on the first, and followed the server's zone when that changed. The write dropped
 by an open settings dialog was checked in the harness only.
 
@@ -103,7 +124,7 @@ consistently slower; it is now "Catch-up through inputstream.ffmpegdirect (exper
 (string 30012) is applied only to the addon's own curl and WebSocket requests (`DispatcharrClient.cpp`'s
 `CURLOPT_SSL_VERIFYPEER`), while live TV in Off mode, catch-up and artwork are URLs handed to Kodi, whose `CCurlFile`
 verifies the peer unless told otherwise; its help and a new `docs/TROUBLESHOOTING.md` entry now say so. Making Kodi skip
-the check too (`verifypeer=false` on those URLs) was left as an open item; done 2026-12-22, its live check on Kodi 21 outstanding.
+the check too (`verifypeer=false` on those URLs) was left as an open item; done 2026-12-22.
 
 #### The plugins raised on malformed action parameters and on some damaged values of their own
 

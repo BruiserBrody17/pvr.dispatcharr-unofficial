@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**100 open, 537 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**99 open, 538 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -39,10 +39,10 @@ confirmed. The open ones came from:
   in-progress recording's resume point, the shorter guide refetch and other fixes, lifecycle notes, a Kodi
   limitation and the mutation pass's unfinished part. Its test gaps (on a test-only branch), stale comments and docs,
   and branch drift were fixed the same day; three open entries gained new facts.
-- Eighteen from the 2026-12-19 eight-part sweep (eight read-only reviews run one after another: fault injection
+- Seventeen from the 2026-12-19 eight-part sweep (eight read-only reviews run one after another: fault injection
   through the glue harness, a look ahead at Dispatcharr's `dev` branch, upgrades and saved state, logs against the
   troubleshooting guide, setting text against behaviour, resource buildup over long uptime, test-suite robustness and
-  a fuzz run): three to check live, seven fixes known (waits, an empty guide, retries, host
+  a fuzz run): two to check live, seven fixes known (waits, an empty guide, retries, host
   settings, logging), two design decisions, five on Dispatcharr's next release (0.35.0, out 2026-12-21; the five
   entries now say what shipped) and a CI fuzz smoke test. Nothing grew
   without bound and the fuzz run found no C++ defect. Its test gaps and its small fixes were fixed the same day;
@@ -53,7 +53,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 
 | Section | Entries |
 |---|---|
-| Open: Needs a live check | 6 |
+| Open: Needs a live check | 5 |
 | Open: Fix known, not yet done | 36 |
 | Open: Architectural / concurrency | 3 |
 | Open: Design decision needed | 4 |
@@ -62,7 +62,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 15 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 478 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 479 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -143,35 +143,6 @@ the `inputstream` property only against enabled inputstream addons and, with no 
 stream with the same URL and mime type (`DVDFactoryInputStream.cpp`, `InputStreamAddon.cpp`). So Local mode without the
 addon should play like Off (no pause or rewind, no error). Check live with the addon disabled; if confirmed, correct the
 two help strings and the doc, and consider a one-time notice when Local is chosen and the addon is absent.
-
-#### With **Verify SSL certificate** off, the URLs Kodi fetches itself still verify the certificate
-
-**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (setting text vs behaviour); MEDIUM; bug; the URL helper is
-unit-testable, the rest is live-only.** `verify_ssl` reaches only the addon's own curl handles (`DispatcharrClient`'s
-request setup and `WebSocketClient`). Off-mode live TV (`BuildLiveStreamUrl()`, whose URL carries only
-`|Connection=close`), the default catch-up URL, channel logos and recording posters are handed to Kodi, whose
-`CCurlFile` verifies the peer unless the URL carries the `verifypeer=false` protocol option (Kodi 22
-`xbmc/filesystem/CurlFile.cpp`; Kodi 21 the same). So with HTTPS and a self-signed certificate the channels, guide and
-recordings list load and Server-side timeshift plays, but Off-mode live TV and catch-up fail and logos are missing. From
-reading Kodi's source; Local mode and the experimental catch-up option (inputstream.ffmpegdirect opens the URL) not
-checked. The help text (strings.po #30012) and TROUBLESHOOTING now say what the setting covers. **Fixed in code 2026-12-22, confirmed
-on Kodi 22, live check on Kodi 21 outstanding:** with verification off, `WithCertificateOption()` (`StreamPropertyUtil.h`, tested) adds `verifypeer=false`
-to every https URL on the configured server that Kodi is given: live TV in Off and Local mode, catch-up, logos, posters
-and guide icons. An image on any other host stays verified. From inputstream.ffmpegdirect's source (`Omega` and
-`Piers`), its default open mode hands the URL with its options to Kodi's own `CCurlFile`, so the experimental catch-up
-option should follow too; in its FFmpeg open mode the option is ignored. **What it cannot fix:** `CCurlFile` turns off
-`CURLOPT_SSL_VERIFYPEER` only, and libcurl still checks that the certificate names the host (measured 2026-12-22 with
-libcurl 8.5 and OpenSSL 3.0 against a local self-signed server: accepted under the right name, error 60 under another),
-so a certificate made for another name, or without the IP address the user typed, still fails there. The help text and
-TROUBLESHOOTING say so. **What it also turns off:** the option covers redirects, so for a channel on Dispatcharr's
-Redirect profile the provider's certificate goes unchecked in Off and Local mode (it was checked before); Kodi has no
-per-host form, and the help text says so. The harness's `tls_urls` checks every URL handed over from a self-signed
-server. **Live, 2026-12-22, on Kodi 22.0 RC2 (Windows, inputstream.ffmpegdirect 22.2.12)** against the harness's fake
-server extended with real video, images and a self-signed certificate: with verification off, live TV in Off and Local
-mode, catch-up with the option off and on, a channel logo, a guide icon, a poster and a channel redirected to a second
-self-signed server all worked, and on the build before the fix live TV, catch-up and all three images failed. A
-certificate for another name still failed, on the server and on the redirect's target, and nothing was fetched with
-verification back on. **Next:** the same on Kodi 21, once the fix is on `Omega`.
 
 #### A failed catch-up session gives the viewer no notice from the addon
 

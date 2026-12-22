@@ -101,7 +101,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`58c5f8d`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`0d98f0d`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -368,6 +368,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `e7041ba`, `ad27130` | `9ca051e` (`git cherry-pick -x` of `e7041ba` with `ad27130`'s `kodi_abi.h` helper folded in, its catch-up call shape differing on Kodi 21; left out as `Piers` only: the `streams2` scenario and the README's `warm_up` line; `TEST_COVERAGE.md`'s duplicate 2026-10-19 paragraph kept out; fast-forwarded) | The 2026-12-19 eight-part sweep's test and harness gaps closed. |
 | `ca28c11` | `ce68a26` (`git cherry-pick -x`; `CHANGELOG.md`'s Linux entry and `OPEN_ITEMS.md`'s counts by hand with `Omega`'s own wording; `MANUAL_TESTING.md`'s change left out, its Kodi 22-only check not being on `Omega`; plus the `Omega`-only removal of the `GetStreamTimes called` debug line, which `147334e` had already dropped here; fast-forwarded) | The 2026-12-19 eight-part sweep's small fixes: rule adoption retired, the admin level, 14-digit guide dates, two setting texts, the plugins' malformed input, and docs. |
 | `58c5f8d` | `d8af799` (`git cherry-pick -x`, clean; fast-forwarded) | The five open items filed from the 2026-12-19 look-ahead at Dispatcharr's `dev` branch say what 0.35.0 shipped, and the Redis leak entry notes 0.35.0 does not fix it. |
+| `0d98f0d` | `c0985d5` (`git cherry-pick -x`; `CHANGELOG.md`, `OPEN_ITEMS.md`'s counts and `tests/glue/ci.sh` by hand; `SyncTimezoneFromDispatcharr()` by hand, `Omega` having no held settings writes: `dispatcharr_timezone_info` is written plainly after the zone and read back; `kodi_abi.h`'s new channel-properties helper in Kodi 21's shape; the driver's part for held writes left out) | Lost reminders, wiped channels, self-signed playback and time zone resets. Checked live on Kodi 21.3 and 22.0 RC2; the closed entries say so on both branches. |
 
 ## Dependencies that differ by Kodi release
 
