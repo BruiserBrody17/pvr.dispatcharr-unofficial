@@ -762,7 +762,14 @@ def pvr_route(h, method, p, q, body):
             if method == "GET":
                 return h.J(200, {"rules": DB["series"]})
             if method == "POST" and p.endswith("evaluate/"):
-                return h.J(200, {"ok": True})
+                # eval_busy=N: the next N find another evaluation running, which Dispatcharr answers with a 200 at once
+                # (evaluate_series_rules_impl(), read at v0.33.0).
+                busy = ctl_int("eval_busy")
+                if busy > 0:
+                    CTL["eval_busy"] = str(busy - 1)
+                    skipped = {"status": "skipped", "reason": "concurrent evaluation in progress"}
+                    return h.J(200, {"success": True, "scheduled": 0, "details": [skipped]})
+                return h.J(200, {"success": True, "scheduled": 0, "details": []})
             if method == "POST":
                 # Dispatcharr's SeriesRulesAPIView.post(), read at v0.33.0: upsert by (tvg_id, title, epg_source_id); a
                 # pinned request with no exact match upgrades the unpinned rule of that title and tvg_id in place.

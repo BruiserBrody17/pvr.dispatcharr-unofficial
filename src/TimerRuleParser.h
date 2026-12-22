@@ -26,4 +26,9 @@ TimerRule ParseTimerRuleJson(const nlohmann::json& item);
 // skipped rather than treated as an error).
 RecurringRule ParseRecurringRuleJson(const nlohmann::json& item);
 
+// Whether POST /api/channels/series-rules/evaluate/ answered 200 without evaluating anything: Dispatcharr runs one
+// evaluation at a time and answers the others at once with details [{"status": "skipped", "reason": "concurrent
+// evaluation in progress"}] (evaluate_series_rules_impl(), read in 0.33.0's apps/channels/tasks.py).
+bool WasSeriesEvaluationSkipped(const nlohmann::json& response);
+
 } // namespace dispatcharr

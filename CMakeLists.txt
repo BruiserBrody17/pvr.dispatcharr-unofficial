@@ -201,6 +201,8 @@ set(DISPATCHARR_HEADERS
     src/RecordingHttpUtil.h
     src/RecordingDirectory.h
     src/ChannelRenumbering.h
+    src/GuideLoad.h
+    src/HostSetting.h
     src/InProgressSegmentCache.h
     src/RecordedStreamRegistry.h
     src/StreamWarmUp.h

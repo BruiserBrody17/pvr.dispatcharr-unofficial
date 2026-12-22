@@ -12,6 +12,8 @@
 #include "EdlDecision.h"
 #include "EpgTagUtil.h"
 #include "ExceptionGuard.h"
+#include "GuideLoad.h"
+#include "HostSetting.h"
 #include "RealtimeUpdateParser.h"
 #include "RecordingParser.h"
 #include "RecordingDirectory.h"
@@ -46,6 +48,7 @@
 #include <exception>
 #include <functional>
 #include <thread>
+#include <utility>
 
 using namespace dispatcharr;
 
@@ -143,6 +146,21 @@ void RunGuardedWorker(const char* name, const std::atomic<bool>& stopFlag, const
 std::string ComputeApiKeyOwnerServer(const Config& config)
 {
   return (config.useHttps ? "https://" : "http://") + config.host + ":" + std::to_string(config.port);
+}
+
+// The connection the client really makes for the settings as typed (NormalizeHostSetting()). Only the client and the
+// API key's owner stamp use it: m_lastAppliedConfig stays as typed, because Kodi's deliveries are compared with it and
+// a corrected host, port or scheme there would read as a change, and so a restart, at every save.
+Config EffectiveConfig(Config typed)
+{
+  const HostSetting address = NormalizeHostSetting(typed.host);
+  typed.host = address.host;
+  if (address.port > 0)
+    typed.port = address.port;
+  // Never the other way: http:// in the Host field does not turn off a "Use HTTPS" the user switched on.
+  if (address.https)
+    typed.useHttps = true;
+  return typed;
 }
 
 // The fields of a rule an edit is diffed on, name as the server has it.
@@ -1068,11 +1086,11 @@ void PVRDispatcharr::ReleaseHeldSettingsWrites()
 
 PVRDispatcharr::PVRDispatcharr(const kodi::addon::IInstanceInfo& instance, bool holdSettingsWrites)
     : CInstancePVRClient(instance), m_lastAppliedConfig(LoadConfigFromSettings()),
-      m_apiKeyOwnerHost(ComputeApiKeyOwnerServer(m_lastAppliedConfig)),
+      m_apiKeyOwnerHost(ComputeApiKeyOwnerServer(EffectiveConfig(m_lastAppliedConfig))),
       m_apiKeyOwnerUsername(m_lastAppliedConfig.username), m_constructionConfig(m_lastAppliedConfig),
       // The same snapshot, not a second read: a setting saved between two reads gave the client one config and the
       // change detection another. m_lastAppliedConfig is declared (so initialised) first.
-      m_client(m_lastAppliedConfig)
+      m_client(EffectiveConfig(m_lastAppliedConfig))
 {
   // A constructor that throws gets no destructor call, and its members are then destroyed with whatever it had started
   // still running: a detached task (the startup login schedules a connection report) left joinable in
@@ -1112,6 +1130,14 @@ void PVRDispatcharr::Initialise()
   constructionPadding.postAtStart = kodi::addon::GetSettingInt("recording_post_offset_minutes", -1);
   LoadRecordingEpgLinks();
   LoadRecurringAdoptionState();
+  {
+    const Config effective = EffectiveConfig(m_constructionConfig);
+    if (effective.host != m_constructionConfig.host)
+      kodi::Log(ADDON_LOG_WARNING,
+                "pvr.dispatcharr-unofficial: the Host setting should hold only a name or an IP address; connecting to "
+                "%s, port %d, %s",
+                effective.host.c_str(), effective.port, effective.useHttps ? "HTTPS" : "HTTP");
+  }
 
   // Keep this the instance's first request, before any worker thread below starts: the addon never calls
   // curl_global_init(), and where it carries its own libcurl (Android's static one) this call initialises it, which a
@@ -1126,7 +1152,15 @@ void PVRDispatcharr::Initialise()
   {
     std::string version, versionError;
     long versionStatus = -1;
-    if (m_client.GetServerVersion(version, versionError, &versionStatus))
+    const bool gotVersion = m_client.GetServerVersion(version, versionError, &versionStatus);
+    if (m_constructionConfig.username.empty())
+    {
+      // No login is attempted (EnsureAuthenticated()), so say what is missing; once per start, as this runs once. No
+      // "access denied" to Kodi beside it: Kodi would show that as a second notice, and nothing was refused.
+      kodi::QueueNotification(QUEUE_WARNING, "",
+                              "Enter your Dispatcharr address, username and password in the addon's settings.");
+    }
+    if (gotVersion)
       m_backendVersion = version;
     else
     {
@@ -2937,6 +2971,7 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
   groups = FilterChannelGroupsWithChannels(std::move(groups), channels);
 
   bool shouldTriggerKodiSync = false;
+  std::string newlySharedNumbers;
   // A renumbering drops the guide; it is destroyed with this, outside m_dataMutex (see EnsureEpgLoaded()'s swap).
   decltype(m_epgByChannelNumber) droppedGuide;
   {
@@ -2984,7 +3019,10 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
     // accumulated -- see m_ambiguousChannelNumbers's own comment
     // (PVRDispatcharr.h) for the real, live-confirmed bug this exists to
     // fix.
-    m_ambiguousChannelNumbers = dispatcharr::FindAmbiguousChannelNumbers(channels);
+    auto sharedNumbers = dispatcharr::FindAmbiguousChannelNumbers(channels);
+    if (sharedNumbers != m_ambiguousChannelNumbers)
+      newlySharedNumbers = dispatcharr::DescribeSharedNumbers(sharedNumbers);
+    m_ambiguousChannelNumbers = std::move(sharedNumbers);
     m_channels = std::move(channels);
     m_groups = std::move(groups);
     // The commit time, not the entry-time `now`: a caller that was waiting on
@@ -3052,6 +3090,13 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
   // periodic refresh used to cost Kodi a full, pointless channel/group
   // resync each time.
   fetchLock.unlock();
+  // Once per change, not per lookup: without it nothing said why these channels have no guide.
+  if (!newlySharedNumbers.empty())
+    kodi::Log(
+        ADDON_LOG_WARNING,
+        "pvr.dispatcharr-unofficial: more than one channel uses channel number %s; Dispatcharr's guide can't tell "
+        "them apart, so those channels get no guide until each has its own number",
+        newlySharedNumbers.c_str());
   if (shouldTriggerKodiSync)
   {
     kodi::Log(ADDON_LOG_DEBUG,
@@ -3289,6 +3334,7 @@ bool PVRDispatcharr::EnsureEpgLoaded()
   // m_epgLoadedAt, so this closes both without special-casing the
   // renumbering path separately.
   bool epgNeverLoadedBefore;
+  dispatcharr::GuideLoadSummary summary;
   {
     std::lock_guard<std::mutex> lock(m_dataMutex);
     // A channel renumbering detected while this guide was being fetched has already cleared
@@ -3302,7 +3348,19 @@ bool PVRDispatcharr::EnsureEpgLoaded()
                 "fetched again");
       return false;
     }
+    if (dispatcharr::ShouldKeepHeldGuide(m_epgByChannelNumber, parsed, time(nullptr)))
+    {
+      // Counted as a guide that cannot be used: tried again in a minute, then less and less often, since a server that
+      // keeps sending nothing would otherwise be asked every minute.
+      m_epgLastFailedAt = std::chrono::steady_clock::now();
+      ++m_epgDurableFailureCount;
+      kodi::Log(ADDON_LOG_WARNING,
+                "pvr.dispatcharr-unofficial: Dispatcharr sent a guide with no programmes; keeping the one already "
+                "loaded and trying again later");
+      return false;
+    }
     epgNeverLoadedBefore = dispatcharr::HasNeverLoadedSuccessfully(m_epgLoadedAt);
+    summary = dispatcharr::SummariseGuideLoad(parsed, m_channels, m_ambiguousChannelNumbers);
     // swap, not move-assign: the previous guide is destroyed below, outside m_dataMutex, which every channel switch
     // and guide call also takes (freeing it took 12 ms at 80,000 entries and 312 ms at 1.5 million).
     m_epgByChannelNumber.swap(parsed);
@@ -3319,6 +3377,11 @@ bool PVRDispatcharr::EnsureEpgLoaded()
   }
   fetchLock.unlock();
   parsed = {};
+  kodi::Log(summary.LooksWrong() ? ADDON_LOG_WARNING : ADDON_LOG_INFO,
+            "pvr.dispatcharr-unofficial: guide loaded: %zu programme(s) under %zu channel id(s); %zu of %zu channel(s) "
+            "have a guide, %zu left out for sharing a channel number",
+            summary.programmes, summary.guideIds, summary.channelsWithGuide, summary.channels,
+            summary.channelsSharingNumber);
   if (epgNeverLoadedBefore)
   {
     // Timers before recordings -- see HandleRealtimeUpdateMessage()'s own
@@ -3331,21 +3394,39 @@ bool PVRDispatcharr::EnsureEpgLoaded()
 bool PVRDispatcharr::EnsureRecordingsLoaded()
 {
   auto now = std::chrono::steady_clock::now();
-  uint64_t generationAtStart;
+  uint64_t generationAtStart, rulesGenerationAtStart;
   {
     // Same data-race fix as EnsureChannelsLoaded() above.
     std::lock_guard<std::mutex> lock(m_dataMutex);
     if (!dispatcharr::IsStaleSince(m_recordingsCachedAt, now,
-                                   std::chrono::seconds(kRecordingsAndTimersCacheTtlSeconds)))
+                                   std::chrono::seconds(kRecordingsAndTimersCacheTtlSeconds)) ||
+        !dispatcharr::IsRetryDue(m_recordingsLastFailedAt, now,
+                                 std::chrono::seconds(kRecordingsAndTimersFailureRetrySeconds)))
       return false;
     generationAtStart = m_recordingsGeneration;
+    rulesGenerationAtStart = m_seriesRulesGeneration;
   }
 
   std::vector<Recording> recordings;
   std::string error;
-  if (!m_client.GetRecordings(recordings, error))
+  long httpStatus = 0;
+  if (!m_client.GetRecordings(recordings, error, &httpStatus))
   {
     kodi::Log(ADDON_LOG_ERROR, "pvr.dispatcharr-unofficial: failed to load recordings: %s", error.c_str());
+    // Stamped when it failed, not when it started: a timeout alone outlasts the gate. Not over an invalidation that
+    // came meanwhile, whose own fetch must still go out.
+    bool retryLater = false;
+    {
+      std::lock_guard<std::mutex> lock(m_dataMutex);
+      const auto failedAt = std::chrono::steady_clock::now();
+      if (dispatcharr::IsFetchStillCurrent(generationAtStart, m_recordingsGeneration))
+        m_recordingsLastFailedAt = failedAt;
+      if (httpStatus == 0 && dispatcharr::IsFetchStillCurrent(rulesGenerationAtStart, m_seriesRulesGeneration))
+        m_timerRulesLastFailedAt = failedAt;
+      retryLater = !std::exchange(m_recordingsRetryScheduled, true);
+    }
+    if (retryLater)
+      InvalidateAndTriggerTimerAndRecordingUpdateLater(std::chrono::seconds(kRecordingsAndTimersFailureRetrySeconds));
     return false;
   }
 
@@ -3367,6 +3448,8 @@ bool PVRDispatcharr::EnsureRecordingsLoaded()
   }
   m_cachedRecordings = std::move(recordings);
   m_recordingsEverLoaded = true;
+  m_recordingsLastFailedAt = {};
+  m_recordingsRetryScheduled = false;
   // Not marked fresh when an invalidation landed while this fetch was running: its result
   // predates whatever that invalidation is about, and the next call must fetch again.
   if (dispatcharr::IsFetchStillCurrent(generationAtStart, m_recordingsGeneration))
@@ -3374,10 +3457,10 @@ bool PVRDispatcharr::EnsureRecordingsLoaded()
   return true;
 }
 
-bool PVRDispatcharr::EnsureTimerRulesLoaded()
+bool PVRDispatcharr::EnsureTimerRulesLoaded(bool ignoreFailureGate)
 {
   auto now = std::chrono::steady_clock::now();
-  uint64_t seriesGenerationAtStart;
+  uint64_t seriesGenerationAtStart, recordingsGenerationAtStart;
   {
     // Same data-race fix as EnsureChannelsLoaded() above. Gated on
     // m_seriesRulesCachedAt alone (not also on the recurring rules) --
@@ -3389,7 +3472,11 @@ bool PVRDispatcharr::EnsureTimerRulesLoaded()
     if (!dispatcharr::IsStaleSince(m_seriesRulesCachedAt, now,
                                    std::chrono::seconds(kRecordingsAndTimersCacheTtlSeconds)))
       return false;
+    if (!ignoreFailureGate && !dispatcharr::IsRetryDue(m_timerRulesLastFailedAt, now,
+                                                       std::chrono::seconds(kRecordingsAndTimersFailureRetrySeconds)))
+      return false;
     seriesGenerationAtStart = m_seriesRulesGeneration;
+    recordingsGenerationAtStart = m_recordingsGeneration;
   }
 
   // An empty rules list is itself a legitimate response (no series/
@@ -3413,8 +3500,14 @@ bool PVRDispatcharr::EnsureTimerRulesLoaded()
   std::vector<TimerRule> rules;
   std::vector<RecurringRule> recurringRules;
   std::string rulesError, recurringRulesError;
-  bool rulesOk = m_client.GetTimerRules(rules, rulesError);
-  bool recurringOk = m_client.GetRecurringRules(recurringRules, recurringRulesError);
+  long rulesStatus = 0, recurringStatus = 0;
+  bool rulesOk = m_client.GetTimerRules(rules, rulesError, &rulesStatus);
+  // Not after a request nobody answered: it would only wait out another timeout.
+  bool recurringOk = false;
+  if (rulesOk || rulesStatus != 0)
+    recurringOk = m_client.GetRecurringRules(recurringRules, recurringRulesError, &recurringStatus);
+  else
+    recurringRulesError = "not asked for, the server did not answer the request before";
   if (!rulesOk)
     kodi::Log(ADDON_LOG_ERROR, "pvr.dispatcharr-unofficial: failed to load series timer rules: %s", rulesError.c_str());
   if (!recurringOk)
@@ -3425,7 +3518,7 @@ bool PVRDispatcharr::EnsureTimerRulesLoaded()
     kodi::Log(ADDON_LOG_DEBUG,
               "pvr.dispatcharr-unofficial: timer-rules cache refreshed (series ok=%d, recurring ok=%d)", rulesOk,
               recurringOk);
-  std::lock_guard<std::mutex> lock(m_dataMutex);
+  std::unique_lock<std::mutex> lock(m_dataMutex);
   if (rulesOk)
   {
     m_cachedTimerRules = std::move(rules);
@@ -3435,7 +3528,28 @@ bool PVRDispatcharr::EnsureTimerRulesLoaded()
   }
   if (recurringOk)
     m_cachedRecurringRules = std::move(recurringRules);
-  return rulesOk && recurringOk;
+  // Either one failing: they are fetched together, so a recurring-rules request that hangs costs the same wait. For a
+  // view-only account, always refused the recurring rules, this only means asking every 10 s at most instead of 2.
+  if (rulesOk && recurringOk)
+  {
+    m_timerRulesLastFailedAt = {};
+    m_timerRulesRetryScheduled = false;
+    return true;
+  }
+  const auto failedAt = std::chrono::steady_clock::now();
+  if (dispatcharr::IsFetchStillCurrent(seriesGenerationAtStart, m_seriesRulesGeneration))
+    m_timerRulesLastFailedAt = failedAt;
+  const bool unanswered = rulesOk ? recurringStatus == 0 : rulesStatus == 0;
+  if (unanswered && dispatcharr::IsFetchStillCurrent(recordingsGenerationAtStart, m_recordingsGeneration))
+    m_recordingsLastFailedAt = failedAt;
+  // That refusal of a view-only account is permanent, so it is no failure to retry.
+  const bool onlyRefusedRecurring = rulesOk && recurringStatus == 403;
+  const bool retryLater = !onlyRefusedRecurring && !m_timerRulesRetryScheduled;
+  m_timerRulesRetryScheduled = !onlyRefusedRecurring;
+  lock.unlock();
+  if (retryLater)
+    InvalidateAndTriggerTimerAndRecordingUpdateLater(std::chrono::seconds(kRecordingsAndTimersFailureRetrySeconds));
+  return false;
 }
 
 const Channel* PVRDispatcharr::FindChannelByUid(int uid) const
@@ -4563,6 +4677,7 @@ void PVRDispatcharr::InvalidateAndTriggerRecordingUpdate()
   {
     std::lock_guard<std::mutex> lock(m_dataMutex);
     m_recordingsCachedAt = {};
+    m_recordingsLastFailedAt = {};
     ++m_recordingsGeneration;
   }
   TriggerRecordingUpdate();
@@ -4573,7 +4688,9 @@ void PVRDispatcharr::InvalidateAndTriggerTimerUpdate()
   {
     std::lock_guard<std::mutex> lock(m_dataMutex);
     m_recordingsCachedAt = {};
+    m_recordingsLastFailedAt = {};
     m_seriesRulesCachedAt = {};
+    m_timerRulesLastFailedAt = {};
     ++m_recordingsGeneration;
     ++m_seriesRulesGeneration;
   }
@@ -4588,12 +4705,46 @@ void PVRDispatcharr::InvalidateAndTriggerTimerAndRecordingUpdate()
   {
     std::lock_guard<std::mutex> lock(m_dataMutex);
     m_recordingsCachedAt = {};
+    m_recordingsLastFailedAt = {};
     m_seriesRulesCachedAt = {};
+    m_timerRulesLastFailedAt = {};
     ++m_recordingsGeneration;
     ++m_seriesRulesGeneration;
   }
   TriggerTimerUpdate();
   TriggerRecordingUpdate();
+}
+
+void PVRDispatcharr::InvalidateAndTriggerTimerAndRecordingUpdateLater(std::chrono::seconds delay)
+{
+  TrackDetachedThread(
+      [this, delay]()
+      {
+        if (SleepUnlessShuttingDown(delay))
+          InvalidateAndTriggerTimerAndRecordingUpdate();
+      });
+}
+
+void PVRDispatcharr::EvaluateSeriesRulesLater(const std::string& tvgId)
+{
+  TrackDetachedThread(
+      [this, tvgId]()
+      {
+        // Asked for again, not just waited for: an evaluation Dispatcharr skipped because another was running leaves
+        // the rule without recordings until its next guide refresh. Repeating one that did finish adds nothing.
+        for (int attempt = 0; attempt < kLateEvaluationMaxTries; ++attempt)
+        {
+          if (!SleepUnlessShuttingDown(std::chrono::seconds(kLateEvaluationRetrySeconds)))
+            return;
+          const bool evaluated = m_client.EvaluateSeriesRules(tvgId);
+          InvalidateAndTriggerTimerAndRecordingUpdate();
+          if (evaluated)
+            return;
+        }
+        kodi::Log(ADDON_LOG_WARNING,
+                  "pvr.dispatcharr-unofficial: could not confirm that Dispatcharr scheduled a saved series rule's "
+                  "recordings; it does so at its next guide refresh");
+      });
 }
 
 PVRDispatcharr::ApiKeyPersistScope::ApiKeyPersistScope(PVRDispatcharr& owner)
@@ -5780,7 +5931,7 @@ bool PVRDispatcharr::ComputeRecurringRuleFields(const kodi::addon::PVRTimer& tim
   return ok;
 }
 
-std::string PVRDispatcharr::ResolveChannelSeriesRuleTvgId(int channelUid)
+bool PVRDispatcharr::ResolveChannelSeriesRuleTvgId(int channelUid, std::string& tvgIdOut, std::string& error)
 {
   // Only the channel lookup itself needs m_dataMutex -- copy out the
   // two plain fields ResolveSeriesRuleTvgId() needs and release the
@@ -5806,12 +5957,15 @@ std::string PVRDispatcharr::ResolveChannelSeriesRuleTvgId(int channelUid)
       channelTvgId = ch->tvgId;
     }
   }
-  return channelFound ? m_client.ResolveSeriesRuleTvgId(epgDataId, channelTvgId) : "";
+  tvgIdOut.clear();
+  return !channelFound || m_client.ResolveSeriesRuleTvgId(epgDataId, channelTvgId, tvgIdOut, error);
 }
 
 bool PVRDispatcharr::AddSeriesTimer(const kodi::addon::PVRTimer& timer, std::string& error)
 {
-  const std::string tvgId = ResolveChannelSeriesRuleTvgId(static_cast<int>(timer.GetClientChannelUid()));
+  std::string tvgId;
+  if (!ResolveChannelSeriesRuleTvgId(static_cast<int>(timer.GetClientChannelUid()), tvgId, error))
+    return false;
   // dispatcharr::ResolveSeriesRuleMatchTitle() (TimerIdentity.h) is the
   // actual EPG-title match pattern Kodi's own "Search guide for" field
   // represents -- not GetTitle() ("Name", a separate, cosmetic label)
@@ -5822,11 +5976,16 @@ bool PVRDispatcharr::AddSeriesTimer(const kodi::addon::PVRTimer& timer, std::str
   // title mode is the one exception: it comes from the global series_rule_title_mode setting, and is ""
   // (key omitted, the server's own "exact") unless the user chose otherwise. Only a NEW rule reads it;
   // UpdateSeriesTimer() echoes the rule's own cached mode, so changing the setting never rewrites an existing rule.
-  return m_client.CreateSeriesRule(
+  bool evaluationPending = false;
+  const bool ok = m_client.CreateSeriesRule(
       static_cast<int>(timer.GetClientChannelUid()), tvgId,
       dispatcharr::ResolveSeriesRuleMatchTitle(timer.GetEPGSearchString(), timer.GetTitle()),
       timer.GetPreventDuplicateEpisodes() != 0, dispatcharr::SeriesRuleTitleModeForSetting(m_seriesRuleTitleMode),
-      /*description=*/"", /*descriptionMode=*/"", /*untaggedIsNew=*/false, /*epgSourceId=*/0, error);
+      /*description=*/"", /*descriptionMode=*/"", /*untaggedIsNew=*/false, /*epgSourceId=*/0, error,
+      &evaluationPending);
+  if (evaluationPending)
+    EvaluateSeriesRulesLater(tvgId);
+  return ok;
 }
 
 bool PVRDispatcharr::AddRecurringTimer(const kodi::addon::PVRTimer& timer, std::string& error)
@@ -5960,21 +6119,11 @@ try
   // a second, delayed retrigger to catch up on.
   if (timer.GetTimerType() != kTimerTypeSeries && timer.GetTimerType() != kTimerTypeRecurring)
   {
-    TrackDetachedThread(
-        [this]()
-        {
-          if (!SleepUnlessShuttingDown(std::chrono::seconds(5)))
-            return;
-          // Timers before recordings here too (added 2026-09-27, a
-          // 42nd-pass audit -- see DeleteRecording()'s own comment for
-          // the full account): also refreshes the timer itself, so its
-          // own placeholder "Recording <id>" title doesn't linger in
-          // Kodi's Timers list once Dispatcharr's async enrichment has
-          // actually landed -- the same reason this whole delayed
-          // refresh exists for GetRecordings(), just not previously
-          // applied to GetTimers() as well.
-          InvalidateAndTriggerTimerAndRecordingUpdate();
-        });
+    // The timers too (added 2026-09-27, a 42nd-pass audit -- see
+    // DeleteRecording()'s own comment for the full account), so the
+    // timer's own placeholder "Recording <id>" title doesn't linger in
+    // Kodi's Timers list once Dispatcharr's async enrichment has landed.
+    InvalidateAndTriggerTimerAndRecordingUpdateLater(std::chrono::seconds(5));
   }
   return PVR_ERROR_NO_ERROR;
 }
@@ -5986,7 +6135,7 @@ catch (...)
 
 bool PVRDispatcharr::UpdateSeriesTimer(const kodi::addon::PVRTimer& timer, std::string& error)
 {
-  EnsureTimerRulesLoaded();
+  EnsureTimerRulesLoaded(/*ignoreFailureGate=*/true);
   // Prefer the rule's own originally-stored tvgId (looked up in the
   // cache by this exact ClientIndex, via
   // dispatcharr::FindSeriesRuleIndexByClientIndex() -- TimerIdentity.h)
@@ -6066,8 +6215,9 @@ bool PVRDispatcharr::UpdateSeriesTimer(const kodi::addon::PVRTimer& timer, std::
       foundInCache = true;
     }
   }
-  if (!foundInCache && !ambiguous)
-    tvgId = ResolveChannelSeriesRuleTvgId(static_cast<int>(timer.GetClientChannelUid()));
+  if (!foundInCache && !ambiguous &&
+      !ResolveChannelSeriesRuleTvgId(static_cast<int>(timer.GetClientChannelUid()), tvgId, error))
+    return false;
   // The pinned source is only meaningful for the tvg_id it was pinned with -- see
   // dispatcharr::ResolveSeriesRuleSourceOnEdit().
   if (foundOldRule)
@@ -6117,10 +6267,13 @@ bool PVRDispatcharr::UpdateSeriesTimer(const kodi::addon::PVRTimer& timer, std::
   case dispatcharr::SeriesRuleEditAction::kSave:
     break;
   }
+  bool evaluationPending = false;
   if (!m_client.CreateSeriesRule(static_cast<int>(timer.GetClientChannelUid()), tvgId, newTitle,
                                  timer.GetPreventDuplicateEpisodes() != 0, titleMode, description, descriptionMode,
-                                 untaggedIsNew, epgSourceId, error))
+                                 untaggedIsNew, epgSourceId, error, &evaluationPending))
     return false;
+  if (evaluationPending)
+    EvaluateSeriesRulesLater(tvgId);
   // A new search pattern or channel is a new identity, which Dispatcharr stores as
   // a second rule beside the original. Replace rather than duplicate: create
   // first, delete the old one only once that succeeded, so a failed create never
@@ -6180,7 +6333,7 @@ bool PVRDispatcharr::UpdateRecurringTimer(const kodi::addon::PVRTimer& timer,
   // ResolveRecurringRuleNameForUpdate()'s and
   // ShouldExtendRecurringRuleEndDateOnUpdate()'s own call sites further
   // down for why.
-  EnsureTimerRulesLoaded();
+  EnsureTimerRulesLoaded(/*ignoreFailureGate=*/true);
   // Its name, end date and enabled state are read below; it is also the baseline an edit is diffed against when
   // GetTimers() never reported the rule, see dispatcharr::ComputeRecurringRuleEditPatch().
   std::optional<RecurringRule> cachedRule;
@@ -6687,7 +6840,7 @@ bool PVRDispatcharr::DeleteSeriesTimer(const kodi::addon::PVRTimer& timer, std::
   // all (e.g. already deleted server-side since GetTimers() last cached
   // it) nothing is deleted: the old channel-derived fallback sent no EPG
   // source and so removed every source's copy of the title and tvg_id.
-  EnsureTimerRulesLoaded();
+  EnsureTimerRulesLoaded(/*ignoreFailureGate=*/true);
   // Only the cache scan below needs m_dataMutex -- copy out plain fields
   // and release the lock before DeleteSeriesRule()'s DELETE runs. See
   // ResolveChannelSeriesRuleTvgId()'s own comment for the real,

@@ -62,4 +62,15 @@ RecurringRule ParseRecurringRuleJson(const nlohmann::json& item)
   return rule;
 }
 
+bool WasSeriesEvaluationSkipped(const nlohmann::json& response)
+{
+  if (!response.is_object())
+    return false;
+  const auto details = response.find("details");
+  if (details == response.end() || !details->is_array() || details->size() != 1)
+    return false;
+  return FieldOr<std::string>(details->front(), "status", "") == "skipped" &&
+         FieldOr<std::string>(details->front(), "reason", "") == "concurrent evaluation in progress";
+}
+
 } // namespace dispatcharr

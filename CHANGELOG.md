@@ -32,9 +32,21 @@ compare against.
   their settings, or drop timers.
 - A time zone picked by hand for recurring timers is no longer reset at every start when Dispatcharr's own zone isn't in
   the list.
+- Adding a timer no longer blocks Kodi for 30 seconds or more when Dispatcharr is slow to answer a lookup the timer can
+  do without.
+- An empty guide from Dispatcharr, as while it rebuilds its own, no longer replaces the one already loaded.
+- Two series rules saved close together both get their recordings right away, also when Dispatcharr is still busy with
+  the first.
+- When the recordings or timers can't be fetched, the addon waits 10 seconds before asking again instead of asking on
+  every call, which could block Kodi for several timeouts in a row.
+- A **Host** entered as a whole address (`http://name:9191/`), with a port or with a space around it now works. A port
+  typed there is used instead of **Port**, and `https://` turns HTTPS on.
+- With no username set, the addon says so instead of sending Dispatcharr a login that can only fail.
 
 ### Changed
 
+- `kodi.log` says what each guide load brought (programmes, and how many channels have a guide), and names channel
+  numbers used by more than one channel, which get no guide.
 - Shorter help text for several settings (guide refresh interval, recordings refresh, the realtime-updates option and
   recording padding). The HTTPS setting's help now says to set Port to the HTTPS port too (usually 443).
 - The "Can't reach Dispatcharr's timeshift file server" notification names the plugin's **Buffer server port** setting
@@ -55,6 +67,7 @@ addon release.
 ### Changed
 
 - Shorter, plainer help text for every setting and action on the plugin's page in Dispatcharr.
+- Dispatcharr's log now says why a buffer failed, and when a buffer ends. Stream addresses in it are cut to the host.
 - The "stream was refused with HTTP 403" message names Dispatcharr's **Stream Endpoints** setting, as Dispatcharr 0.34
   calls it.
 - The README's install steps follow Dispatcharr 0.34's **Plugins -> My Plugins** page (older Dispatcharr: **Import**).

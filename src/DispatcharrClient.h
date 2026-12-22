@@ -217,7 +217,8 @@ public:
   // version check and the authentication before them, among others: RequestTimeout.h has the list); follows the
   // configured connection timeout.
   long ShortRequestTimeoutMs() const;
-  bool GetRecordings(std::vector<Recording>& out, std::string& error);
+  // httpStatusOut, here and on the two rule lists: 0 when the server did not answer at all.
+  bool GetRecordings(std::vector<Recording>& out, std::string& error, long* httpStatusOut = nullptr);
   // Confirmed live: GET /api/channels/recordings/{id}/ is a real,
   // standard DRF retrieve route -- same response shape as one item from
   // GetRecordings()'s own list, just scoped to a single recording.
@@ -393,7 +394,7 @@ public:
   // and leave m_config.apiKey holding the loser's. Never logs the key.
   bool ObtainApiKey(std::string& keyOut, std::string& error);
 
-  bool GetTimerRules(std::vector<TimerRule>& out, std::string& error);
+  bool GetTimerRules(std::vector<TimerRule>& out, std::string& error, long* httpStatusOut = nullptr);
   // title is used as a client-side placeholder (see GetRecordings()'s
   // pending-title cache); the title Dispatcharr stores for an EPG-based
   // recording is the one of the guide programme it looks up (see the .cpp).
@@ -448,9 +449,17 @@ public:
   // the series_rule_title_mode setting's mode and ""/""/false/0 for the
   // rest; UpdateSeriesTimer()'s edit path passes the cached TimerRule's own
   // values so an edit doesn't collaterally reset them.
+  //
+  // evaluationPendingOut: the rule was saved, but EvaluateSeriesRules() could not confirm that its recordings are
+  // scheduled, so it has to be called again later.
   bool CreateSeriesRule(int channelId, const std::string& tvgId, const std::string& titlePattern, bool recordNewOnly,
                         const std::string& titleMode, const std::string& description,
-                        const std::string& descriptionMode, bool untaggedIsNew, int epgSourceId, std::string& error);
+                        const std::string& descriptionMode, bool untaggedIsNew, int epgSourceId, std::string& error,
+                        bool* evaluationPendingOut = nullptr);
+  // Has Dispatcharr schedule the recordings of the rules for tvgId (all of them when empty). False when that is not
+  // known to have happened: no answer in time, or another evaluation was running and this one was skipped. A refusal
+  // is true, since asking again would not change it. timeoutMsOverride 0 is the configured timeout.
+  bool EvaluateSeriesRules(const std::string& tvgId, long timeoutMsOverride = 0);
   // Series rules have no numeric id in Dispatcharr's API at all -- they're
   // deleted by DELETE /api/channels/series-rules/?title=...&tvg_id=...
   // (confirmed against the live OpenAPI schema), not by path id.
@@ -477,9 +486,13 @@ public:
   // case -- behaves exactly as before, at the cost of one extra request
   // per series-rule add/update/delete (a rare, user-triggered action, not
   // part of bulk channel refresh).
-  std::string ResolveSeriesRuleTvgId(int epgDataId, const std::string& fallbackTvgId);
+  //
+  // False, with `error` set, when the server gave no answer: the fallback is then a guess, and a rule saved under the
+  // wrong tvg_id reports success and never records. A refusal (an older server, a deleted row) still falls back.
+  bool ResolveSeriesRuleTvgId(int epgDataId, const std::string& fallbackTvgId, std::string& tvgIdOut,
+                              std::string& error);
 
-  bool GetRecurringRules(std::vector<RecurringRule>& out, std::string& error);
+  bool GetRecurringRules(std::vector<RecurringRule>& out, std::string& error, long* httpStatusOut = nullptr);
   // daysOfWeek: 0=Monday..6=Sunday (see RecurringRule's own comment).
   // startTimeOfDaySeconds/endTimeOfDaySeconds: seconds since midnight in
   // Dispatcharr's own configured system timezone, already offset-adjusted
