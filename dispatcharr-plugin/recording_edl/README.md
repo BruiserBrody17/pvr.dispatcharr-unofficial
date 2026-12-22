@@ -37,7 +37,7 @@ installed. Don't delete the old one first: deleting a plugin discards its settin
 |---|---|---|
 | `get_edl` | Returns a recording's comskip EDL entries (`{"recording_id": <id>}`). Empty list, not an error, if comskip never ran or ran in "cut" mode. | No |
 | `scrub_orphaned_sidecars` | Removes `.edl`/`.logo.txt` files whose recording is gone, then any folder left empty (including ones already empty). Only inside your DVR path templates' folders; see the limits below. | **Yes** -- confirm dialog |
-| `list_dvr_hls_staging_dirs` | Classifies every `.dvr_*_hls` directory found -- under `/data/recordings` and under any library an absolute DVR path template points at -- as `active`, `preserved_failure`, `referenced`, or `orphaned` (see table below). Reports only, changes nothing. | No |
+| `list_dvr_hls_staging_dirs` | Classifies every `.dvr_*_hls` directory found -- under `/data/recordings` and under any library an absolute DVR path template points at -- as `active`, `preserved_failure`, `referenced`, `unrecognized`, or `orphaned` (see table below). Reports only, changes nothing. | No |
 | `delete_orphaned_dvr_hls_dirs` | Deletes only directories `list_dvr_hls_staging_dirs` classified `orphaned` -- never based on whether a directory is empty. | **Yes** -- confirm dialog |
 
 `scrub_orphaned_sidecars` never touches the bare `/data/recordings` root, `/data`, Dispatcharr's own folders beside
@@ -54,7 +54,8 @@ Dispatcharr uses when a template cannot be filled in (`TV_Shows/`, `Movies/` or 
 | `active` | A Recording row with `status: recording` still points here. Never touched. |
 | `preserved_failure` | Concat failed; Dispatcharr kept this as the only surviving copy. Never touched. |
 | `referenced` | A Recording row exists but the signal above isn't confirmed. Needs manual review. |
-| `orphaned` | No Recording row with that id exists at all -- the only category `delete_orphaned_dvr_hls_dirs` acts on. |
+| `unrecognized` | No Recording row with that id exists, but the folder holds something other than staging files, so it may be a library folder with recordings in it. Never touched; the action's message gives its full path, so look inside before removing it by hand. |
+| `orphaned` | No Recording row with that id exists at all and only staging files are inside -- the only category `delete_orphaned_dvr_hls_dirs` acts on. |
 
 ## Testing manually
 

@@ -935,14 +935,50 @@ def _count_ts_segments(hls_dir: Path):
         return None
 
 
-def _classify_hls_dir_info(hls_dir: Path, recording_id: int, recording_exists: bool, custom_properties, segment_count):
+def _holds_only_staging_files(hls_dir: Path, recording_id: int) -> bool:
+    """Whether everything in `hls_dir` is a file Dispatcharr itself writes into a recording's staging directory. The
+    name alone does not prove a staging directory: a DVR path template makes a folder from the programme's title, so a
+    programme titled ".dvr_999999_hls" gets its finished recordings filed in a folder of that name, and deleting it as
+    an orphan deleted them (docs/RECORDING_EDL.md).
+
+    The names are those of apps/channels/tasks.py and dvr_remux.py (read in 0.33.0, 0.34.1 and 0.35.0): `seg_%05d.ts`,
+    `index.m3u8` with ffmpeg's temporary copy of it, and what a remux killed halfway leaves, `index.m3u8.endlist.tmp`
+    and the MP4 intermediate. Its `.dvr_<id>_section_<n>.mkv` pieces are left out on purpose: a finished recording is
+    always an .mkv, so refusing every .mkv is what keeps one from being deleted whatever its title. Anything else, a
+    subdirectory, a symbolic link or a listing that fails answers False: a leftover that stays costs disk space, a wrong
+    delete costs the recordings."""
+    own_names = re.compile(
+        rf"seg_[0-9]+\.ts|index\.m3u8(?:(?:\.endlist)?\.tmp)?|\.dvr_{recording_id}_intermediate\.mp4", re.ASCII
+    )
+    try:
+        with os.scandir(hls_dir) as entries:
+            return all(own_names.fullmatch(e.name) and e.is_file(follow_symlinks=False) for e in entries)
+    except OSError:
+        return False
+
+
+def _classify_hls_dir_info(
+    hls_dir: Path,
+    recording_id: int,
+    recording_exists: bool,
+    custom_properties,
+    segment_count,
+    only_staging_files: bool = False,
+):
     """Pure classification core of _classify_dvr_hls_dir -- takes the
     already-resolved recording_exists/custom_properties instead of
     querying Django directly, so it's unit-testable standalone. See
     _classify_dvr_hls_dir's own docstring for the full classification/
     incident background; see tests/test_recording_edl.py for the
-    regression coverage."""
-    if not recording_exists:
+    regression coverage. only_staging_files is _holds_only_staging_files()'s
+    answer; it defaults to the one that deletes nothing."""
+    if not recording_exists and not only_staging_files:
+        classification = "unrecognized"
+        detail = (
+            f"No Recording row with id {recording_id}, but this holds something other than staging files (or couldn't "
+            "be listed) -- it may be a library folder with recordings in it"
+        )
+    elif not recording_exists:
         classification = "orphaned"
         detail = f"No Recording row with id {recording_id} -- its owning recording was deleted"
     else:
@@ -1018,8 +1054,13 @@ def _classify_dvr_hls_dir(hls_dir: Path):
       "referenced"         -- a Recording row still points _hls_dir at
                               this directory, but neither of the above
                               conditions is confirmed. Needs manual review.
+      "unrecognized"       -- no Recording row with this id exists, but the
+                              directory holds more than staging files, so
+                              it may be a library folder that is only
+                              named like one. Never touch.
       "orphaned"            -- no Recording row with this id exists at
-                              all. The only category where a genuinely
+                              all, and there is nothing but staging files
+                              in it. The only category where a genuinely
                               deleted recording's leftover staging
                               directory is expected to land.
     """
@@ -1038,6 +1079,7 @@ def _classify_dvr_hls_dir(hls_dir: Path):
         recording is not None,
         recording.custom_properties if recording is not None else None,
         segment_count,
+        only_staging_files=recording is None and _holds_only_staging_files(hls_dir, recording_id),
     )
 
 
@@ -1105,7 +1147,9 @@ def _staging_dirs_message(dirs: list) -> str:
     """The list_dvr_hls_staging_dirs action's own "message" -- the one part of
     its result Dispatcharr's plugin page shows in its notification (see _edl_result()). Counts per
     classification in first-seen order, then each directory by name with its
-    segment count, "?" when the directory couldn't be listed. Pure, so it is
+    segment count, "?" when the directory couldn't be listed. An
+    unrecognized one is given with its full path: it is the user who has to
+    look inside, and the folder is hidden. Pure, so it is
     unit-tested directly; see tests/test_recording_edl.py."""
     if not dirs:
         return "No .dvr_*_hls staging directories found"
@@ -1114,7 +1158,7 @@ def _staging_dirs_message(dirs: list) -> str:
         counts[d["classification"]] = counts.get(d["classification"], 0) + 1
     summary = ", ".join(f"{count} {label}" for label, count in counts.items())
     entries = "; ".join(
-        f"{Path(d['path']).name} ({d['classification']}, "
+        f"{d['path'] if d['classification'] == 'unrecognized' else Path(d['path']).name} ({d['classification']}, "
         f"{d['segment_count'] if d['segment_count'] is not None else '?'} segs)"
         for d in dirs
     )
@@ -1123,8 +1167,10 @@ def _staging_dirs_message(dirs: list) -> str:
 
 def _delete_orphaned_dvr_hls_dirs(logger):
     """Deletes every .dvr_*_hls directory _classify_dvr_hls_dir calls
-    "orphaned" -- no Recording row with that id exists at all -- and
-    nothing else. Never touches "active" (a recording in progress),
+    "orphaned" -- no Recording row with that id exists at all, and only
+    staging files are inside -- and nothing else. Never touches
+    "unrecognized" (no row, but something else is in there, perhaps
+    finished recordings), "active" (a recording in progress),
     "preserved_failure" (concat failed, kept as the only surviving copy),
     or "referenced" (a Recording row exists but the signal isn't clean --
     needs manual review) directories, empty or not; see
@@ -1230,23 +1276,25 @@ class Plugin:
             "label": "List DVR HLS Staging Directories",
             "description": (
                 "Lists every .dvr_*_hls staging folder (under /data/recordings and any library an absolute DVR "
-                "path template points at) as active, preserved_failure, referenced or orphaned. Changes nothing."
+                "path template points at) as active, preserved_failure, referenced, unrecognized or orphaned. Changes "
+                "nothing."
             ),
         },
         {
             "id": "delete_orphaned_dvr_hls_dirs",
             "label": "Delete Orphaned DVR HLS Directories",
             "description": (
-                "Deletes only the .dvr_*_hls folders listed as orphaned (no recording with that id exists). Run "
-                "Scrub Orphaned EDL/Logo Files afterwards to remove folders left empty."
+                "Deletes only the .dvr_*_hls folders listed as orphaned (no recording with that id exists and only "
+                "staging files are inside). Run Scrub Orphaned EDL/Logo Files afterwards to remove folders left empty."
             ),
             "confirm": {
                 "required": True,
                 "title": "Delete orphaned .dvr_*_hls directories?",
                 "message": (
                     "Permanently deletes every .dvr_*_hls directory with "
-                    "no Recording row referencing it at all. Active and "
-                    "preserved-failure directories are never touched. "
+                    "no Recording row referencing it at all and only "
+                    "staging files inside. Active, preserved-failure and "
+                    "unrecognized directories are never touched. "
                     "This cannot be undone."
                 ),
             },

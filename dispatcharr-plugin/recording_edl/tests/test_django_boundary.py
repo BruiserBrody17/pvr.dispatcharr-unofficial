@@ -184,6 +184,28 @@ def test_classify_dvr_hls_dir_for_a_directory_with_no_recording_row_is_orphaned(
     assert info["segment_count"] == 1
 
 
+@pytest.mark.parametrize("season_folder", [False, True])
+def test_delete_keeps_a_library_folder_named_like_a_staging_directory(monkeypatch, tmp_path, season_folder):
+    # A programme titled ".dvr_999999_hls" gets its finished recordings filed in a folder of that name. The action
+    # used to delete it with every recording inside.
+    _install_recording_model(monkeypatch, {})
+    monkeypatch.setattr(plugin, "_dvr_hls_staging_scan_roots", lambda: [tmp_path])
+    library = tmp_path / "TV_Shows" / ".dvr_999999_hls"
+    recording = (library / "Season 01" if season_folder else library) / "S01E01.mkv"
+    recording.parent.mkdir(parents=True)
+    recording.write_bytes(b"video")
+    leftover = tmp_path / ".dvr_77_hls"
+    leftover.mkdir()
+    (leftover / "seg_00000.ts").write_bytes(b"x")
+    (leftover / "index.m3u8").write_bytes(b"x")
+
+    removed, errors = plugin._delete_orphaned_dvr_hls_dirs(logger=None)
+
+    assert (removed, errors) == ([str(leftover)], [])
+    assert recording.read_bytes() == b"video"
+    assert [d["classification"] for d in plugin._list_dvr_hls_staging_dirs()] == ["unrecognized"]
+
+
 def test_classify_dvr_hls_dir_never_calls_an_active_recording_orphaned(monkeypatch, tmp_path):
     # _delete_orphaned_dvr_hls_dirs() rmtree()s whatever this calls "orphaned": a recording in
     # progress must never be it, and neither may one that merely has a row.

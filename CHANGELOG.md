@@ -100,6 +100,9 @@ Plugin only. **Requires redeploying the updated plugin to Dispatcharr.** Works w
 
 - `get_edl` called with `params` that isn't an object, or with a `recording_id` of infinity, answers with an ordinary
   error instead of failing with a server-log traceback. The addon never sends such values.
+- **Delete Orphaned DVR HLS Directories** no longer deletes a library folder that is only named like one of
+  Dispatcharr's staging folders (a programme titled `.dvr_999999_hls`), with the finished recordings in it. Such a folder
+  is now listed as `unrecognized` and left alone.
 
 ## [0.13.7] - 2026-12-01
 

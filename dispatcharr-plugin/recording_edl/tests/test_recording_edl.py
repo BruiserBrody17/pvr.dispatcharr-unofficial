@@ -693,13 +693,75 @@ def test_count_ts_segments_none_when_the_directory_does_not_exist(tmp_path):
 
 def test_classify_hls_dir_info_orphaned_when_no_recording_row():
     info = recording_edl_plugin._classify_hls_dir_info(
-        Path("/data/recordings/.dvr_42_hls"), 42, recording_exists=False, custom_properties=None, segment_count=3
+        Path("/data/recordings/.dvr_42_hls"),
+        42,
+        recording_exists=False,
+        custom_properties=None,
+        segment_count=3,
+        only_staging_files=True,
     )
 
     assert info["classification"] == "orphaned"
     assert info["recording_exists"] is False
     assert "42" in info["detail"]
     assert info["segment_count"] == 3
+
+
+def test_classify_hls_dir_info_unrecognized_unless_told_only_staging_files_are_inside():
+    # "orphaned" is deleted, so it has to be earned: a caller that doesn't say gets the harmless answer.
+    info = recording_edl_plugin._classify_hls_dir_info(
+        Path("/data/recordings/.dvr_42_hls"), 42, recording_exists=False, custom_properties=None, segment_count=3
+    )
+
+    assert info["classification"] == "unrecognized"
+
+
+def test_holds_only_staging_files_accepts_what_dispatcharr_writes(tmp_path):
+    assert recording_edl_plugin._holds_only_staging_files(tmp_path, 42)  # empty: ffmpeg never got a segment out
+    for name in (
+        "seg_00000.ts",
+        "seg_100000.ts",
+        "index.m3u8",
+        "index.m3u8.tmp",
+        "index.m3u8.endlist.tmp",
+        ".dvr_42_intermediate.mp4",
+    ):
+        (tmp_path / name).write_bytes(b"x")
+    assert recording_edl_plugin._holds_only_staging_files(tmp_path, 42)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "show.mkv",
+        ".dvr_42_section_1.mkv",
+        "show.edl",
+        "show.ts",
+        "seg_00000.ts.mkv",
+        "xseg_00000.ts",
+        "seg_٣.ts",
+        ".dvr_7_intermediate.mp4",
+    ],
+)
+def test_holds_only_staging_files_refuses_any_other_file(tmp_path, name):
+    (tmp_path / "seg_00000.ts").write_bytes(b"x")
+    (tmp_path / name).write_bytes(b"x")
+    assert not recording_edl_plugin._holds_only_staging_files(tmp_path, 42)
+
+
+def test_holds_only_staging_files_refuses_folders_links_and_a_failed_listing(tmp_path):
+    folder = tmp_path / "folder"
+    (folder / "seg_00000.ts").mkdir(parents=True)
+    assert not recording_edl_plugin._holds_only_staging_files(folder, 42)
+
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    target = tmp_path / "target.ts"
+    target.write_bytes(b"x")
+    (linked / "seg_00000.ts").symlink_to(target)
+    assert not recording_edl_plugin._holds_only_staging_files(linked, 42)
+
+    assert not recording_edl_plugin._holds_only_staging_files(tmp_path / "gone", 42)
 
 
 def test_classify_hls_dir_info_active_when_still_recording():
@@ -1421,6 +1483,13 @@ def test_count_ts_segments_agrees_with_the_iterdir_count_it_replaced(tmp_path):
     old = sum(1 for f in tmp_path.iterdir() if f.is_file() and f.suffix == ".ts")
     assert old == 5  # a.ts, ..ts, ...ts, d..ts and the link to a file
     assert recording_edl_plugin._count_ts_segments(tmp_path) == old
+
+
+def test_staging_dirs_message_says_where_an_unrecognized_directory_is():
+    dirs = [{"path": "/data/recordings/TV_Shows/.dvr_9_hls", "classification": "unrecognized", "segment_count": 0}]
+    assert "/data/recordings/TV_Shows/.dvr_9_hls (unrecognized, 0 segs)" in (
+        recording_edl_plugin._staging_dirs_message(dirs)
+    )
 
 
 def test_staging_dirs_message_distinguishes_zero_segments_from_unknown():
