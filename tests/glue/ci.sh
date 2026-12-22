@@ -159,6 +159,11 @@ run "PVR: held API key leaves a key the user entered" BIN=pvr_harness T=60 -- he
 run "PVR: held API key leaves a key Kodi stored first" BIN=pvr_harness T=60 -- held_writes 0 stored_typed
 run "PVR: M3U refresh event"       BIN=pvr_harness T=60 -- refresh_events
 run "PVR: server offset vs table"   BIN=pvr_harness T=60 -- offset_cross_check
+run "PVR: URLs handed to Kodi with verification off" BIN=pvr_harness T=60 -- tls_urls
+run "PVR: unlisted server zone, first start" BIN=pvr_harness T=60 -- zone_unlisted 0 unset
+run "PVR: unlisted server zone, its write dropped by an open settings dialog" BIN=pvr_harness T=60 -- zone_unlisted 0 dropped
+run "PVR: unlisted server zone, the server's zone moved" BIN=pvr_harness T=60 -- zone_unlisted 0 moved
+run "PVR: unlisted server zone, the user's pick is kept" BIN=pvr_harness T=60 -- zone_unlisted 0 pick
 run "PVR surface: threads"       BIN=pvr_harness T=180 -- surface 6000
 run "PVR: an exception inside an override" BIN=pvr_harness T=60 -- escaped_exception
 run "PVR: an exception in the constructor" BIN=pvr_harness T=60 -- escaped_exception_ctor
@@ -197,6 +202,8 @@ run "PVR faults: channel lists and guide keep what Kodi had" BIN=pvr_harness T=9
 run "PVR faults: recordings and rules keep what Kodi had" BIN=pvr_harness T=90 FP_PRE=add FP_EXPECT_KEEP=1 FP_EXPECT_IDS=1 -- fault_probe 0 lists "f_recs=trunc&f_series=s502html&f_recurring=object"
 run "PVR faults: unfinished pages, a dropped body, an empty 200" BIN=pvr_harness T=90 FP_PRE=add FP_EXPECT_KEEP=1 -- fault_probe 0 lists "f_channels=paged_next&f_recs=paged_next&f_recurring=drop&f_series=empty200"
 run "PVR faults: a proxy's 502 page on every path reports the connection lost" BIN=pvr_harness T=120 FP_EXPECT_KEEP=1 FP_EXPECT_CONN_LAST=lost FP_EXPECT_NOTIFY=0 -- fault_probe 0 lists,sleep25000,relist "proxy_page=502"
+run "PVR faults: channels whose ids are strings are a failed fetch" BIN=pvr_harness T=90 FP_PRE=add FP_EXPECT_KEEP=1 FP_EXPECT_IDS=1 -- fault_probe 0 lists "f_channels=strids"
+run "PVR faults: recordings without ids are a failed fetch" BIN=pvr_harness T=90 FP_PRE=add FP_EXPECT_KEEP=1 FP_EXPECT_IDS=1 -- fault_probe 0 lists "f_recs=noids"
 run "PVR catch-up: session created" BIN=pvr_harness T=60 FP_EXPECT_CATCHUP=ok -- fault_probe 0 catchup
 run "PVR catch-up: an HTML page for the session" BIN=pvr_harness T=60 FP_EXPECT_CATCHUP=fail -- fault_probe 0 catchup "f_catchup=200html"
 run "PVR catch-up: session request never answered" BIN=pvr_harness T=90 TMO=30 FP_EXPECT_CATCHUP=fail FP_EXPECT_MAX_MS=9000 -- fault_probe 0 catchup "f_catchup=hang"

@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**103 open, 534 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**100 open, 537 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -33,16 +33,16 @@ confirmed. The open ones came from:
   of `docs/BUILDING.md`, `CHANGELOG.md` and `tests/glue/README.md`, the audit history in `settings.xml`, and five groups of
   improvements (TROUBLESHOOTING coverage, the bug report template, the READMEs, Kodi's release notes, the contributor
   docs). Its inaccuracies and smaller conciseness fixes were made the same day.
-- Fourteen from the 2026-12-18 review sweep (eight read-only reviews against Dispatcharr 0.34.1's source and Kodi's
+- Thirteen from the 2026-12-18 review sweep (eight read-only reviews against Dispatcharr 0.34.1's source and Kodi's
   own source at the CI pins: test effectiveness by mutation, stale claims about Dispatcharr, drift between `Omega` and
-  `Piers`, and how Kodi's PVR core really calls the addon): two to check live, a guide id Kodi cannot find, an
+  `Piers`, and how Kodi's PVR core really calls the addon): two to check live, an
   in-progress recording's resume point, the shorter guide refetch and other fixes, lifecycle notes, a Kodi
   limitation and the mutation pass's unfinished part. Its test gaps (on a test-only branch), stale comments and docs,
   and branch drift were fixed the same day; three open entries gained new facts.
-- Twenty from the 2026-12-19 eight-part sweep (eight read-only reviews run one after another: fault injection
+- Eighteen from the 2026-12-19 eight-part sweep (eight read-only reviews run one after another: fault injection
   through the glue harness, a look ahead at Dispatcharr's `dev` branch, upgrades and saved state, logs against the
   troubleshooting guide, setting text against behaviour, resource buildup over long uptime, test-suite robustness and
-  a fuzz run): three to check live, nine fixes known (wrong ids, waits, an empty guide, retries, time zone and host
+  a fuzz run): three to check live, seven fixes known (waits, an empty guide, retries, host
   settings, logging), two design decisions, five on Dispatcharr's next release (0.35.0, out 2026-12-21; the five
   entries now say what shipped) and a CI fuzz smoke test. Nothing grew
   without bound and the fuzz run found no C++ defect. Its test gaps and its small fixes were fixed the same day;
@@ -54,7 +54,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 6 |
-| Open: Fix known, not yet done | 39 |
+| Open: Fix known, not yet done | 36 |
 | Open: Architectural / concurrency | 3 |
 | Open: Design decision needed | 4 |
 | Open: Release, CI and manual testing | 8 |
@@ -62,7 +62,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 15 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 475 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 478 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -154,9 +154,24 @@ request setup and `WebSocketClient`). Off-mode live TV (`BuildLiveStreamUrl()`, 
 `xbmc/filesystem/CurlFile.cpp`; Kodi 21 the same). So with HTTPS and a self-signed certificate the channels, guide and
 recordings list load and Server-side timeshift plays, but Off-mode live TV and catch-up fail and logos are missing. From
 reading Kodi's source; Local mode and the experimental catch-up option (inputstream.ffmpegdirect opens the URL) not
-checked. The help text (strings.po #30012) and TROUBLESHOOTING now say what the setting covers. Fix: when
-verification is off, add `verifypeer=false` to the `|` options of every URL given to Kodi (a pure helper beside the
-stream property builders, unit-tested), then check each path live against a self-signed server. Behaviour change.
+checked. The help text (strings.po #30012) and TROUBLESHOOTING now say what the setting covers. **Fixed in code 2026-12-22, confirmed
+on Kodi 22, live check on Kodi 21 outstanding:** with verification off, `WithCertificateOption()` (`StreamPropertyUtil.h`, tested) adds `verifypeer=false`
+to every https URL on the configured server that Kodi is given: live TV in Off and Local mode, catch-up, logos, posters
+and guide icons. An image on any other host stays verified. From inputstream.ffmpegdirect's source (`Omega` and
+`Piers`), its default open mode hands the URL with its options to Kodi's own `CCurlFile`, so the experimental catch-up
+option should follow too; in its FFmpeg open mode the option is ignored. **What it cannot fix:** `CCurlFile` turns off
+`CURLOPT_SSL_VERIFYPEER` only, and libcurl still checks that the certificate names the host (measured 2026-12-22 with
+libcurl 8.5 and OpenSSL 3.0 against a local self-signed server: accepted under the right name, error 60 under another),
+so a certificate made for another name, or without the IP address the user typed, still fails there. The help text and
+TROUBLESHOOTING say so. **What it also turns off:** the option covers redirects, so for a channel on Dispatcharr's
+Redirect profile the provider's certificate goes unchecked in Off and Local mode (it was checked before); Kodi has no
+per-host form, and the help text says so. The harness's `tls_urls` checks every URL handed over from a self-signed
+server. **Live, 2026-12-22, on Kodi 22.0 RC2 (Windows, inputstream.ffmpegdirect 22.2.12)** against the harness's fake
+server extended with real video, images and a self-signed certificate: with verification off, live TV in Off and Local
+mode, catch-up with the option off and on, a channel logo, a guide icon, a poster and a channel redirected to a second
+self-signed server all worked, and on the build before the fix live TV, catch-up and all three images failed. A
+certificate for another name still failed, on the server and on the redirect's target, and nothing was fetched with
+verification back on. **Next:** the same on Kodi 21, once the fix is on `Omega`.
 
 #### A failed catch-up session gives the viewer no notice from the addon
 
@@ -507,21 +522,6 @@ recording's `hls/index.m3u8` while it is played in progress. Fix: cap the entrie
 refresh past it (a whole day of recording is tens of thousands of segments, so a few hundred thousand fails
 nothing real).
 
-#### Guide broadcast ids at or above 2^31 cannot be found in Kodi's guide database, so Kodi reminders on them are deleted
-
-**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); MEDIUM; bug; unit-testable
-(`EpgTagUtil`).** `ComputeBroadcastId()` (`EpgTagUtil.cpp`) uses all 32 bits (`channelUid * 2654435761 + startTime`).
-Kodi stores `iBroadcastUid` with a signed `%i` but looks it up with `%u` (`EpgDatabase.cpp`, both Kodi 21 and 22), so
-once a guide entry is persisted an id with the top bit set is stored negative and never found by uid again; about half
-of all channels produce such ids. From Kodi's source: a Kodi reminder on such an entry is deleted by
-`CPVRTimers::UpdateEntries()`'s "epg event no longer present" check within seconds; the guide uid the addon sets on a
-timer is ignored and Kodi falls back to the first entry within two minutes of its times, which with padding can be a
-neighbour or nothing; the GUI's restores by uid miss. Loading guide data and matching recordings to it are not affected.
-Not yet seen live: count `iBroadcastUid < 0` rows in Kodi's `Epg*.db`, then set a reminder on such a channel. Fix: mask
-to 31 bits and never return 0, update the pinned value in `test_epg_tag_util.cpp` and add a test that the result is
-below 2^31; ids on about half the channels change once, which Kodi absorbs since it matches guide entries by start time.
-Both branches.
-
 #### The guide is fetched again 330 s after a server EPG refresh, though the server's cache is already cleared
 
 **Opened 2026-12-18, from the 2026-12-18 review sweep (stale claims about Dispatcharr); LOW; latency; unit-testable
@@ -580,19 +580,6 @@ is answered with no members, which empties it in Kodi. Fix: match the exact name
 fallback, with a test for the full-name echo; the comments in `ChannelGroupFilter.h`, `TimerIdentity.h` and
 `JsonFieldUtil.h` that describe fixed 1024-byte buffers are `Omega`'s case only now.
 
-#### A channel or recording whose id cannot be read reaches Kodi as id 0, and Kodi deletes the real channels
-
-**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (fault injection); LOW; bug (silent wrong data); unit-testable
-plus a glue check.** `ParseChannelJson()` and `ParseRecordingFields()` read `id` with `FieldOr(item, "id", 0)`, and the
-list fetches push every item and report success. A string, missing, null or out-of-range id (a negative one wraps to
-4294967295) makes every channel `iUniqueId` 0: the guide goes empty and Kodi deletes the real channels and their
-per-channel settings (`PVRChannelGroupAllChannels.cpp`, `QueueDelete()`). Recordings all arrive as recording 0 and the
-one-off timers vanish from Kodi while still on the server. Recurring rules already skip such an id. Reproduced with the
-glue harness's `fault_probe` scenario: `FP_EXPECT_IDS=1 BIN=pvr_harness tests/glue/run.sh fault_probe 0 lists
-"f_channels=strids"` (and `"f_recs=noids"`) fail today. Fix: skip an item whose id is not a positive in-range integer; a
-non-empty answer that yields no usable item is a failed fetch, so the cached list stays. Add both runs to `ci.sh` with
-the fix. Behaviour change.
-
 #### Adding a timer waits the full request timeout on each of its optional lookups
 
 **Opened 2026-12-19, from the 2026-12-19 eight-part sweep (fault injection); LOW; bug (a long block on Kodi's call);
@@ -626,18 +613,6 @@ lists are served correctly. Reproduced: `FP_EXPECT_MAX="GET /api/channels/record
 tests/glue/run.sh fault_probe 0 lists "f_recs=s502html"` fails. Related to "A failed first fetch of the recurring rules
 is answered to Kodi as no recurring rules". Fix: a short failure stamp (10-15 s) per cache, checked beside the TTL, with
 explicit invalidation still bypassing it. Behaviour change.
-
-#### An unlisted server time zone silently sets the recurring-timer zone to Manual on every start
-
-**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (setting text vs behaviour); LOW; bug (timers off by the UTC
-offset); the decision is unit-testable.** `SyncTimezoneFromDispatcharr()` writes
-`DesiredRecurringRuleTimezoneSetting()`'s answer on every start, and that is `manual` for any zone not among the 52
-listed (all of Oceania and South America, most of Asia). A user who picked a listed zone with the same rules has it
-overwritten, and with the manual offset left at 0 recurring timers run off by the whole UTC offset. The only trace is a
-debug line. `RECURRING_RULES.md` records "Dispatcharr's real value wins"; the overwritten pick and the missing notice
-are new. Fix: the help (strings.po #30061) says the setting follows the server on every start; a one-time notification when the
-sync lands on Manual with offset 0 and the server zone is not UTC (a pure decision, tested); optionally leave a user's
-listed pick alone when the server zone is unknown.
 
 #### The host and username settings are used unvalidated
 

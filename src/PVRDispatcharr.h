@@ -314,6 +314,11 @@ private:
   // from inside CreateInstance() itself, before Kodi has ever registered
   // this instance.
   bool SyncTimezoneFromDispatcharr(bool* zoneChangedOut = nullptr);
+  // dispatcharr::IsRecurringRuleOffsetUnset() (TimeZoneUtil.h) on the settings as they stand, and the notice for it,
+  // shown once per session when a recurring timer is saved.
+  bool RecurringRuleOffsetUnset() const;
+  void WarnIfRecurringRuleOffsetUnset();
+  std::atomic<bool> m_warnedRecurringRuleOffsetUnset{false};
   // Whether SyncTimezoneFromDispatcharr() has ever succeeded this
   // session -- added 2026-09-27, a 47th-pass audit, fixing a real,
   // confirmed gap found via a project-wide review, not itself

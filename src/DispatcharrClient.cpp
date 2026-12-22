@@ -986,6 +986,15 @@ const json* DispatcharrClient::FetchList(const char* path, const std::string& wh
   return CheckedListResponse(responseOut, what, error, keys);
 }
 
+void DispatcharrClient::LogItemsWithoutId(const char* kind, size_t skipped, std::atomic<bool>& logged)
+{
+  // One warning per session for each kind: the lists are fetched again and again.
+  if (skipped > 0)
+    kodi::Log(logged.exchange(true) ? ADDON_LOG_DEBUG : ADDON_LOG_WARNING,
+              "pvr.dispatcharr-unofficial: left out %zu %s item(s) with no usable id in Dispatcharr's answer", skipped,
+              kind);
+}
+
 bool DispatcharrClient::GetChannels(std::vector<Channel>& out, std::string& error, long* httpStatusOut)
 {
   json response;
@@ -996,10 +1005,11 @@ bool DispatcharrClient::GetChannels(std::vector<Channel>& out, std::string& erro
   // The field-mapping logic itself lives in dispatcharr::ParseChannelJson()
   // (ChannelParser.{h,cpp}) so it's unit-testable standalone -- see that
   // function's own comment.
-  out.clear();
-  for (const auto& item : *list)
-    out.push_back(ParseChannelJson(item));
-  return true;
+  size_t skipped = 0;
+  const bool ok = ParseItemsWithIds(
+      *list, "channel list", [](const json& item) { return ParseChannelJson(item); }, out, skipped, error);
+  LogItemsWithoutId("channel", skipped, m_loggedChannelsWithoutId);
+  return ok;
 }
 
 bool DispatcharrClient::GetChannelGroups(std::vector<ChannelGroup>& out, std::string& error)
@@ -1134,7 +1144,7 @@ std::string DispatcharrClient::GetLiveStreamUrl(const Channel& channel) const
   // didn't fix that (the real cause turned out to be an unreachable IPv6
   // route to the host in that environment), but it's harmless to leave
   // in place and does prevent connection reuse in general.
-  return dispatcharr::BuildLiveStreamUrl(BaseUrl(), channel.uuid);
+  return UrlForKodi(dispatcharr::BuildLiveStreamUrl(BaseUrl(), channel.uuid));
 }
 
 namespace
@@ -1312,7 +1322,12 @@ void DispatcharrClient::ReleaseWarmHold()
 
 std::string DispatcharrClient::GetChannelLogoUrl(int logoId) const
 {
-  return BaseUrl() + kLogosPath + std::to_string(logoId) + "/cache/";
+  return UrlForKodi(BaseUrl() + kLogosPath + std::to_string(logoId) + "/cache/");
+}
+
+std::string DispatcharrClient::UrlForKodi(const std::string& url) const
+{
+  return dispatcharr::WithCertificateOption(url, BaseUrl(), m_config.verifySsl);
 }
 
 bool DispatcharrClient::CreateCatchupSession(const std::string& channelUuid, time_t programmeStart, int durationMinutes,
@@ -1683,12 +1698,13 @@ bool DispatcharrClient::GetRecordings(std::vector<Recording>& out, std::string& 
   if (!list)
     return false;
 
-  time_t now = time(nullptr);
-  out.clear();
-  out.reserve(list->size());
-  for (const auto& item : *list)
-    out.push_back(ParseRecordingJson(item, now));
-  return true;
+  const time_t now = time(nullptr);
+  size_t skipped = 0;
+  const bool ok = ParseItemsWithIds(
+      *list, "recordings", [this, now](const json& item) { return ParseRecordingJson(item, now); }, out, skipped,
+      error);
+  LogItemsWithoutId("recording", skipped, m_loggedRecordingsWithoutId);
+  return ok;
 }
 
 bool DispatcharrClient::GetRecordingById(int id, Recording& out, std::string& error, long* httpStatusOut,

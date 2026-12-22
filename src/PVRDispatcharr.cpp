@@ -272,7 +272,8 @@ bool PVRDispatcharr::SyncTimezoneFromDispatcharr(bool* zoneChangedOut)
   // across a DST transition the way pre-computing it once here would --
   // that was a real gap in an earlier version of this sync. Any zone
   // outside the known list leaves recurring_rule_timezone at "manual" (the
-  // default), falling back to the existing plain manual offset entry --
+  // default), falling back to the existing plain manual offset entry, or at
+  // a listed zone the user picked for it --
   // this addon still can't derive an arbitrary zone's current offset
   // without bundling a real timezone database (see docs/RECURRING_RULES.md
   // for why that was deliberately ruled out).
@@ -292,18 +293,15 @@ bool PVRDispatcharr::SyncTimezoneFromDispatcharr(bool* zoneChangedOut)
     return false;
   }
 
-  // Through WriteSettingChecked(). Only the zone setting's write has to land for this to count as synced (see the last
-  // comment in this function); a dropped write of this informational one is not retried, as before.
-  // Blocked: synced once the instance is registered (m_settingsWritesHeld), if it is not being replaced.
-  if (WriteSettingChecked("dispatcharr_timezone_info", timeZone, std::string()) == SettingWrite::kBlocked)
-    return false;
-
   // The dropdown only knows a zone by its modern name, while Dispatcharr's web
   // UI can store an older spelling (Asia/Calcutta): select the canonical one,
-  // or "manual" for a zone the table has no rules for --
+  // or "manual" for a zone the table has no rules for, unless the user picked a
+  // listed one for it by hand --
   // dispatcharr::DesiredRecurringRuleTimezoneSetting() (TimeZoneUtil.h, tested).
   bool known = false;
-  std::string desiredZoneSetting = dispatcharr::DesiredRecurringRuleTimezoneSetting(timeZone, time(nullptr), &known);
+  const std::string desiredZoneSetting = dispatcharr::DesiredRecurringRuleTimezoneSetting(
+      timeZone, time(nullptr), &known, kodi::addon::GetSettingString("recurring_rule_timezone", "manual"),
+      kodi::addon::GetSettingString("dispatcharr_timezone_info", ""));
   const SettingWrite zoneWrite = WriteSettingChecked("recurring_rule_timezone", desiredZoneSetting, "manual");
   if (zoneWrite == SettingWrite::kBlocked)
     return false;
@@ -350,7 +348,36 @@ bool PVRDispatcharr::SyncTimezoneFromDispatcharr(bool* zoneChangedOut)
     if (zoneChangedOut)
       *zoneChangedOut = true;
   }
+  // Last, once the zone setting stands: the decision above reads it as the zone that setting was synced against, so
+  // written first, a zone write that did not land would leave the old server zone's selection looking like the user's
+  // own pick on the retry. This one has to land too, since that decision and the notice below read it: dropped (the
+  // settings dialog open, then cancelled) or blocked (m_settingsWritesHeld), it is tried again.
+  const SettingWrite infoWrite = WriteSettingChecked("dispatcharr_timezone_info", timeZone, std::string());
+  if (infoWrite == SettingWrite::kBlocked || infoWrite == SettingWrite::kDropped)
+    return false;
+  if (RecurringRuleOffsetUnset())
+    kodi::Log(ADDON_LOG_WARNING,
+              "pvr.dispatcharr-unofficial: no clock rules for Dispatcharr's time zone (%s) and the manual offset is 0: "
+              "recurring timers are treated as if the server were on UTC until the offset is set in the settings",
+              timeZone.c_str());
   return true;
+}
+
+bool PVRDispatcharr::RecurringRuleOffsetUnset() const
+{
+  return dispatcharr::IsRecurringRuleOffsetUnset(kodi::addon::GetSettingString("dispatcharr_timezone_info", ""),
+                                                 kodi::addon::GetSettingString("recurring_rule_timezone", "manual"),
+                                                 kodi::addon::GetSettingInt("recurring_rule_utc_offset_minutes", 0));
+}
+
+void PVRDispatcharr::WarnIfRecurringRuleOffsetUnset()
+{
+  // When a recurring timer is saved, not at every start: most accounts on such a server have no recurring timers.
+  if (!RecurringRuleOffsetUnset() || m_warnedRecurringRuleOffsetUnset.exchange(true))
+    return;
+  kodi::QueueNotification(QUEUE_WARNING, "",
+                          "This recurring timer may record at the wrong time: set the manual timezone offset for "
+                          "recurring timers in the addon's settings.");
 }
 
 // Defined with the other state files below.
@@ -4092,7 +4119,7 @@ try
     if (const dispatcharr::EpgEntryExtras* extras = entry.extras.Get())
     {
       if (!extras->iconPath.empty())
-        tag.SetIconPath(extras->iconPath);
+        tag.SetIconPath(m_client.UrlForKodi(extras->iconPath));
       if (!extras->cast.empty())
         tag.SetCast(extras->cast);
       if (!extras->director.empty())
@@ -4291,7 +4318,8 @@ try
   // occasionally slow is still credible, but this particular fix for it
   // isn't, so a future attempt shouldn't retry forcing "ffmpeg" mode
   // without knowing it was already tried and made things worse.
-  for (const auto& p : dispatcharr::BuildCatchupStreamProperties(playbackUrl, m_enableCatchupFfmpegdirectSeek))
+  for (const auto& p :
+       dispatcharr::BuildCatchupStreamProperties(m_client.UrlForKodi(playbackUrl), m_enableCatchupFfmpegdirectSeek))
     properties.emplace_back(p.name, p.value);
 
   // PVR_STREAM_PROPERTY_EPGPLAYBACKASLIVE was tried here too (a plain
@@ -4470,7 +4498,8 @@ try
     recording.SetPlot(rec.description);
     // The cached copy on Dispatcharr is preferred over the programme's external address (one server for the device to
     // reach, and the image is already fetched); the external address stands in only when no logo was made for it.
-    const std::string poster = rec.posterLogoId >= 0 ? m_client.GetChannelLogoUrl(rec.posterLogoId) : rec.posterUrl;
+    const std::string poster =
+        rec.posterLogoId >= 0 ? m_client.GetChannelLogoUrl(rec.posterLogoId) : m_client.UrlForKodi(rec.posterUrl);
     if (!poster.empty())
       recording.SetThumbnailPath(poster);
     // The same rule as the guide entry the recording came from (a season of 0 is a real one, an episode needs a
@@ -5821,9 +5850,12 @@ bool PVRDispatcharr::AddRecurringTimer(const kodi::addon::PVRTimer& timer, std::
   // A rule created from Kodi is the addon's own: it carries the ownership tag, which
   // is what lets the addon renew (and revive) it and nothing else -- see
   // ManagedRecurringRule.h.
-  return m_client.CreateRecurringRule(static_cast<int>(timer.GetClientChannelUid()),
-                                      AddManagedRuleMarkerBounded(timer.GetTitle()), daysOfWeek, startSeconds,
-                                      endSeconds, startDate, endDate, enabled, error);
+  if (!m_client.CreateRecurringRule(static_cast<int>(timer.GetClientChannelUid()),
+                                    AddManagedRuleMarkerBounded(timer.GetTitle()), daysOfWeek, startSeconds, endSeconds,
+                                    startDate, endDate, enabled, error))
+    return false;
+  WarnIfRecurringRuleOffsetUnset();
+  return true;
 }
 
 bool PVRDispatcharr::AddOneTimeTimer(const kodi::addon::PVRTimer& timer, std::string& error)
@@ -6333,6 +6365,8 @@ bool PVRDispatcharr::UpdateRecurringTimer(const kodi::addon::PVRTimer& timer,
     // Once an open-ended rule has an end date, the checks below see it.
     if (ok && patch.endDate)
       cachedEndDate = *patch.endDate;
+    if (ok && patch.ChangesSchedule())
+      WarnIfRecurringRuleOffsetUnset();
   }
 
   // Fix for a real, confirmed gap found via a project-wide review,

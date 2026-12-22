@@ -20,6 +20,9 @@ import threading
 import collections
 import struct
 import socket
+import ssl
+import subprocess
+import tempfile
 import urllib.parse
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
@@ -472,6 +475,10 @@ def xmltv():
                 1: "<credits><director>Dee Director</director><writer>Wes Writer</writer><adapter>Al Adapter</adapter>"
                 "<actor>Ann Actor</actor><presenter>Pat Presenter</presenter></credits>",
                 2: '<icon src="smb://example.invalid/art/%s-2.png"/>' % key,
+                # tls_port: an icon on this server's own HTTPS address.
+                3: '<icon src="https://127.0.0.1:%s/art/%s-3.png"/>' % (CTL["tls_port"], key)
+                if CTL["tls_port"]
+                else "",
             }.get(k % 5, "")
             parts.append(
                 '<programme start="%s" stop="%s" channel="%s"><title>Show %s-%d</title><desc>d</desc>%s'
@@ -1177,6 +1184,11 @@ class H(BaseHTTPRequestHandler):
                             "start_date": (today - datetime.timedelta(days=25)).isoformat(),
                             "end_date": (today + datetime.timedelta(days=5)).isoformat(),
                         }
+                if k == "tls_port":
+                    listen_tls(int(v[0]))
+                if k == "server_zone":
+                    with DBL:
+                        DB["settings"][2]["value"]["time_zone"] = v[0]
                 if k == "seed_offset_check":
                     # A recurring rule at 19:30 local and the occurrence the server materialized for it tomorrow at
                     # 11:30 UTC: UTC+8, while the table says UTC+9 for the server's zone. The dates follow the clock
@@ -1641,6 +1653,24 @@ class H(BaseHTTPRequestHandler):
 class Srv(ThreadingHTTPServer):
     request_queue_size = 512
     daemon_threads = True
+
+
+def listen_tls(port):
+    """The same server over HTTPS on a second port, with a self-signed certificate for 127.0.0.1 made on the spot."""
+    with tempfile.TemporaryDirectory() as d:
+        cert, key = d + "/cert.pem", d + "/key.pem"
+        subprocess.run(
+            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=127.0.0.1"]
+            + ["-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cert],
+            check=True,
+            capture_output=True,
+        )
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert, key)
+    tls = Srv(("127.0.0.1", port), H)
+    # The handshake is left to the connection's own thread: in accept() a client that never sends one blocks the rest.
+    tls.socket = ctx.wrap_socket(tls.socket, server_side=True, do_handshake_on_connect=False)
+    threading.Thread(target=tls.serve_forever, daemon=True).start()
 
 
 srv = Srv(("127.0.0.1", PORT), H)

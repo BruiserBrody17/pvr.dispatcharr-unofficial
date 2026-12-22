@@ -343,6 +343,12 @@ showing what Dispatcharr actually reports. Confirmed live with a forwarder
 rewriting the real instance's reported zone to `Asia/Calcutta`: the addon
 logged `setting recurring_rule_timezone=Asia/Kolkata (known zone)`.
 
+**Update (2026-12-22): "Dispatcharr's real value wins" has one exception.** For a server zone the table lacks, a listed
+zone the user picked by hand is kept, as long as the server's zone is still the one the setting was last synced against;
+it used to go back to "manual" at every start. Saving a recurring timer with "manual" and an offset of 0 on a server that
+is not on UTC now shows a notice (`docs/CLOSED_ITEMS.md`, "An unlisted server time zone silently put recurring timers on
+UTC and undid the user's own choice at every start").
+
 Also added `DispatcharrClient::GetSupportedTimezones()` (the same real
 endpoint), used only in the startup diagnostic when a zone is genuinely
 unrecognized and debug logging is on -- distinguishes "a real IANA

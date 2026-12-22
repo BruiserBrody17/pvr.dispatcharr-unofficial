@@ -132,7 +132,12 @@ with `due` (a seeded rule five days from its end) it reads the recordings once a
 changed no channel must cost no channel fetch, one that created channels must fetch the channel list again within
 moments. `offset_cross_check` seeds a server in a fixed UTC+9 table zone whose occurrence of a 19:30 rule implies
 UTC+8 (`seed_offset_check=1`): the zone setting must be selected from the server's zone, and the rule's displayed start
-must follow the server's offset (`ServerOffsetCrossCheck.h`). `settings_redelivery` checks that a save no instance got
+must follow the server's offset (`ServerOffsetCrossCheck.h`). `zone_unlisted 0 unset|dropped|moved|pick` gives the server a zone
+the table lacks (`server_zone=<name>`): a first start and one after the server's zone moved must end on "manual" and show
+one notice for two saved recurring timers and none for disabling a rule, also when Kodi dropped the first sync's write (`dropped`); a zone the user picked for that same server zone must survive with none. `tls_urls` runs the addon against the fake over
+HTTPS (`tls_port=<port>`, a certificate made with the `openssl` command) with verification off: every logo, live,
+catch-up, guide icon and poster URL on that server must carry Kodi's `verifypeer=false`, and one on another host must
+not. `settings_redelivery` checks that a save no instance got
 during construction is asked for again (`RequestSettingsRedelivery()`, `SettingsDuringConstruction.h`) only at Kodi's
 first amounts call, not during the PVR manager's load of groups, channels, timers and recordings, and that destroying an
 instance whose re-delivery still waits returns at once and writes nothing. `redelivery_destroy` destroys the instance

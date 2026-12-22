@@ -38,6 +38,10 @@ bool MapCategoriesToGenreType(const std::vector<std::string>& categories, int& g
 // odd constant (Knuth's multiplicative hash constant) rather than shifting
 // it also avoids the same class of truncation once a channel id exceeds 16
 // bits.
+//
+// Always 1 to 2^31-1. Kodi 21 and 22 store the id in the guide database with a signed "%i" and look it up with "%u"
+// (EpgDatabase.cpp), so one with the top bit set was never found again: a Kodi reminder on such an entry was deleted
+// within seconds, and that was about half of all channels. 0 is EPG_TAG_INVALID_UID.
 uint32_t ComputeBroadcastId(int channelUid, time_t startTime);
 
 // Year and FirstAired both derive from the same XMLTV <date> element, and

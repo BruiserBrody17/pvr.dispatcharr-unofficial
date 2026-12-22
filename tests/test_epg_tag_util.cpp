@@ -72,10 +72,25 @@ TEST_CASE("ComputeBroadcastId is deterministic for the same inputs", "[EpgTagUti
 
 TEST_CASE("ComputeBroadcastId matches a concrete hand-computed value", "[EpgTagUtil]")
 {
-  // channelUid * 2654435761 + startTime, wrapped mod 2^32 -- computed
+  // channelUid * 2654435761 + startTime, wrapped mod 2^31 -- computed
   // independently (Python) rather than by re-deriving the formula here, so
   // this locks the exact algorithm in place against an accidental change.
   CHECK(ComputeBroadcastId(42, 1767268800) == 1584421066u);
+}
+
+TEST_CASE("ComputeBroadcastId stays within what Kodi's guide database can look up", "[EpgTagUtil]")
+{
+  // Kodi stores it with "%i" and looks it up with "%u": an id with the top bit set is never found again.
+  for (int channel = 1; channel <= 2000; ++channel)
+  {
+    const uint32_t id = ComputeBroadcastId(channel, 1767268800);
+    REQUIRE(id > 0u);
+    REQUIRE(id <= 0x7FFFFFFFu);
+  }
+  // Channel 2's hash here is 2781173026, top bit set.
+  CHECK(ComputeBroadcastId(2, 1767268800) == 633689378u);
+  // A hash of 0, or 0 once masked, would be EPG_TAG_INVALID_UID.
+  CHECK(ComputeBroadcastId(0, 0) == 1u);
 }
 
 TEST_CASE("ComputeBroadcastId does not collide across a 65536-second gap on the same channel", "[EpgTagUtil]")

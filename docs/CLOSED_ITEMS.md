@@ -6,6 +6,55 @@
 
 ### Fixed
 
+#### Guide broadcast ids at or above 2^31 could not be found in Kodi's guide database, so Kodi reminders were deleted
+
+**Opened 2026-12-18, from the review sweep (Kodi's PVR call contract); fixed 2026-12-22; confirmed
+live on Kodi 22.0 RC2 (Windows), not on Kodi 21.** `ComputeBroadcastId()` used all 32 bits. Kodi 21 and 22 store `iBroadcastUid` with a
+signed `%i` and look it up with `%u` (`EpgDatabase.cpp`), so an id with the top bit set, about half of all channels, was
+never found by uid again once the entry was stored: `CPVRTimers::UpdateEntries()` deleted a Kodi reminder on it as "epg
+event no longer present", and a timer's guide link fell back to the first entry within two minutes. **Fixed:** the id is
+masked to 31 bits and never 0 (`EPG_TAG_INVALID_UID`). Ids on about half the channels change once. For entries still in
+the guide Kodi takes the new id over, since it matches them by start time, and `recording_epg_links.json` stores start
+times, not ids. A programme that has already left the guide export keeps its old id in Kodi's database, so on those
+channels a past entry loses its recording marker and "Play recording" until it ages out (Kodi's past days, 1 by
+default); the recording itself is unaffected. Tested in `test_epg_tag_util.cpp`. **Live, 2026-12-22, before and after on
+one profile:** the old build left every guide row of the affected channels negative in `Epg22.db`, half of the rows with
+a real server's guide, and reminders on two such channels were gone within three seconds of being set, while one on an
+unaffected channel stayed. After upgrading in place no row still to air was negative, reminders on affected channels
+survived a restart, and those that came due fired.
+
+#### A channel or recording whose id could not be read reached Kodi as id 0, and Kodi deleted the real channels
+
+**Opened 2026-12-19, from the eight-part sweep (fault injection); fixed 2026-12-22; reproduced in the glue harness
+and on Kodi 22.0 RC2 (Windows).** The list fetches read `id` with `FieldOr(item, "id", 0)` and reported success whatever came back, so string, missing or
+out-of-range ids made every channel `iUniqueId` 0: the guide went empty and Kodi deleted the real channels with their
+per-channel settings. Recordings all became recording 0 and the one-off timers vanished. **Fixed:** `ParseItemsWithIds()`
+(`JsonFieldUtil.h`) leaves out an item whose id is not a whole number from 1 to `INT_MAX`, logged as a warning once per
+session for each kind, and a non-empty answer with no usable item at all is a failed fetch, so the cached list stays. One
+bad channel among good ones is still removed from Kodi: there is no id to give it. Tested in `test_json_field_util.cpp`
+and by two `ci.sh` scenarios (`f_channels=strids`, `f_recs=noids`), which fail on the build before the fix. **Live,
+2026-12-22:** a restart of Kodi while the fake server sent such ids left the old build with two channels that had no id;
+the new one kept all seven with their ids, and logged the warning.
+
+#### An unlisted server time zone silently put recurring timers on UTC and undid the user's own choice at every start
+
+**Opened 2026-12-19, from the eight-part sweep (setting text vs behaviour); fixed 2026-12-22; confirmed in the glue
+harness and on Kodi 22.0 RC2 (Windows), not on Kodi 21.** For a server zone the table lacks, `SyncTimezoneFromDispatcharr()` wrote `manual` on every
+start: with the manual offset left at 0, recurring timers ran off by the server's whole UTC offset with only a debug line
+to show for it, and a listed zone picked by hand was overwritten. **Fixed:** (1) saving a recurring timer while the zone
+is `manual`, the offset is 0 and the server is not on UTC shows a notice, once per session, and the sync logs a warning
+(`IsRecurringRuleOffsetUnset()`); a rename or an enable/disable, which sends no times, does not
+(`RecurringRuleEditPatch::ChangesSchedule()`). The item proposed a notice at start-up; it is at the save instead, since most accounts
+on such a server have no recurring timers and would be told at every start. (2) A listed zone is kept when the server's
+zone is the one it was last synced against (`dispatcharr_timezone_info`); if the server's zone has changed since, the
+listed one was selected for the old zone and goes back to `manual`. That setting is therefore now written after the zone,
+not before it, and a write of it that Kodi drops is tried again. Zones on UTC all year (`IsAlwaysUtcZone()`, checked against the system's tz data for 2026 to 2028) are
+left alone. Tested in `test_timezone_util.cpp` and by the harness's four `zone_unlisted` scenarios. **Live, 2026-12-22,
+through Kodi's own timer dialog:** two new recurring timers gave one notice and one log warning, disabling a timer gave
+none (the popup then is Kodi's own "Timer disabled") and a new start time did; a listed pick survived two restarts, where
+the old build put it back to `manual` on the first, and followed the server's zone when that changed. The write dropped
+by an open settings dialog was checked in the harness only.
+
 #### A fresh install took over recurring rules made in Dispatcharr's web UI
 
 **Opened and fixed 2026-12-19, from the eight-part sweep (upgrade paths, UPG-1); confirmed by compiling the real
@@ -54,7 +103,7 @@ consistently slower; it is now "Catch-up through inputstream.ffmpegdirect (exper
 (string 30012) is applied only to the addon's own curl and WebSocket requests (`DispatcharrClient.cpp`'s
 `CURLOPT_SSL_VERIFYPEER`), while live TV in Off mode, catch-up and artwork are URLs handed to Kodi, whose `CCurlFile`
 verifies the peer unless told otherwise; its help and a new `docs/TROUBLESHOOTING.md` entry now say so. Making Kodi skip
-the check too (`verifypeer=false` on those URLs) is an open item, needing a live check.
+the check too (`verifypeer=false` on those URLs) was left as an open item; done 2026-12-22, its live check on Kodi 21 outstanding.
 
 #### The plugins raised on malformed action parameters and on some damaged values of their own
 

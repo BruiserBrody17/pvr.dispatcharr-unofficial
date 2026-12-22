@@ -54,7 +54,7 @@ msgid "Verify SSL certificate"
 msgstr ""
 
 msgctxt "#30012"
-msgid "Disable only if you use a self-signed certificate you trust. This covers the addon's own requests only: live TV in Off mode, catch-up and artwork are fetched by Kodi, which still checks the certificate."
+msgid "Disable only if you use a self-signed certificate you trust. The certificate must still name the address entered above as Host, or live TV in Off and Local mode, catch-up and artwork, which Kodi fetches itself, fail. For channels that Dispatcharr redirects to the provider, the provider's certificate isn't checked either."
 msgstr ""
 
 msgctxt "#30013"
@@ -162,7 +162,7 @@ msgid "Recurring timer: timezone"
 msgstr ""
 
 msgctxt "#30061"
-msgid "Only affects recurring (day-of-week) timers. Pick the zone matching Dispatcharr's own configured system timezone (shown above) and this addon computes the correct UTC offset automatically, including daylight saving. Auto-selected on every restart when your zone is in this list. If it isn't, choose \"Manual\" and use the offset setting below instead."
+msgid "Only affects recurring (day-of-week) timers. Pick the zone matching Dispatcharr's own configured system timezone (shown above) and this addon computes the correct UTC offset automatically, including daylight saving. Auto-selected on every restart when your zone is in this list. If it isn't, pick a listed zone that always has the same time, or choose \"Manual\" and use the offset setting below."
 msgstr ""
 
 msgctxt "#30062"

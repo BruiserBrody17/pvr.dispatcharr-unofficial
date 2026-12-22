@@ -39,7 +39,21 @@ std::string CanonicalKnownZoneName(const std::string& ianaZoneName);
 // given, says which of the two it was. The alias half was a live-confirmed gap
 // (docs/RECURRING_RULES.md): a zone Chromium spells the old way left the setting
 // on "manual".
+//
+// A zone the user picked by hand is kept when the server's zone is one the table lacks (Asia/Kuala_Lumpur, say, picked
+// as Asia/Singapore, which keeps the same time): it used to go back to "manual" on every start. `currentSetting` is the
+// setting as it stands and `previousServerZone` the server zone it was last synced against; a listed zone counts as the
+// user's pick only while those two server zones are the same, since otherwise it was selected for the old one.
 std::string DesiredRecurringRuleTimezoneSetting(const std::string& ianaZoneName, time_t nowUtc,
-                                                bool* knownOut = nullptr);
+                                                bool* knownOut = nullptr, const std::string& currentSetting = "manual",
+                                                const std::string& previousServerZone = "");
+
+// Whether `ianaZoneName` is on UTC all year (UTC under any of its names, Iceland, much of West Africa), where the
+// manual offset's default of 0 is right.
+bool IsAlwaysUtcZone(const std::string& ianaZoneName);
+
+// Whether recurring timers are being converted with an offset nobody chose: the zone setting is "manual", its offset is
+// still 0, and the server's zone is known not to be on UTC. An empty `serverZone` (never read) is not a reason to warn.
+bool IsRecurringRuleOffsetUnset(const std::string& serverZone, const std::string& zoneSetting, int manualOffsetMinutes);
 
 } // namespace dispatcharr

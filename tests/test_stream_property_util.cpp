@@ -127,3 +127,23 @@ TEST_CASE("BuildLiveStreamUrl pins MPEG-TS and keeps Kodi's option after it", "[
         "http://h:9191/proxy/ts/stream/0f1e2d3c-aaaa-bbbb-cccc-000000000001?output_format=mpegts|Connection=close");
   CHECK(BuildLiveStreamUrl("https://h", "u") == "https://h/proxy/ts/stream/u?output_format=mpegts|Connection=close");
 }
+
+TEST_CASE("WithCertificateOption adds Kodi's option only with verification off", "[StreamPropertyUtil]")
+{
+  const std::string base = "https://h:9443";
+  CHECK(WithCertificateOption(base + "/api/logo/1/", base, /*verifySsl=*/true) == base + "/api/logo/1/");
+  CHECK(WithCertificateOption(base + "/api/logo/1/", base, /*verifySsl=*/false) ==
+        base + "/api/logo/1/|verifypeer=false");
+  // Behind an option that is already there: one `|`, then `&`.
+  CHECK(WithCertificateOption(BuildLiveStreamUrl(base, "u"), base, false) ==
+        base + "/proxy/ts/stream/u?output_format=mpegts|Connection=close&verifypeer=false");
+}
+
+TEST_CASE("WithCertificateOption leaves plain HTTP and other hosts alone", "[StreamPropertyUtil]")
+{
+  CHECK(WithCertificateOption("http://h:9191/x", "http://h:9191", false) == "http://h:9191/x");
+  // Artwork a guide source names on somebody else's server stays verified.
+  for (const char* url : {"https://images.example/p.jpg", "https://h:9444/p.jpg", "http://h:9443/p.jpg",
+                          "https://h.example:9443/p.jpg", "p.jpg", ""})
+    CHECK(WithCertificateOption(url, "https://h:9443", false) == url);
+}

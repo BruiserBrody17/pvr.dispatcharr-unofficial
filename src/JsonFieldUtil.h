@@ -6,6 +6,8 @@
 #include <nlohmann/json.hpp>
 #include <string>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
 namespace dispatcharr
 {
@@ -254,6 +256,42 @@ inline const nlohmann::json* CheckedListResponse(const nlohmann::json& response,
     return nullptr;
   }
   return &list;
+}
+
+// An item's "id" when it is a whole number from 1 to INT_MAX, otherwise 0. FieldOr(item, "id", 0) alone also took a
+// negative one, which wraps to a large unsigned id for Kodi, and a fraction.
+inline int UsableId(const nlohmann::json& item)
+{
+  const auto it = item.find("id");
+  if (it == item.end() || !it->is_number_integer())
+    return 0;
+  const int id = FieldOr(item, "id", 0);
+  return id > 0 ? id : 0;
+}
+
+// Maps a list answer's items through `parse`, leaving out (and counting in `skippedOut`) those with no usable id. Every
+// such channel used to reach Kodi as channel 0 with the fetch reported as a success, and Kodi then deleted the real
+// channels and their settings. A non-empty list with no usable item at all is a failed fetch, so the caller keeps what
+// it had; `out` is only written on success.
+template <typename T, typename Parse>
+bool ParseItemsWithIds(const nlohmann::json& list, const std::string& what, Parse parse, std::vector<T>& out,
+                       size_t& skippedOut, std::string& error)
+{
+  std::vector<T> parsed;
+  parsed.reserve(list.size());
+  for (const auto& item : list)
+  {
+    if (UsableId(item) != 0)
+      parsed.push_back(parse(item));
+  }
+  skippedOut = list.size() - parsed.size();
+  if (parsed.empty() && !list.empty())
+  {
+    error = "no item in the " + what + " response has a usable id";
+    return false;
+  }
+  out = std::move(parsed);
+  return true;
 }
 
 // DispatcharrClient::FindCoreSettingsRow()'s own per-row match result.
