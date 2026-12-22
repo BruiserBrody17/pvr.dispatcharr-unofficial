@@ -133,6 +133,9 @@ public:
   std::string GetLiveStreamUrl(const Channel& channel) const;
   // logoId is a Logo object's own id (Channel::logoId), not the channel's id.
   std::string GetChannelLogoUrl(int logoId) const;
+  // `url` as Kodi should be given it when Kodi fetches it itself: see dispatcharr::WithCertificateOption()
+  // (StreamPropertyUtil.h). The two functions above already answer that form.
+  std::string UrlForKodi(const std::string& url) const;
 
   // Creates a catch-up (archived-programme) playback session via
   // POST /api/catchup/sessions/ and returns a fully-qualified, session-bound
@@ -862,6 +865,9 @@ private:
   bool IsOnConfiguredServer(const std::string& url) const;
   // Whether the one warning about such a segment has been logged yet (it is retried every refresh).
   mutable std::atomic<bool> m_loggedForeignSegment{false};
+  static void LogItemsWithoutId(const char* kind, size_t skipped, std::atomic<bool>& logged);
+  std::atomic<bool> m_loggedChannelsWithoutId{false};
+  std::atomic<bool> m_loggedRecordingsWithoutId{false};
   // httpStatusOut (added 2026-09-27, a 43rd-pass audit -- see
   // dispatcharr::ShouldCountTowardLoginBackoff()'s own comment,
   // AuthBackoff.h, for why): the real HTTP status /api/accounts/token/

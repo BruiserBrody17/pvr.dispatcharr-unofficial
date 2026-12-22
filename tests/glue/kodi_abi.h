@@ -105,6 +105,19 @@ inline unsigned ChannelStreamPropertyCount(const AddonInstance_PVR* inst, const 
   return n;
 }
 
+// The name/value pairs the addon hands back for a channel.
+inline std::vector<std::pair<std::string, std::string>> ChannelStreamProperties(const AddonInstance_PVR* inst,
+                                                                                const PVR_CHANNEL* channel)
+{
+  PVR_NAMED_VALUE props[kMaxProperties];
+  unsigned n = kMaxProperties;
+  std::vector<std::pair<std::string, std::string>> out;
+  if (inst->toAddon->GetChannelStreamProperties(inst, channel, props, &n) == PVR_ERROR_NO_ERROR)
+    for (unsigned i = 0; i < n && i < kMaxProperties; i++)
+      out.emplace_back(str(props[i].strName), str(props[i].strValue));
+  return out;
+}
+
 inline unsigned RecordingStreamPropertyCount(const AddonInstance_PVR* inst, const PVR_RECORDING* recording)
 {
   PVR_NAMED_VALUE props[kMaxProperties];

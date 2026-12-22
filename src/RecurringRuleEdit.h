@@ -51,6 +51,12 @@ struct RecurringRuleEditPatch
     return !channelId && !name && !daysOfWeek && !startTimeOfDaySeconds && !endTimeOfDaySeconds && !startDate &&
            !enabled && !endDate;
   }
+  // Whether the edit moves when the rule records: a rename or an enable/disable leaves its times as the server has
+  // them.
+  bool ChangesSchedule() const
+  {
+    return daysOfWeek || startTimeOfDaySeconds || endTimeOfDaySeconds || startDate;
+  }
 };
 
 // Every field of `edited` that differs from `baseline`. With no baseline (the

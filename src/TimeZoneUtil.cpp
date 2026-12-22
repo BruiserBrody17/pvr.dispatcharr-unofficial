@@ -2,6 +2,9 @@
 
 #include "TimeUtil.h"
 
+#include <algorithm>
+#include <iterator>
+
 namespace dispatcharr
 {
 
@@ -314,13 +317,37 @@ bool ComputeKnownZoneOffsetMinutes(const std::string& requestedZoneName, time_t 
   return false;
 }
 
-std::string DesiredRecurringRuleTimezoneSetting(const std::string& ianaZoneName, time_t nowUtc, bool* knownOut)
+std::string DesiredRecurringRuleTimezoneSetting(const std::string& ianaZoneName, time_t nowUtc, bool* knownOut,
+                                                const std::string& currentSetting,
+                                                const std::string& previousServerZone)
 {
   int unusedOffset = 0;
   const bool known = ComputeKnownZoneOffsetMinutes(ianaZoneName, nowUtc, unusedOffset);
   if (knownOut)
     *knownOut = known;
-  return known ? CanonicalKnownZoneName(ianaZoneName) : "manual";
+  if (known)
+    return CanonicalKnownZoneName(ianaZoneName);
+  const bool usersPick = !ianaZoneName.empty() && ianaZoneName == previousServerZone &&
+                         !IsAlwaysUtcZone(ianaZoneName) &&
+                         ComputeKnownZoneOffsetMinutes(currentSetting, nowUtc, unusedOffset);
+  return usersPick ? currentSetting : "manual";
+}
+
+bool IsAlwaysUtcZone(const std::string& ianaZoneName)
+{
+  static constexpr const char* kZones[] = {
+      "UTC", "Etc/UTC", "UCT", "Etc/UCT", "Universal", "Etc/Universal", "Zulu", "Etc/Zulu", "GMT", "Etc/GMT", "GMT0",
+      "Etc/GMT0", "GMT+0", "Etc/GMT+0", "GMT-0", "Etc/GMT-0", "Greenwich", "Etc/Greenwich", "Iceland",
+      // On UTC with no daylight saving; what pytz.common_timezones, Dispatcharr's own list, offers besides the above.
+      "Africa/Abidjan", "Africa/Accra", "Africa/Bamako", "Africa/Banjul", "Africa/Bissau", "Africa/Conakry",
+      "Africa/Dakar", "Africa/Freetown", "Africa/Lome", "Africa/Monrovia", "Africa/Nouakchott", "Africa/Ouagadougou",
+      "Africa/Sao_Tome", "America/Danmarkshavn", "Atlantic/Reykjavik", "Atlantic/St_Helena"};
+  return std::any_of(std::begin(kZones), std::end(kZones), [&](const char* zone) { return ianaZoneName == zone; });
+}
+
+bool IsRecurringRuleOffsetUnset(const std::string& serverZone, const std::string& zoneSetting, int manualOffsetMinutes)
+{
+  return zoneSetting == "manual" && manualOffsetMinutes == 0 && !serverZone.empty() && !IsAlwaysUtcZone(serverZone);
 }
 
 } // namespace dispatcharr

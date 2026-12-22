@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**105 open, 523 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**101 open, 527 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -34,16 +34,16 @@ confirmed. The open ones came from:
   `tests/glue/README.md`, the audit history in `settings.xml`, and five groups of
   improvements (TROUBLESHOOTING coverage, the bug report template, the READMEs, Kodi's release notes, the contributor
   docs). Its inaccuracies and smaller conciseness fixes were made the same day.
-- Sixteen from the 2026-12-18 review sweep (eight read-only reviews against Dispatcharr 0.34.1's source and Kodi's
+- Fifteen from the 2026-12-18 review sweep (eight read-only reviews against Dispatcharr 0.34.1's source and Kodi's
   own source at the CI pins: test effectiveness by mutation, stale claims about Dispatcharr, drift between `Omega` and
-  `Piers`, and how Kodi's PVR core really calls the addon): two to check live, a guide id Kodi cannot find, an
+  `Piers`, and how Kodi's PVR core really calls the addon): two to check live, an
   in-progress recording's resume point, the shorter guide refetch and other fixes, lifecycle notes, a Kodi
   limitation and the mutation pass's unfinished part. Its test gaps (on a test-only branch), stale comments and docs,
   and branch drift were fixed the same day; three open entries gained new facts.
-- Twenty from the 2026-12-19 eight-part sweep (eight read-only reviews run one after another: fault injection
+- Seventeen from the 2026-12-19 eight-part sweep (eight read-only reviews run one after another: fault injection
   through the glue harness, a look ahead at Dispatcharr's `dev` branch, upgrades and saved state, logs against the
   troubleshooting guide, setting text against behaviour, resource buildup over long uptime, test-suite robustness and
-  a fuzz run): three to check live, nine fixes known (wrong ids, waits, an empty guide, retries, time zone and host
+  a fuzz run): two to check live, seven fixes known (waits, an empty guide, retries, host
   settings, logging), two design decisions, five on Dispatcharr's next release (0.35.0, out 2026-12-21; the five
   entries now say what shipped) and a CI fuzz smoke test. Nothing grew
   without bound and the fuzz run found no C++ defect. Its test gaps and its small fixes were fixed the same day;
@@ -54,8 +54,8 @@ this branch's code); what each one found and how it was resolved here is in [CLO
 
 | Section | Entries |
 |---|---|
-| Open: Needs a live check | 7 |
-| Open: Fix known, not yet done | 40 |
+| Open: Needs a live check | 6 |
+| Open: Fix known, not yet done | 37 |
 | Open: Architectural / concurrency | 4 |
 | Open: Design decision needed | 4 |
 | Open: Release, CI and manual testing | 7 |
@@ -63,7 +63,7 @@ this branch's code); what each one found and how it was resolved here is in [CLO
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 15 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 465 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 469 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 48 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -159,20 +159,6 @@ the `inputstream` property only against enabled inputstream addons and, with no 
 stream with the same URL and mime type (`DVDFactoryInputStream.cpp`, `InputStreamAddon.cpp`). So Local mode without the
 addon should play like Off (no pause or rewind, no error). Check live with the addon disabled; if confirmed, correct the
 two help strings and the doc, and consider a one-time notice when Local is chosen and the addon is absent.
-
-#### With **Verify SSL certificate** off, the URLs Kodi fetches itself still verify the certificate
-
-**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (setting text vs behaviour); MEDIUM; bug; the URL helper is
-unit-testable, the rest is live-only.** `verify_ssl` reaches only the addon's own curl handles (`DispatcharrClient`'s
-request setup and `WebSocketClient`). Off-mode live TV (`BuildLiveStreamUrl()`, whose URL carries only
-`|Connection=close`), the default catch-up URL, channel logos and recording posters are handed to Kodi, whose
-`CCurlFile` verifies the peer unless the URL carries the `verifypeer=false` protocol option (Kodi 22
-`xbmc/filesystem/CurlFile.cpp`; Kodi 21 the same). So with HTTPS and a self-signed certificate the channels, guide and
-recordings list load and Server-side timeshift plays, but Off-mode live TV and catch-up fail and logos are missing. From
-reading Kodi's source; Local mode and the experimental catch-up option (inputstream.ffmpegdirect opens the URL) not
-checked. The help text (strings.po #30012) and TROUBLESHOOTING now say what the setting covers. Fix: when
-verification is off, add `verifypeer=false` to the `|` options of every URL given to Kodi (a pure helper beside the
-stream property builders, unit-tested), then check each path live against a self-signed server. Behaviour change.
 
 #### A failed catch-up session gives the viewer no notice from the addon
 
@@ -523,21 +509,6 @@ recording's `hls/index.m3u8` while it is played in progress. Fix: cap the entrie
 refresh past it (a whole day of recording is tens of thousands of segments, so a few hundred thousand fails nothing
 real).
 
-#### Guide broadcast ids at or above 2^31 cannot be found in Kodi's guide database, so Kodi reminders on them are deleted
-
-**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); MEDIUM; bug; unit-testable
-(`EpgTagUtil`).** `ComputeBroadcastId()` (`EpgTagUtil.cpp`) uses all 32 bits (`channelUid * 2654435761 + startTime`).
-Kodi stores `iBroadcastUid` with a signed `%i` but looks it up with `%u` (`EpgDatabase.cpp`, both Kodi 21 and 22), so
-once a guide entry is persisted an id with the top bit set is stored negative and never found by uid again; about half
-of all channels produce such ids. From Kodi's source: a Kodi reminder on such an entry is deleted by
-`CPVRTimers::UpdateEntries()`'s "epg event no longer present" check within seconds; the guide uid the addon sets on a
-timer is ignored and Kodi falls back to the first entry within two minutes of its times, which with padding can be a
-neighbour or nothing; the GUI's restores by uid miss. Loading guide data and matching recordings to it are not affected.
-Not yet seen live: count `iBroadcastUid < 0` rows in Kodi's `Epg*.db`, then set a reminder on such a channel. Fix: mask
-to 31 bits and never return 0, update the pinned value in `test_epg_tag_util.cpp` and add a test that the result is
-below 2^31; ids on about half the channels change once, which Kodi absorbs since it matches guide entries by start time.
-Both branches.
-
 #### The guide is fetched again 330 s after a server EPG refresh, though the server's cache is already cleared
 
 **Opened 2026-12-18, from the 2026-12-18 review sweep (stale claims about Dispatcharr); LOW; latency; unit-testable
@@ -605,19 +576,6 @@ passes `viewerAsked` there (`ef4760b`). The `false` was meant to keep notices fr
 Kodi 21 never opens a recording unasked, so it only hides a real failure. Fix: drop the argument (default `true`) and
 update `finished_hls_gone`'s expectation on this branch.
 
-#### A channel or recording whose id cannot be read reaches Kodi as id 0, and Kodi deletes the real channels
-
-**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (fault injection); LOW; bug (silent wrong data); unit-testable
-plus a glue check.** `ParseChannelJson()` and `ParseRecordingFields()` read `id` with `FieldOr(item, "id", 0)`, and the
-list fetches push every item and report success. A string, missing, null or out-of-range id (a negative one wraps to
-4294967295) makes every channel `iUniqueId` 0: the guide goes empty and Kodi deletes the real channels and their
-per-channel settings (`PVRChannelGroupAllChannels.cpp`, `QueueDelete()`). Recordings all arrive as recording 0 and the
-one-off timers vanish from Kodi while still on the server. Recurring rules already skip such an id. Reproduced with the
-glue harness's `fault_probe` scenario: `FP_EXPECT_IDS=1 BIN=pvr_harness tests/glue/run.sh fault_probe 0 lists
-"f_channels=strids"` (and `"f_recs=noids"`) fail today. Fix: skip an item whose id is not a positive in-range integer; a
-non-empty answer that yields no usable item is a failed fetch, so the cached list stays. Add both runs to `ci.sh` with
-the fix. Behaviour change.
-
 #### Adding a timer waits the full request timeout on each of its optional lookups
 
 **Opened 2026-12-19, from the 2026-12-19 eight-part sweep (fault injection); LOW; bug (a long block on Kodi's call);
@@ -651,18 +609,6 @@ lists are served correctly. Reproduced: `FP_EXPECT_MAX="GET /api/channels/record
 tests/glue/run.sh fault_probe 0 lists "f_recs=s502html"` fails. Related to "A failed first fetch of the recurring rules
 is answered to Kodi as no recurring rules". Fix: a short failure stamp (10-15 s) per cache, checked beside the TTL, with
 explicit invalidation still bypassing it. Behaviour change.
-
-#### An unlisted server time zone silently sets the recurring-timer zone to Manual on every start
-
-**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (setting text vs behaviour); LOW; bug (timers off by the UTC
-offset); the decision is unit-testable.** `SyncTimezoneFromDispatcharr()` writes
-`DesiredRecurringRuleTimezoneSetting()`'s answer on every start, and that is `manual` for any zone not among the 52
-listed (all of Oceania and South America, most of Asia). A user who picked a listed zone with the same rules has it
-overwritten, and with the manual offset left at 0 recurring timers run off by the whole UTC offset. The only trace is a
-debug line. `RECURRING_RULES.md` records "Dispatcharr's real value wins"; the overwritten pick and the missing notice
-are new. Fix: the help (strings.po #30061) says the setting follows the server on every start; a one-time notification when the
-sync lands on Manual with offset 0 and the server zone is not UTC (a pure decision, tested); optionally leave a user's
-listed pick alone when the server zone is unknown.
 
 #### The host and username settings are used unvalidated
 

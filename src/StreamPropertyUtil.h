@@ -35,6 +35,15 @@ constexpr int kLiveTimeshiftServer = 2;
 // `|Connection=close` is a Kodi CCurlFile URL option, not part of the URL: see GetLiveStreamUrl()'s comment.
 std::string BuildLiveStreamUrl(const std::string& baseUrl, const std::string& channelUuid);
 
+// `url` with Kodi's `verifypeer=false` option when the user turned certificate verification off, so that what Kodi
+// fetches itself (live TV in Off and Local mode, catch-up, artwork) follows the setting the addon's own requests
+// follow. Only for an https URL on the configured server: artwork on another host was never what the setting was about,
+// and stays verified. CCurlFile (Kodi 21 and 22) drops only the check of who signed the certificate for this option,
+// never the check that it names the host, so a certificate for another name still fails there. It drops it for the
+// whole transfer, redirects included, and has no per-host form: a channel on Dispatcharr's Redirect profile sends Kodi
+// on to the provider's own URL, whose certificate then goes unchecked as well.
+std::string WithCertificateOption(const std::string& url, const std::string& baseUrl, bool verifySsl);
+
 // A single (name, value) stream property pair -- mirrors what
 // kodi::addon::PVRStreamProperty holds, without depending on the Kodi
 // SDK type itself, so this stays Kodi-SDK-independent and testable

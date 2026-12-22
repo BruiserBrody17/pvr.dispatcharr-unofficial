@@ -27,6 +27,36 @@ TEST_CASE("an edit that changes nothing produces an empty patch", "[RecurringRul
   CHECK(ComputeRecurringRuleEditPatch(Rule(), Rule()).IsEmpty());
 }
 
+TEST_CASE("only an edit of the days, times or start date changes the schedule", "[RecurringRuleEdit]")
+{
+  CHECK_FALSE(RecurringRuleEditPatch{}.ChangesSchedule());
+  RecurringRuleFields e = Rule();
+  e.enabled = false;
+  e.name = "Late News";
+  e.channelId = 8;
+  CHECK_FALSE(ComputeRecurringRuleEditPatch(Rule(), e).ChangesSchedule());
+  RecurringRuleEditPatch endDateOnly;
+  endDateOnly.endDate = 1767225600;
+  CHECK_FALSE(endDateOnly.ChangesSchedule());
+
+  e = Rule();
+  e.daysOfWeek = {5};
+  CHECK(ComputeRecurringRuleEditPatch(Rule(), e).ChangesSchedule());
+  e = Rule();
+  e.startTimeOfDaySeconds += 60;
+  CHECK(ComputeRecurringRuleEditPatch(Rule(), e).ChangesSchedule());
+  e = Rule();
+  e.endTimeOfDaySeconds += 60;
+  CHECK(ComputeRecurringRuleEditPatch(Rule(), e).ChangesSchedule());
+  e = Rule();
+  e.startDate += 86400;
+  CHECK(ComputeRecurringRuleEditPatch(Rule(), e).ChangesSchedule());
+  // Midnight and the first day are set values too.
+  RecurringRuleEditPatch midnight;
+  midnight.startTimeOfDaySeconds = 0;
+  CHECK(midnight.ChangesSchedule());
+}
+
 TEST_CASE("a bare enable/disable toggle sends only enabled", "[RecurringRuleEdit]")
 {
   RecurringRuleFields edited = Rule();

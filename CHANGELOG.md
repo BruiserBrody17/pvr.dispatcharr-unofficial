@@ -27,6 +27,13 @@ compare against.
   expected to write some dates after 0.34.1, is read as that date; Kodi showed a wrong month and day.
 - With debug logging on, playing the live buffer or a recording in progress no longer writes a `GetStreamTimes called`
   line several times a second.
+- Kodi reminders set from the guide no longer disappear within seconds on about half of all channels.
+- With **Verify SSL certificate** off, live TV in Off and Local mode, catch-up and artwork from Dispatcharr accept a
+  self-signed certificate too, as long as it names the address entered as **Host**.
+- An answer from Dispatcharr with unreadable channel or recording ids no longer makes Kodi delete the real channels and
+  their settings, or drop timers.
+- A time zone picked by hand for recurring timers is no longer reset at every start when Dispatcharr's own zone isn't in
+  the list.
 
 ### Changed
 
@@ -37,8 +44,10 @@ compare against.
 - The catch-up option that routes playback through inputstream.ffmpegdirect is now labelled "Catch-up through
   inputstream.ffmpegdirect (experimental)": the old label promised better seeking, which its own help says it doesn't
   give.
-- The **Verify SSL certificate** help says it covers only the addon's own requests: live TV in Off mode, catch-up and
-  artwork are fetched by Kodi, which still checks the certificate.
+- The **Verify SSL certificate** help says the certificate must still name the address entered as **Host**, and that with
+  it off the provider's certificate isn't checked either for channels Dispatcharr redirects to the provider.
+- Saving a recurring timer shows a notice when the addon doesn't know the clock rules of Dispatcharr's time zone and no
+  manual offset is set, since the timer may then record at the wrong time.
 
 ## `timeshift_buffer` [0.8.22] - Unreleased
 

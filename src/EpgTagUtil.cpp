@@ -118,7 +118,9 @@ bool MapCategoriesToGenreType(const std::vector<std::string>& categories, int& g
 
 uint32_t ComputeBroadcastId(int channelUid, time_t startTime)
 {
-  return static_cast<unsigned int>(channelUid) * 2654435761u + static_cast<uint32_t>(startTime);
+  const uint32_t hash = static_cast<uint32_t>(channelUid) * 2654435761u + static_cast<uint32_t>(startTime);
+  const uint32_t id = hash & 0x7FFFFFFFu;
+  return id == 0 ? 1u : id;
 }
 
 bool ShouldIncludeEpisodeDates(int seasonNumber, int episodeNumber)

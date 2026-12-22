@@ -294,6 +294,46 @@ TEST_CASE("DesiredRecurringRuleTimezoneSetting falls back to manual for a zone w
   CHECK(DesiredRecurringRuleTimezoneSetting("not a zone", 1767268800) == "manual");
 }
 
+TEST_CASE("DesiredRecurringRuleTimezoneSetting keeps the user's pick for a server zone it lacks", "[TimeZoneUtil]")
+{
+  constexpr time_t kNow = 1767268800;
+  bool known = true;
+  // Synced against this same server zone before, so the listed zone in the setting is the user's own.
+  CHECK(DesiredRecurringRuleTimezoneSetting("Asia/Manila", kNow, &known, "Asia/Singapore", "Asia/Manila") ==
+        "Asia/Singapore");
+  CHECK_FALSE(known);
+  // Selected for the zone the server had before: not a pick for the new one.
+  CHECK(DesiredRecurringRuleTimezoneSetting("Asia/Manila", kNow, &known, "America/Chicago", "America/Chicago") ==
+        "manual");
+  // Never synced before, and a setting no table zone answers to.
+  CHECK(DesiredRecurringRuleTimezoneSetting("Asia/Manila", kNow, &known, "Asia/Singapore", "") == "manual");
+  CHECK(DesiredRecurringRuleTimezoneSetting("Asia/Manila", kNow, &known, "manual", "Asia/Manila") == "manual");
+  CHECK(DesiredRecurringRuleTimezoneSetting("Asia/Manila", kNow, &known, "not a zone", "Asia/Manila") == "manual");
+  CHECK(DesiredRecurringRuleTimezoneSetting("", kNow, &known, "Asia/Singapore", "") == "manual");
+  // On UTC all year, "manual" with its offset of 0 is right, so nothing else is kept; a zone in the table always wins.
+  CHECK(DesiredRecurringRuleTimezoneSetting("Atlantic/Reykjavik", kNow, &known, "Europe/London",
+                                            "Atlantic/Reykjavik") == "manual");
+  CHECK(DesiredRecurringRuleTimezoneSetting("Asia/Tokyo", kNow, &known, "Asia/Singapore", "Asia/Tokyo") ==
+        "Asia/Tokyo");
+  CHECK(known);
+}
+
+TEST_CASE("IsRecurringRuleOffsetUnset asks for an offset only where 0 is wrong", "[TimeZoneUtil]")
+{
+  CHECK(IsRecurringRuleOffsetUnset("Pacific/Auckland", "manual", 0));
+  CHECK_FALSE(IsRecurringRuleOffsetUnset("Pacific/Auckland", "manual", 720));
+  CHECK_FALSE(IsRecurringRuleOffsetUnset("Asia/Manila", "Asia/Singapore", 0));
+  CHECK_FALSE(IsRecurringRuleOffsetUnset("", "manual", 0));
+  for (const char* zone : {"UTC", "Etc/UTC", "GMT", "Atlantic/Reykjavik", "Africa/Accra"})
+  {
+    CHECK(IsAlwaysUtcZone(zone));
+    CHECK_FALSE(IsRecurringRuleOffsetUnset(zone, "manual", 0));
+  }
+  // On UTC for part of the year only.
+  CHECK_FALSE(IsAlwaysUtcZone("Europe/London"));
+  CHECK_FALSE(IsAlwaysUtcZone("Africa/Casablanca"));
+}
+
 TEST_CASE("Every table zone has the right January and July offset", "[TimeZoneUtil]")
 {
   struct ZoneExpectation

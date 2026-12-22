@@ -1,11 +1,24 @@
 #include "StreamPropertyUtil.h"
 
+#include "RedirectPolicy.h"
+
 namespace dispatcharr
 {
 
 std::string BuildLiveStreamUrl(const std::string& baseUrl, const std::string& channelUuid)
 {
   return baseUrl + "/proxy/ts/stream/" + channelUuid + "?output_format=mpegts|Connection=close";
+}
+
+std::string WithCertificateOption(const std::string& url, const std::string& baseUrl, bool verifySsl)
+{
+  if (verifySsl)
+    return url;
+  const size_t bar = url.find('|');
+  const std::string plain = url.substr(0, bar);
+  if (baseUrl.rfind("https://", 0) != 0 || !IsSameOrigin(plain, baseUrl))
+    return url;
+  return url + (bar == std::string::npos ? "|" : "&") + "verifypeer=false";
 }
 
 std::vector<StreamPropertyPair> BuildLiveChannelStreamProperties(int liveTimeshiftMode, const std::string& streamUrl)

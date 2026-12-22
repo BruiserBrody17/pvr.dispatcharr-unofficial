@@ -556,3 +556,55 @@ TEST_CASE("FieldRefOrNull gives null for an absent key or a non-object item", "[
   // An explicit null is returned as the value itself, which is null too.
   CHECK(FieldRefOrNull(json{{"custom_properties", nullptr}}, "custom_properties").is_null());
 }
+
+// ---------------------------------------------------------------------
+// UsableId / ParseItemsWithIds
+// ---------------------------------------------------------------------
+
+TEST_CASE("UsableId takes only a positive whole number that fits an int", "[JsonFieldUtil]")
+{
+  CHECK(UsableId(json{{"id", 1}}) == 1);
+  CHECK(UsableId(json{{"id", 2147483647}}) == 2147483647);
+  for (const json& id : {json(0), json(-7), json(2147483648LL), json(4294967301LL), json(5.5), json("5"), json(true),
+                         json(nullptr), json::object()})
+  {
+    CAPTURE(id.dump());
+    CHECK(UsableId(json{{"id", id}}) == 0);
+  }
+  CHECK(UsableId(json::object()) == 0);
+  CHECK(UsableId(json("5")) == 0);
+  CHECK(UsableId(json(nullptr)) == 0);
+}
+
+TEST_CASE("ParseItemsWithIds leaves out only the items without a usable id", "[JsonFieldUtil]")
+{
+  const auto parse = [](const json& item) { return UsableId(item); };
+  const json list = json::parse(R"([{"id": 1}, {"id": "2"}, null, {"id": 3}])");
+  std::vector<int> out = {99};
+  size_t skipped = 0;
+  std::string error;
+  CHECK(ParseItemsWithIds(list, "channel list", parse, out, skipped, error));
+  CHECK(out == std::vector<int>{1, 3});
+  CHECK(skipped == 2);
+  CHECK(error.empty());
+}
+
+TEST_CASE("ParseItemsWithIds fails a list with no usable item, and accepts an empty one", "[JsonFieldUtil]")
+{
+  const auto parse = [](const json& item) { return UsableId(item); };
+  const json unusable = json::parse(R"([{"id": "1"}, {}])");
+  std::vector<int> out = {99};
+  size_t skipped = 0;
+  std::string error;
+  // A failed fetch: what the caller had stays.
+  CHECK_FALSE(ParseItemsWithIds(unusable, "channel list", parse, out, skipped, error));
+  CHECK(out == std::vector<int>{99});
+  CHECK(skipped == 2);
+  CHECK(error == "no item in the channel list response has a usable id");
+  // No channels at all is a real answer.
+  error.clear();
+  CHECK(ParseItemsWithIds(json::array(), "channel list", parse, out, skipped, error));
+  CHECK(out.empty());
+  CHECK(skipped == 0);
+  CHECK(error.empty());
+}

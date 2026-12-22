@@ -23,6 +23,7 @@ confirmed, what was tried) are in [TROUBLESHOOTING_DETAIL.md](TROUBLESHOOTING_DE
 | No Record button or Timers window, or "You do not have permission" when recording | [Permissions](#recording-is-refused-or-record-and-delete-are-missing) |
 | Deleting a series timer fails with a notice that it was left in place | [Series timers](#kodi-wont-delete-a-series-timer) |
 | HTTPS with a self-signed certificate: channels and guide load, but live TV, catch-up or logos fail | [Self-signed certificate](#https-with-a-self-signed-certificate-lists-load-but-playback-and-logos-fail) |
+| A recurring (day-of-week) timer records hours early or late | [Recurring timer time zone](#a-recurring-timer-records-at-the-wrong-time) |
 | Nothing works after install or reboot, every PVR call fails | [Kodi startup](#kodi-does-not-start-the-addon) |
 | The project's repository lists only itself, with no PVR clients (32-bit CoreELEC) | [Repository on 32-bit CoreELEC](#the-repository-lists-only-itself-on-32-bit-coreelec-kodi-21) |
 | Something odd in Kodi's own screens (guide grid, timers list, a recording's length) | [Kodi quirks](#known-kodi-core-quirks-confirmed-not-this-addons-bug) |
@@ -172,12 +173,27 @@ These are not bugs; they come from running several separate Kodi installs agains
 **You see:** with **Use HTTPS** on and **Verify SSL certificate** off, login, channels, the guide and recordings load,
 but live TV in Off mode, catch-up and channel logos or recording artwork fail.
 
-**Why:** **Verify SSL certificate** covers the addon's own requests only. Live TV in Off mode, catch-up and artwork are
-addresses the addon hands to Kodi, and Kodi fetches them itself, checking the certificate as it always does.
-Server-side live TV is not affected: the addon fetches its buffer itself.
+**Why:** Kodi fetches live TV in Off mode, catch-up and artwork itself. In addon 0.14.7 (0.13.7 for Kodi 21) and older it
+always checked the certificate for those. Newer versions tell Kodi to accept a self-signed one, but Kodi still insists
+that the certificate names the address you entered as **Host**. Server-side live TV is not affected: the addon fetches
+its buffer itself.
 
-**What to do:** use a certificate Kodi trusts, for example one from a public certificate authority through your reverse
-proxy, or connect over plain HTTP on a local network.
+**What to do:** update the addon, and enter as **Host** a name the certificate was made for (or make a new certificate
+that includes the name or IP address you use). A certificate from a public certificate authority through your reverse
+proxy, or plain HTTP on a local network, also works. If your channels use Dispatcharr's Redirect profile, prefer one of
+those two: with **Verify SSL certificate** off, Kodi doesn't check the provider's certificate either.
+
+## A recurring timer records at the wrong time
+
+**You see:** a day-of-week timer made in Kodi records hours early or late, or saving one shows "This recurring timer may
+record at the wrong time".
+
+**Why:** Dispatcharr runs these timers on its own time zone, and the addon knows the clock rules of common zones only.
+For any other zone it uses the offset you enter, which starts at 0.
+
+**What to do:** in the addon's settings, set **Recurring timer: timezone** to a listed zone that always has the same time
+as Dispatcharr's, or leave it on Manual and set **Recurring timer: manual timezone offset from UTC (minutes)**. Then
+check the start time of the recurring timers you already have.
 
 ## Kodi does not start the addon
 

@@ -880,6 +880,10 @@ earlier segment already known before that reset.
 
 ### `JsonFieldUtil`
 
+2026-12-22: `UsableId()` and `ParseItemsWithIds()`, the channel and recording list loops. Pinned: which `id` values count
+(a whole number from 1 to `INT_MAX`; not a string, a fraction or a boolean), that a bad item among good ones is left out
+and counted, that a list with no usable item fails and leaves the caller's list alone, and that an empty list succeeds.
+
 `JsonFieldUtil` also gained `MergeDvrOffsetMinutes()`, `SetDvrOffsetMinutes()`'s
 own merge-preserving PATCH body assembly -- Dispatcharr's PATCH replaces
 the whole `value` blob rather than merging it server-side, so this sets
@@ -2360,6 +2364,11 @@ future change silently reintroducing one of those dead ends.
 0.33.0, or fMP4) decides what Kodi receives (`docs/CLOSED_ITEMS.md`, "Pin the live proxy's output format to MPEG-TS").
 The plugin's `_proxy_url()` tests pin the same query for the buffer's own connection.
 
+2026-12-22: `WithCertificateOption()`, Kodi's `verifypeer=false` for the URLs it fetches itself. Pinned: nothing is added
+with verification on, over plain HTTP, or for another host, port or scheme, and an option already there is followed by
+`&`, not a second `|`. The glue harness's `tls_urls` runs the addon against the fake over self-signed HTTPS and checks
+the live, catch-up, logo, guide icon and poster URLs it hands over; that Kodi honours the option is a live check.
+
 ### `StreamSeek`
 
 `StreamSeek` is `ResolveSeekPosition()`, the `SEEK_SET`/`SEEK_CUR`/
@@ -2631,6 +2640,11 @@ each send an id of 1 (`tests/test_timer_request_builder.cpp`; every case used la
 changed to `> 1`. Checked by mutation.
 
 ### `TimeZoneUtil`
+
+2026-12-22: `DesiredRecurringRuleTimezoneSetting()` also takes the current setting and the server zone it was last synced
+against, to tell a zone the user picked from one selected for the server's previous zone; `IsAlwaysUtcZone()` and
+`IsRecurringRuleOffsetUnset()` decide the notice for an offset nobody set. The glue harness's `zone_unlisted` runs the
+real sync, disables a rule and saves two timers in each of its four cases.
 
 `TimeZoneUtil` also has an alias table and `CanonicalKnownZoneName()` (added
 2026-09-30, fixing a real gap confirmed against a real V8 -- see

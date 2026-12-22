@@ -158,7 +158,7 @@ jobs:
           persist-credentials: false
 
       - name: Install build dependencies
-        run: sh tools/ci_apt_install.sh cmake build-essential libcurl4-openssl-dev python3
+        run: sh tools/ci_apt_install.sh cmake build-essential libcurl4-openssl-dev openssl python3
 
       - name: Fetch Kodi's dev-kit headers (pinned commit)
         run: |

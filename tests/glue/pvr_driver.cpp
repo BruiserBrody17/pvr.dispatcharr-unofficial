@@ -7,6 +7,7 @@
 #include "kodi_abi.h"
 #include "TimerIdentity.h"
 #include <kodi/addon-instance/PVR.h>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -74,20 +75,23 @@ struct SecondFake
   int port = 0;
   pid_t pid = -1;
 };
+// A port the OS has just confirmed is free.
+static int FreePort()
+{
+  int sock = socket(AF_INET, SOCK_STREAM, 0);
+  sockaddr_in sa{};
+  sa.sin_family = AF_INET;
+  sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t len = sizeof(sa);
+  bind(sock, (sockaddr*)&sa, sizeof(sa));
+  getsockname(sock, (sockaddr*)&sa, &len);
+  close(sock);
+  return ntohs(sa.sin_port);
+}
 static SecondFake StartSecondFake(const char* argv0)
 {
   SecondFake fake;
-  {
-    int sock = socket(AF_INET, SOCK_STREAM, 0);
-    sockaddr_in sa{};
-    sa.sin_family = AF_INET;
-    sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    socklen_t len = sizeof(sa);
-    bind(sock, (sockaddr*)&sa, sizeof(sa));
-    getsockname(sock, (sockaddr*)&sa, &len);
-    fake.port = ntohs(sa.sin_port);
-    close(sock);
-  }
+  fake.port = FreePort();
   char exe[4096] = {};
   if (!realpath(argv0, exe))
   {
@@ -421,6 +425,30 @@ int main(int argc, char** argv)
     // occurrence it materialized; the constructor's zone sync then selects the same zone in the setting.
     ctl("seed_offset_check=1");
   }
+  // tls_urls: the addon talks to the fake over HTTPS with a self-signed certificate, verification off.
+  if (what == "tls_urls")
+  {
+    const std::string port = std::to_string(FreePort());
+    ctl("tls_port=" + port);
+    set("port", port);
+    set("use_https", "true");
+    set("verify_ssl", "false");
+    set("live_timeshift_mode", "0");
+  }
+  // zone_unlisted <unset|dropped|moved|pick>: a server zone the table lacks, over what an earlier start left in the
+  // settings.
+  const std::string zoneMode = what == "zone_unlisted" && argc > 4 ? argv[4] : "unset";
+  if (what == "zone_unlisted")
+  {
+    ctl("server_zone=Asia/Manila&seed_due_rule=1");
+    // unset, dropped: settings.xml's default, which a real Kodi always answers with (the stub's settings start out
+    // empty).
+    set("recurring_rule_timezone", zoneMode == "pick"    ? "Asia/Singapore"
+                                   : zoneMode == "moved" ? "America/Chicago"
+                                                         : "manual");
+    if (zoneMode == "pick" || zoneMode == "moved")
+      set("dispatcharr_timezone_info", zoneMode == "pick" ? "Asia/Manila" : "America/Chicago");
+  }
   if (what == "timer_id_range")
     ctl("seed_huge_ids=1");
   // refresh_fetches [due]: the one-time adoption of existing rules is already done, as at every start but the first.
@@ -489,6 +517,8 @@ int main(int argc, char** argv)
     set("recording_pre_offset_minutes", "9");
     set("recording_post_offset_minutes", "2");
   }
+  if (what == "zone_unlisted" && zoneMode == "dropped")
+    g_dropSetSetting = true;
   KODI_ADDON_INSTANCE_STRUCT* inst = MakePvrInstanceStruct();
   long c0 = ms();
   PVRDispatcharr* pvr;
@@ -1431,6 +1461,136 @@ int main(int argc, char** argv)
     // One evaluation is not enough to move every rule: the first start seen is the table's, whatever it settles on.
     if (first >= 0 && ((first % 86400) + 86400) % 86400 != kTableTimeOfDay)
       FAIL("the offset was adopted on a single evaluation (the first start seen was already the server's)");
+  }
+  else if (what == "tls_urls")
+  {
+    // Every URL Kodi fetches itself from this server must carry verifypeer=false, and no other host's may.
+    const std::string own = "https://127.0.0.1:" + stored("port") + "/", option = "verifypeer=false";
+    int checked[5] = {};
+    enum
+    {
+      LOGO,
+      LIVE,
+      ICON,
+      POSTER,
+      CATCHUP
+    };
+    auto check = [&](int kind, const char* name, const std::string& url)
+    {
+      const bool ownUrl = url.rfind(own, 0) == 0;
+      const size_t at = url.find(option);
+      if (ownUrl != (at != std::string::npos && at + option.size() == url.size()))
+        FAIL("%s: '%s'", name, url.c_str());
+      if (ownUrl && !checked[kind]++)
+        INFO("%s: '%s'", name, url.c_str());
+    };
+    Collected c;
+    for (int i = 0; i < 100 && (c.channels.empty() || c.epg.empty()); i++)
+    {
+      sleep_ms(100);
+      if (c.channels.empty())
+        A()->GetChannels(I(), (PVR_HANDLE)&c, false);
+      for (auto& ch : c.channels)
+        A()->GetEPGForChannel(I(), (PVR_HANDLE)&c, (int)ch.iUniqueId, time(nullptr) - 86400, time(nullptr) + 86400);
+    }
+    A()->GetRecordings(I(), (PVR_HANDLE)&c, false);
+    for (auto& ch : c.channels)
+      if (!abi::str(ch.strIconPath).empty())
+        check(LOGO, "channel logo", ch.strIconPath);
+    if (!c.channels.empty())
+      for (const auto& [name, value] : abi::ChannelStreamProperties(I(), &c.channels[0]))
+        if (name == "streamurl")
+          check(LIVE, "live stream", value);
+    bool otherHost = false;
+    for (auto& x : c.epgExtras)
+      if (!x.icon.empty())
+      {
+        check(ICON, "guide icon", x.icon);
+        otherHost = otherHost || x.icon.rfind(own, 0) != 0;
+      }
+    for (auto& r : c.recordings)
+      if (!abi::str(r.strThumbnailPath).empty())
+        check(POSTER, "recording poster", r.strThumbnailPath);
+    for (auto& g : c.epg)
+      if (g.iUniqueChannelId % 2 == 0 && g.endTime < time(nullptr) - 600)
+      {
+        std::vector<std::pair<std::string, std::string>> props;
+        abi::EpgTagStreamProperties(I(), &g, props);
+        for (const auto& [name, value] : props)
+          if (name == "streamurl")
+            check(CATCHUP, "catch-up", value);
+        break;
+      }
+    const char* names[] = {"channel logo", "live stream", "guide icon", "recording poster", "catch-up"};
+    for (int i = 0; i < 5; i++)
+      if (!checked[i])
+        FAIL("no %s URL on this server was handed over, so it was not checked", names[i]);
+    if (!otherHost)
+      FAIL("no guide icon on another host was handed over, so that it stays verified was not checked");
+  }
+  else if (what == "zone_unlisted")
+  {
+    // unset: a first start; moved: the setting was selected for the zone the server had before; both end on "manual"
+    // with an offset of 0, and saving a recurring timer must say so, once. pick: the user chose a listed zone for this
+    // same server zone, which must survive the start and needs no notice.
+    const bool pick = zoneMode == "pick";
+    const std::string zone = stored("recurring_rule_timezone");
+    INFO("zone setting '%s', server zone '%s'", zone.c_str(), stored("dispatcharr_timezone_info").c_str());
+    if (zone != (pick ? "Asia/Singapore" : "manual"))
+      FAIL("the zone setting is '%s' after the sync", zone.c_str());
+    if (zoneMode == "dropped")
+    {
+      // The settings dialog was open during the start and is cancelled now: the sync must be owed, not done.
+      if (!stored("dispatcharr_timezone_info").empty())
+        FAIL("the scenario's premise: the write was not dropped");
+      g_dropSetSetting = false;
+      A()->OnSystemWake(I());
+      for (int i = 0; i < 100 && stored("dispatcharr_timezone_info").empty(); i++)
+        sleep_ms(100);
+    }
+    if (stored("dispatcharr_timezone_info") != "Asia/Manila")
+      FAIL("the server's zone was not stored");
+    auto notices = [&]
+    {
+      std::lock_guard<std::mutex> lock(g_notifyMu);
+      return (int)std::count_if(g_notifyMessages.begin(), g_notifyMessages.end(), [](const std::string& m)
+                                { return m.find("may record at the wrong time") != std::string::npos; });
+    };
+    if (notices() != 0)
+      FAIL("the notice was shown before any recurring timer was saved");
+    // Disabling a rule sends no times, so it is neither a reason for the notice nor what uses it up.
+    Collected existing;
+    A()->GetTimers(I(), (PVR_HANDLE)&existing);
+    const auto rule = std::find_if(existing.timers.begin(), existing.timers.end(), [](const PVR_TIMER& t)
+                                   { return t.iTimerType == 4 && abi::str(t.strTitle) == "ZZZ due rule"; });
+    if (rule == existing.timers.end())
+      FAIL("the scenario's premise: the seeded rule is not listed");
+    else
+    {
+      rule->state = PVR_TIMER_STATE_DISABLED;
+      if (A()->UpdateTimer(I(), &*rule) != PVR_ERROR_NO_ERROR)
+        FAIL("the rule could not be disabled");
+      if (notices() != 0)
+        FAIL("disabling a rule showed the notice");
+    }
+    for (int i = 0; i < 2; i++)
+    {
+      PVR_TIMER r{};
+      r.iTimerType = 4;
+      r.iClientChannelUid = 1;
+      abi::setf(r.strTitle, "Zone probe %d", i);
+      r.startTime = time(nullptr) + 3600;
+      r.endTime = r.startTime + 1800;
+      r.firstDay = time(nullptr);
+      r.iWeekdays = 0x7F;
+      r.state = PVR_TIMER_STATE_SCHEDULED;
+      const int e = (int)A()->AddTimer(I(), &r);
+      INFO("AddTimer %d: err=%d, notices=%d", i, e, notices());
+      if (e != PVR_ERROR_NO_ERROR)
+        FAIL("the recurring timer was not created");
+      if (notices() != (pick ? 0 : 1))
+        FAIL("%d notice(s) after recurring timer %d", notices(), i + 1);
+    }
   }
   else if (what == "escaped_exception")
   {
