@@ -140,7 +140,6 @@ docs/OPEN_ITEMS.md|function|GetContentRanges
 docs/OPEN_ITEMS.md|function|GetWindow
 docs/OPEN_ITEMS.md|function|NormalizeHostSetting
 docs/OPEN_ITEMS.md|function|OnPreInstall
-docs/OPEN_ITEMS.md|function|QueueDelete
 docs/OPEN_ITEMS.md|function|UpdateEPG
 docs/OPEN_ITEMS.md|function|WaitForUpdateFinish
 docs/OPEN_ITEMS.md|function|_dvr_capture_url
