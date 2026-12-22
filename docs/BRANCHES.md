@@ -101,7 +101,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`988d4c0`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`afa77e7`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -371,6 +371,8 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `0d98f0d` | `c0985d5` (`git cherry-pick -x`; `CHANGELOG.md`, `OPEN_ITEMS.md`'s counts and `tests/glue/ci.sh` by hand; `SyncTimezoneFromDispatcharr()` by hand, `Omega` having no held settings writes: `dispatcharr_timezone_info` is written plainly after the zone and read back; `kodi_abi.h`'s new channel-properties helper in Kodi 21's shape; the driver's part for held writes left out) | Lost reminders, wiped channels, self-signed playback and time zone resets. Checked live on Kodi 21.3 and 22.0 RC2; the closed entries say so on both branches. |
 | `9f9c1d9` | not ported: it logs the port above and closes the certificate item, which `c0985d5` had already closed on `Omega` | Port log and one closed item. |
 | `988d4c0` | `f072bcd` (the same edits, the counts being `Omega`'s own) | The live playback check on Dispatcharr 0.35.0 in the open items, two new items, and one outdated exception of the doc checker dropped. |
+| `1e42155` | `26c265e` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md`'s counts, `TEST_COVERAGE.md`'s index and the doc checker's baseline by hand) | The six reliability fixes: bounded timer lookups, the wait after a failed recordings or timer list, the kept guide, the host and username settings, and the guide and buffer log lines. The change to the client and PVR sources is the same on both. |
+| `afa77e7` | `23337fc` (`git cherry-pick -x`; `OPEN_ITEMS.md`'s counts by hand) | Their live check on Kodi 22.0 RC2 and 21.3, and the open item for the buffer log lines. |
 
 ## Dependencies that differ by Kodi release
 
