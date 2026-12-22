@@ -6,6 +6,38 @@
 
 ### Fixed
 
+#### A folder merely named like a DVR staging folder is deleted with the recordings inside it
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; fixed 2026-12-22 in `recording_edl` 0.2.6; confirmed live.**
+"Delete Orphaned DVR HLS Directories" went by a folder's name and the missing Recording row alone. A programme titled
+`.dvr_999999_hls` keeps that title as its folder name in the default TV template, so its finished recordings were
+deleted with the folder. **Fixed:** a folder with no Recording row is `orphaned` only when everything in it is a file
+Dispatcharr writes into a staging folder (`_holds_only_staging_files()`: `seg_<number>.ts`, `index.m3u8` and ffmpeg's
+`.tmp` of it, and the `index.m3u8.endlist.tmp` and MP4 intermediate of a remux killed halfway; read in the source of
+0.33.0, 0.34.1 and 0.35.0). A remux killed while it repairs a recording in sections can also leave
+`.dvr_<id>_section_<n>.mkv` pieces; those are not accepted, because finished recordings are always `.mkv` and refusing
+them all is what protects one whatever its title. Anything else, a subfolder, a symbolic link or a folder that can't be
+listed makes it `unrecognized`, a new classification that is listed with its full path and never deleted. The filed
+proposal was to call it `referenced`, but that one means a Recording row exists. It also allowed any `*.ts` file; the
+exact names are safer, and if a later Dispatcharr renames its segments the leftovers stay rather than go.
+
+**Confirmed live 2026-12-22** (a throwaway Dispatcharr 0.35.0, the real actions): during a real recording its staging
+folder held `index.m3u8` and `seg_00000.ts` onwards, nothing else. A copy of it under an unused id was deleted; two
+library folders with such a name, one holding an `.mkv` and one a season folder, were listed as `unrecognized` and kept;
+the running recording's own folder was `active` and the recording completed. The programme's title was not recorded
+through the DVR, the library folders were made by hand.
+
+#### The failed-buffer log lines have not been seen on a real Dispatcharr
+
+**Opened 2026-12-22, from the live check of the reliability fixes; confirmed live 2026-12-22, no change needed.** On a
+throwaway Dispatcharr 0.35.0 with `timeshift_buffer` 0.8.22, driven over the plugin API (`start_buffer`, then
+`get_live_manifest` until it failed) without a Kodi: a Redirect channel whose provider passed Dispatcharr's own check
+and then refused ffmpeg with a 403, and a proxied channel whose provider always answered 403. Each failure left one
+"ended the buffer" line and one WARNING. The first WARNING named the 403 and the second gave the provider's stream
+limit as the likely cause, since a proxied refusal reaches ffmpeg as an empty answer. A healthy buffer that was stopped
+left the "ended" line alone. No plugin line held the account in the test provider's address or a token. In both cases
+ffmpeg named only the proxy's own loopback URL, so the cut of a provider's URL still rests on its unit tests.
+
 #### Adding a timer waits the full request timeout on each of its optional lookups
 
 **Opened 2026-12-19, from the eight-part sweep (fault injection); fixed 2026-12-22; confirmed live, except the two
@@ -89,13 +121,13 @@ plausible counts (2026-12-22).
 #### A timeshift buffer that fails for good writes nothing to Dispatcharr's log, and its ffmpeg.log is deleted with it
 
 **Opened 2026-12-19, from the eight-part sweep (logs vs TROUBLESHOOTING); fixed 2026-12-22 (`timeshift_buffer` 0.8.22);
-unit tests only; the live check is an open item, "The failed-buffer log lines have not been seen on a real
-Dispatcharr".** The reason a buffer failed went only into the answer to Kodi, and the teardown deleted `ffmpeg.log`.
-**Fixed:** a WARNING with the channel and the message, once per failure and not while a restart is replacing the buffer,
-and an INFO line whenever a buffer ends, the counterpart of "started ffmpeg pid=...". ffmpeg's lines can name a
-provider's URL, account included, on a Redirect-profile channel, so in this log line every URL is cut to its scheme and
-host (`_urls_cut_to_host()`), and what follows it on that line is dropped, since a password can hold a space, a quote or
-a slash. The answer to Kodi is unchanged.
+seen live the same day on a throwaway Dispatcharr 0.35.0 ("The failed-buffer log lines have not been seen on a real
+Dispatcharr", above).** The reason a buffer failed went only into the answer to Kodi, and the teardown deleted
+`ffmpeg.log`. **Fixed:** a WARNING with the channel and the message, once per failure and not while a restart is
+replacing the buffer, and an INFO line whenever a buffer ends, the counterpart of "started ffmpeg pid=...". ffmpeg's
+lines can name a provider's URL, account included, on a Redirect-profile channel, so in this log line every URL is cut
+to its scheme and host (`_urls_cut_to_host()`), and what follows it on that line is dropped, since a password can hold
+a space, a quote or a slash. The answer to Kodi is unchanged.
 
 #### With **Verify SSL certificate** off, the URLs Kodi fetches itself still verified the certificate
 

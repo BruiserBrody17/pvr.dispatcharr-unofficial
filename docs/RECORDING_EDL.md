@@ -315,6 +315,14 @@ exactly what this system writes, not merely something shaped like it"
 approach `timeshift_buffer`'s own `_is_canonical_uuid()` already takes);
 anything else is skipped entirely, never classified at all.
 
+**Follow-up (2026-12-22, from the 2026-12-17 security sweep): an exact name and no Recording row are still not proof.**
+A DVR path template builds a library folder from the programme's title, and a title of `.dvr_999999_hls` passes
+Dispatcharr's `_safe_name()` unchanged. `orphaned` now also requires that everything inside is one of the files
+Dispatcharr's recording task writes there; a folder holding anything else is `unrecognized` and never deleted. This
+does not make emptiness a safety signal: an empty folder with no row is still `orphaned`. The names and the live check
+are in `docs/CLOSED_ITEMS.md`, "A folder merely named like a DVR staging folder is deleted with the recordings inside
+it".
+
 ## A malformed `.edl` line could take down the whole result, not just itself
 
 Found via a comparative architecture review (the same pass that also

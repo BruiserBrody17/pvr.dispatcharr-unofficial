@@ -3434,7 +3434,7 @@ symlink and directory-owner cases rglob decided, the sorted removal order, and a
 that each directory is listed once: the per-sidecar re-listing it replaced was quadratic, 2026-11-22 refactoring sweep), `_classify_hls_dir_info` (the pure
 classification core of `_classify_dvr_hls_dir`, taking an
 already-resolved `recording_exists`/`custom_properties` instead of
-querying Django directly -- covers all four classifications (falling
+querying Django directly -- covers every classification (falling
 into "referenced" rather than raising for a non-dict `custom_properties`
 or a non-str/PathLike `_hls_dir` too, the same reasoning as
 `_edl_path_for`'s own hardening -- the caller's own scan loop has no
@@ -3445,6 +3445,12 @@ the "never delete the only surviving copy of a failed recording"
 response text for every action branch that's Django-free or where the
 one Django-dependent call can itself be `monkeypatch`ed (the actual
 response a client sees, not just the underlying helpers in isolation).
+
+2026-12-22, 0.2.6: a folder only named like a staging folder is kept. `tests/test_recording_edl.py` pins which names
+`_holds_only_staging_files()` accepts, that a folder, a link or a failed listing is refused, and that
+`_classify_hls_dir_info()` answers `unrecognized` to a caller that says nothing about the contents.
+`tests/test_django_boundary.py` runs the real list and delete over a library folder of that name (flat and with a season
+folder) beside a real leftover: only the leftover goes. Both cases fail without the fix.
 
 2026-11-29, still 0.2.4: the scrub walks by descriptors and removes as it lists (`docs/CLOSED_ITEMS.md`'s entries on
 the scrub deleting a new recording's EDL and on the symlinked scan root), and `get_edl` takes only the recording's own

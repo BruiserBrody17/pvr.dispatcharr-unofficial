@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**96 open, 544 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**94 open, 546 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -23,8 +23,8 @@ confirmed. The open ones came from:
 - Eighteen from the 2026-12-12 bug, security and hardening sweep (six read-only reviews by area against Dispatcharr
   0.34.1's source, each finding checked against the code): fourteen with a known fix, two in `tools/` and two on testing
   (the glue harness's fidelity, the plugins' Python version).
-- Sixteen from the 2026-12-17 security sweep (five read-only reviews by attack surface against Dispatcharr 0.34.1's
-  source, each finding checked against the code): ten with a known fix, three in `tools/` and two on the build and CI
+- Fifteen from the 2026-12-17 security sweep (five read-only reviews by attack surface against Dispatcharr 0.34.1's
+  source, each finding checked against the code): nine with a known fix, three in `tools/` and two on the build and CI
   (the addon's hardening flags, the Windows runner's guard), and one sweep note (`.gitignore`).
 - Fifteen from the 2026-12-17 performance sweep (five read-only reviews by area against Dispatcharr 0.34.1's
   source, each proposal checked against the code), all under Refactoring and optimization; two need a design
@@ -46,18 +46,17 @@ confirmed. The open ones came from:
   next release (0.35.0, out 2026-12-21; the five entries now say what shipped) and a CI fuzz smoke test. Nothing grew
   without bound and the fuzz run found no C++ defect. Its test gaps and its small fixes were fixed the same day, six
   more on 2026-12-22; four open entries gained new facts.
-- Three from the 2026-12-22 live checks (the certificate fix, playback on Dispatcharr 0.35.0, and the reliability
-  fixes): the failed-buffer log lines still to be seen on a real server, artwork addresses saved with certificate
-  checking off, and the slow open of a long recording Dispatcharr could not convert. The 0.35.0 playback results are in
-  the entries on how a live channel starts and on the catch-up proxy pool.
+- Two from the 2026-12-22 live checks (the certificate fix and playback on Dispatcharr 0.35.0): artwork addresses saved
+  with certificate checking off, and the slow open of a long recording Dispatcharr could not convert. The 0.35.0
+  playback results are in the entries on how a live channel starts and on the catch-up proxy pool.
 
 Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
 in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 
 | Section | Entries |
 |---|---|
-| Open: Needs a live check | 7 |
-| Open: Fix known, not yet done | 30 |
+| Open: Needs a live check | 6 |
+| Open: Fix known, not yet done | 29 |
 | Open: Architectural / concurrency | 3 |
 | Open: Design decision needed | 4 |
 | Open: Release, CI and manual testing | 8 |
@@ -65,7 +64,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 16 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 485 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 487 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -176,14 +175,6 @@ Kodi new addresses. The next successful refresh is expected to replace them, whi
 affected: a stream's address is built at each play. Check live with a server whose certificate becomes valid: turn the
 check back on, let the lists and the guide refresh, and look for the option in Kodi's TV and guide databases. If it
 stays, a line in the setting's help is probably enough.
-
-#### The failed-buffer log lines have not been seen on a real Dispatcharr
-
-**Opened 2026-12-22, from the live check of the reliability fixes; LOW; diagnosability; `timeshift_buffer` 0.8.22.** The
-WARNING of a buffer that failed for good and the INFO line of an ended one have unit tests only; the rest of that change
-was confirmed on real Kodis the same day. To do, on a throwaway Dispatcharr whose log can be read: open a channel whose
-provider refuses the stream, best one with a Redirect profile, in Server-side mode. Expected: one WARNING naming the
-cause and one "ended the buffer" line, neither with an account or a token in it.
 
 ### Fix known, not yet done
 
@@ -441,19 +432,6 @@ and the admin's scrub then writes the text after it as a line of its own in Disp
 a complete fake timestamp). Reproduced with the real scrub and a real `logging` handler (three forged lines). Attacker:
 a non-admin account with DVR access (its own `program.title`, which the recording serializer does not strip), a hostile
 EPG source, or a library writer. Fix: `%r` (or one small helper) at all five sites.
-
-#### A folder merely named like a DVR staging folder is deleted with the recordings inside it
-
-**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; hardening; unit-testable (a pure listing check feeding the
-classification).** `_hls_staging_dir_recording_id()` decides from the name alone, the listing takes every `.dvr_*_hls`
-directory `rglob()` finds, and "orphaned" means only that no Recording row has that id. A programme titled
-`.dvr_999999_hls` passes `_safe_name()` unchanged, so with the default TV template its finished recordings land in
-`TV_Shows/.dvr_999999_hls/`; "List Orphaned DVR HLS Directories" reports it as orphaned with 0 segments, and "Delete
-Orphaned DVR HLS Directories" removes it with every recording inside (reproduced with the real actions in temp dirs;
-Dispatcharr's title-to-folder step from its source). The folder is dot-prefixed, so the sidecar scrub never looks in it
-either. Attacker: a hostile EPG source or a non-admin DVR account naming a programme, then an admin running the delete;
-it mostly destroys recordings of that programme. Fix: classify as referenced any such directory holding anything but
-`*.ts`/`*.m3u8` files or any subdirectory (optionally also when a Recording's file path lies inside it).
 
 #### A guide icon or recording poster may point Kodi at its own loopback address or a LAN device
 
