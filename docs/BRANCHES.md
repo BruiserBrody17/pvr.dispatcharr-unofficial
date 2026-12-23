@@ -101,7 +101,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`93e4219`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`6d028f9`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -374,6 +374,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `1e42155` | `26c265e` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md`'s counts, `TEST_COVERAGE.md`'s index and the doc checker's baseline by hand) | The six reliability fixes: bounded timer lookups, the wait after a failed recordings or timer list, the kept guide, the host and username settings, and the guide and buffer log lines. The change to the client and PVR sources is the same on both. |
 | `afa77e7` | `23337fc` (`git cherry-pick -x`; `OPEN_ITEMS.md`'s counts by hand) | Their live check on Kodi 22.0 RC2 and 21.3, and the open item for the buffer log lines. |
 | `93e4219` | `a48e115` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md`'s counts by hand; fast-forwarded) | `recording_edl` keeps a library folder that is only named like a DVR staging folder, and the live check of the failed-buffer log lines. The plugin and its tests are the same on both. |
+| `6d028f9` | `a06befc` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md`'s counts, the closed entry's live-check wording, the harness README and the glue scenarios by hand; fast-forwarded) | A recording keeps playing across a new API key, and a cut settings answer after a 401 is not written back. The addon and plugin changes are the same on both. `Omega`'s scenarios use its one recorded stream at a time; `rec_two_new_key` needs two streams and stays on `Piers`. The live check ran on Kodi 22 only. |
 
 ## Dependencies that differ by Kodi release
 
