@@ -4256,6 +4256,12 @@ not empty is ended too, once idle if its ffmpeg is not here. A Redis error is re
 once, and the sweep is not on the reaper's thread. An action that adopts a token new to its worker starts one as well, a
 fresh import's first action included, and an adopted or expired token starts none.
 
+2026-12-23, still 0.8.23, deleting in the background: a stop answers while the removal is held up, with the channel's
+name and state free, and the files go afterwards on a daemon thread; every action but the scrub hands its removals over,
+also when it raises, and one with nothing to remove starts no thread; without a thread to be had they go at once; the
+scrub action and the plugin's own stop on a disable delete before they return, and the scrub reports a directory once.
+The other tests run such removals at once (the `background_removals` fixture).
+
 ## Tools
 
 ### `tools/tests/`

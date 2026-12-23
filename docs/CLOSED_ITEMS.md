@@ -6,6 +6,38 @@
 
 ### Fixed
 
+#### The last viewer's Stop waits for the whole timeshift buffer directory to be deleted
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; MEDIUM payoff, LOW-MEDIUM risk; unit-testable teardown
+order; the latency is live-only.** `_teardown_buffer()` stops ffmpeg, then `_remove_channel_files()` renames the
+directory aside (`_move_aside_and_remove()`, 0.5 ms) and removes the tombstone inline (or in `_deferred_removals()`,
+still inside the action) before `stop_buffer` answers, and the addon waits for that answer before Kodi opens the next
+channel. Measured: about 0.25 ms per file, so 0.9 s after two hours at defaults and about 3.6 s at the segment cap,
+against the addon's 5 s stop bound. Proposal: after the rename, hand the tombstone to one module-level daemon worker
+with a queue; `stop_buffer` then answers once ffmpeg is stopped and the state deleted, which is all the next start
+needs. A worker that dies mid-removal is already covered by `_scrub_tombstones()`; keep the in-place fallback (rename
+failed) synchronous. A real gain on 0.34 (prefork worker, real threads); neither better nor worse on gevent (0.33 and
+earlier). Tests: a slowed removal with teardown returning before it and the name free at once, a drain helper for the
+tests that assert the directory is gone, and a queued tombstone left behind taken by `_scrub_tombstones()`. Plugin
+version bump.
+
+**Fixed 2026-12-23 in `timeshift_buffer` 0.8.23 (unreleased).** The removals an action collects are handed to a thread
+once the start lock is released (`_deferred_removals()` with `in_background`, `_remove_in_background()`), rather than to
+a standing worker with a queue. That covers every action but the scrub, so a start that clears an old buffer's files no
+longer waits for them either. The scrub reports what it removed, so it still waits, as do the reaper and the plugin's
+own `stop()`, for which nobody waits. **Measured live the same day** on Dispatcharr 0.35.0 through the plugin API, with
+7,200 files (allocated at 1 to 2 MB, not written) in the folder: a stop took 0.54 to 0.59 s before and 0.25 s after, and
+the channel started again while they were being deleted. The test disk deletes faster than the figure above: 900 files
+of 2 MB of real data took 0.07 s. Slower storage, where the gain should be larger, was not tried. ffmpeg's own exit
+after SIGTERM is now the larger part when the disk is busy: 1.0 and 1.4 s in the debug log before the change, 1.8 s
+after it, which is also what two slower stops (1.1 and 1.7 s) looked like.
+
+Two limits. On Dispatcharr 0.33 and earlier the thread is a greenlet and the deletion blocks its worker as before, so
+nothing is gained. And a Celery worker retired during the deletion (the pool shrinks when idle) leaves the rest under
+the renamed folder until an orphan scrub finds it idle for five minutes, which needs a worker whose reaper runs, so at
+worst the next plugin action; before, a busy worker was not retired. Found by the branch's review with Celery's own pool
+code, not seen live. Tests: `test_the_last_viewers_stop_answers_before_the_files_are_deleted` and those after it.
+
 #### After a Dispatcharr restart, `timeshift_buffer` cleans nothing up until a client runs a plugin action
 
 **Opened 2026-12-19, from the 2026-12-19 eight-part sweep (upgrades and saved state); LOW; orphaned files; plugin.** The
@@ -67,6 +99,13 @@ and could not empty was removed once idle, and an `hls` ffmpeg (started by hand)
 itself was answered 500 by Dispatcharr, for a folder of its own (same section). Tests: the `_StopSweepRig` group and
 `test_an_action_that_adopts_a_stop_sweeps_for_its_leftovers`.
 
+**In Kodi, the same day** (Kodi 21.3 with addon 0.13.8 and Kodi 22.0 RC2 with 0.14.8, Server-side mode, the same modular
+0.35.0): a disable and enable under a playing channel ended the playback, reopening that channel played within 5 s, and
+it played on through the whole 65 s watched, past the sweep's end; a disable 0.4 s after a stream switch left no ffmpeg,
+folder or proxy client. On a single container, 0.35.0 and 0.33.0, through the plugin API: a disable had removed two
+buffers when it returned, a buffer started right after a disable and enable played on, and the plugin logged no
+traceback.
+
 #### A Redis failure at a timeshift restart's adoption write leaves the new ffmpeg running untracked
 
 **Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; bug; unit-testable (`_RestartRig`).**
@@ -107,8 +146,11 @@ format, the plugin driven over its API as the addon does, and a temporary patch 
 fault: the buffer went on with one ffmpeg, the new one. The write failing before it was stored: both ffmpegs gone, no
 marker, the live proxy without a client, and the poll answered `ended` with the segments still listed. Stored, then
 failing: the new ffmpeg kept and the buffer growing 20 s later, with the "keeping it" line in the log. A stop then left
-no ffmpeg in any of them. Not run: Kodi itself, and the restart without the audio map, which the test source did not
+no ffmpeg in any of them. Not run: the restart without the audio map, which the test source did not
 provoke.
+
+**A stream switch in Kodi, the same day** (Kodi 21.3 and 22.0 RC2, Server-side mode): playback went on over it with the
+new ffmpeg, the longest standstill of the position 2.7 s and 3.9 s, against up to 2.0 s without a switch.
 
 #### A refused key on the keep-alive or probe HEAD counts as a recovery attempt, and a resume can end the recording's stream
 
