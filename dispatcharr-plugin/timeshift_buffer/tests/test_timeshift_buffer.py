@@ -53,6 +53,7 @@ _spec.loader.exec_module(timeshift_buffer_plugin)
 # stand-in for every other test.
 _REAL_CAS = timeshift_buffer_plugin._cas_buffer_state
 _REAL_CAD = timeshift_buffer_plugin._compare_and_delete_buffer_state
+_REAL_START_STOP_SWEEP = timeshift_buffer_plugin._start_stop_sweep
 
 
 class _FakeLogger:
@@ -112,6 +113,15 @@ def _cas_over_patched_state_functions(monkeypatch):
 
     monkeypatch.setattr(timeshift_buffer_plugin, "_cas_buffer_state", cas)
     monkeypatch.setattr(timeshift_buffer_plugin, "_compare_and_delete_buffer_state", cad)
+
+
+@pytest.fixture(autouse=True)
+def stop_sweeps(monkeypatch):
+    """The sweeps started after a stop token, as (settings_getter, logger, first_look_after): never as real threads,
+    which would outlive their test and read the next one's fakes."""
+    started = []
+    monkeypatch.setattr(timeshift_buffer_plugin, "_start_stop_sweep", lambda *a: started.append(a))
+    return started
 
 
 @pytest.fixture(autouse=True)
@@ -5308,6 +5318,11 @@ def _stub_reaper_work(monkeypatch, calls):
     )
     monkeypatch.setattr(timeshift_buffer_plugin, "_iter_buffer_states", lambda: calls.append("reap") or [])
     monkeypatch.setattr(timeshift_buffer_plugin, "_scrub_orphaned_dirs", lambda *a, **k: calls.append("scrub") or [])
+    monkeypatch.setattr(
+        timeshift_buffer_plugin,
+        "_start_stop_sweep",
+        lambda settings_getter, logger: calls.append(("sweep", settings_getter())),
+    )
 
 
 @pytest.mark.parametrize("leader_value", [None, "someone-else"])
@@ -5323,10 +5338,315 @@ def test_reaper_loop_stops_its_worker_on_a_stop_token_it_never_adopted(monkeypat
 
     timeshift_buffer_plugin._reaper_loop(lambda: {"idle_timeout_seconds": 30}, _FakeLogger(), stop_event)
 
-    assert calls == ["stop_http_server"]  # no reaping or scrubbing
+    # no reaping or scrubbing; the sweep reads the reaper's own settings
+    assert calls == ["stop_http_server", ("sweep", {"idle_timeout_seconds": 30})]
     assert stop_event.is_set()
     assert stop_event.waits == []  # left at once, not after another 15 s tick
     assert client.store.get(timeshift_buffer_plugin._REDIS_LEADER_KEY) == leader_value  # took no leadership
+
+
+class _StopSweepRig:
+    """Buffer directories in tmp_path as a Celery container's worker sees them after a disable in the web container:
+    `alive` pids are the ffmpegs visible here, `store` the state left in Redis. Time passes only in the sweep's
+    sleep."""
+
+    def __init__(self, monkeypatch, tmp_path):
+        self.root = tmp_path / "timeshift"
+        self.root.mkdir()
+        self.store = _state_store(monkeypatch, {})
+        self.alive = set()
+        self.stopped = []
+        self.now = 1000.0
+        self.on_sleep = lambda: None
+        self.logger = _FakeLogger()
+        monkeypatch.setattr(timeshift_buffer_plugin, "_is_process_alive", lambda pid, ticks=None: pid in self.alive)
+        monkeypatch.setattr(timeshift_buffer_plugin, "_stop_ffmpeg", self._stop)
+        monkeypatch.setattr(timeshift_buffer_plugin.time, "monotonic", lambda: self.now)
+        monkeypatch.setattr(timeshift_buffer_plugin.time, "sleep", self._sleep)
+
+    def _stop(self, state, logger, first_signal=signal.SIGTERM):
+        self.stopped.append(state["pid"])
+        self.alive.discard(state["pid"])
+
+    def _sleep(self, seconds):
+        self.now += seconds
+        if seconds:  # not the sleep of none before the first look, which would hide what that look sees
+            self.on_sleep()
+
+    def buffer(self, name, pid, running=True, state=False):
+        entry = self.root / name
+        entry.mkdir()
+        (entry / "seg_00000.ts").write_bytes(b"G" * 188)
+        (entry / "ffmpeg.owner.json").write_text(json.dumps({"pid": pid, "pid_start_ticks": 7, "started_at": 1.0}))
+        if running:
+            self.alive.add(pid)
+        if state:
+            self.store[name] = {"channel_uuid": name, "pid": pid, "started_at": 1.0}
+        return entry
+
+    def sweep(self, *first_look_after):
+        timeshift_buffer_plugin._sweep_after_stop(
+            lambda: {"storage_path": str(self.root)}, self.logger, *first_look_after
+        )
+
+
+_UUID_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+
+
+def test_a_stop_in_another_container_has_its_ffmpeg_ended_here(monkeypatch, tmp_path, start_locks):
+    """Confirmed live on a modular Dispatcharr 0.35.0: stop() ran in the web container, deleted the state and could
+    neither signal the ffmpeg nor remove its files, and it ran on for as long as the plugin stayed disabled."""
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    rig.buffer(_UUID, 1111)
+    rig.buffer(_UUID_B, 2222)
+    held_at_removal = []
+    remove_tree = timeshift_buffer_plugin._remove_tree
+
+    def recorded(path, logger):
+        held_at_removal.append(set(start_locks.held))
+        return remove_tree(path, logger)
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_remove_tree", recorded)
+
+    rig.sweep()
+
+    assert sorted(rig.stopped) == [1111, 2222]
+    assert list(rig.root.iterdir()) == []  # the tombstones too
+    assert held_at_removal == [set(), set()]  # large ones outlast the lock's TTL (_deferred_removals())
+    assert rig.now == 1000.0  # nothing left: no second look
+    assert start_locks.held == set()
+
+
+def test_the_sweep_waits_for_a_stop_that_has_not_deleted_the_state_yet(monkeypatch, tmp_path, start_locks):
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    entry = rig.buffer(_UUID, 1111, state=True)
+    stopped_before_the_state_went = []
+
+    def web_gets_to_it():
+        if rig.now >= 1020.0:
+            stopped_before_the_state_went.extend(rig.stopped)
+            rig.store.pop(_UUID, None)
+
+    rig.on_sleep = web_gets_to_it
+
+    rig.sweep()
+
+    assert stopped_before_the_state_went == []
+    assert rig.stopped == [1111] and not entry.exists()
+    assert rig.now == 1020.0
+
+
+@pytest.mark.parametrize("starting", [False, True], ids=["playing", "starting"])
+def test_the_sweep_leaves_a_buffer_a_re_enabled_plugin_started(monkeypatch, tmp_path, start_locks, starting):
+    """A quick disable and enable: another worker's new buffer has state, and one still starting holds the lock."""
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    entry = rig.buffer(_UUID, 1111, state=not starting)
+    if starting:
+        start_locks.held.add(_UUID)
+
+    rig.sweep()
+
+    assert rig.stopped == [] and entry.exists()
+    assert rig.now == 1000.0 + timeshift_buffer_plugin._STOP_SWEEP_SECONDS  # then it gives up looking
+
+
+def test_the_sweep_leaves_a_buffer_whose_state_lands_before_it_gets_the_lock(monkeypatch, tmp_path, start_locks):
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    entry = rig.buffer(_UUID, 1111)
+    acquire = start_locks.acquire
+
+    def a_start_finishes_first(uuid):
+        rig.store[uuid] = {"channel_uuid": uuid, "pid": 1111, "started_at": 1.0}
+        return acquire(uuid)
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_acquire_start_buffer_lock", a_start_finishes_first)
+
+    rig.sweep()
+
+    assert rig.stopped == [] and entry.exists()
+
+
+def test_the_sweep_takes_only_this_plugins_directories(monkeypatch, tmp_path, start_locks):
+    """The storage path may be shared: neither another folder nor a uuid-named one without an owner file is touched."""
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    (rig.root / "recordings").mkdir()
+    (rig.root / "recordings" / "ffmpeg.owner.json").write_text('{"pid": 1111, "pid_start_ticks": 7}')
+    (rig.root / _UUID).mkdir()
+    rig.alive.add(1111)
+
+    rig.sweep()
+
+    assert rig.stopped == []
+    assert sorted(p.name for p in rig.root.iterdir()) == sorted(["recordings", _UUID])
+
+
+def test_the_sweep_leaves_a_buffer_whose_ffmpeg_is_not_here(monkeypatch, tmp_path, start_locks):
+    """Another Dispatcharr in its own container may share the storage path: its live buffer has an owner file, no state
+    in this Redis and a pid nobody here can see. The first version deleted it (found by the branch's review)."""
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    entry = rig.buffer(_UUID, 1111, running=False)
+
+    rig.sweep()
+
+    assert entry.exists() and (entry / "seg_00000.ts").exists()
+    assert rig.now == 1000.0  # and nothing to wait for
+
+
+def test_the_sweep_waits_for_a_buffer_whose_ffmpeg_is_being_replaced(monkeypatch, tmp_path, start_locks):
+    """Its ffmpeg has exited and a poll is starting another (the restart without the audio map) as the plugin is
+    stopped: the first look finds a state and no live ffmpeg, and the stop then deletes the state under the new one."""
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    entry = rig.buffer(_UUID, 1111, state=True, running=False)
+
+    def replaced_then_stopped():
+        rig.on_sleep = lambda: None
+        rig.store.clear()
+        (entry / "ffmpeg.owner.json").write_text(json.dumps({"pid": 2222, "pid_start_ticks": 7, "started_at": 2.0}))
+        rig.alive.add(2222)
+
+    rig.on_sleep = replaced_then_stopped
+
+    rig.sweep()
+
+    assert rig.stopped == [2222] and not entry.exists()
+
+
+def test_the_sweep_leaves_a_buffer_whose_state_cannot_be_read(monkeypatch, tmp_path, start_locks):
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    entry = rig.buffer(_UUID, 1111)
+
+    def unreadable(uuid):
+        raise ValueError("not JSON")
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_get_buffer_state", unreadable)
+
+    rig.sweep()
+
+    assert rig.stopped == [] and entry.exists()
+
+
+_TOMBSTONE = f".{_UUID}.removing-0123abcd"
+
+
+def test_the_sweep_ends_what_a_stop_renamed_and_could_not_empty(monkeypatch, tmp_path, start_locks):
+    """stop() may write to the storage folder but not to the channel's: renamed, state deleted, files still there. The
+    hls fallback's ffmpeg goes on in it, and neither a new start nor the scrub, which waits for it to go idle, ends
+    it."""
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    entry = rig.buffer(_TOMBSTONE, 1111)
+
+    rig.sweep()
+
+    assert rig.stopped == [1111] and not entry.exists()
+
+
+def test_the_sweep_leaves_a_removal_in_progress_until_it_goes_idle(monkeypatch, tmp_path, start_locks):
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    entry = rig.buffer(_TOMBSTONE, 1111, running=False)
+    present = []
+
+    def goes_idle_later():
+        present.append(entry.exists())
+        if len(present) == 3:
+            os.utime(entry, (time.time() - 60, time.time() - 60))
+
+    rig.on_sleep = goes_idle_later
+
+    rig.sweep()
+
+    assert present == [True, True, True] and not entry.exists()
+
+
+def test_the_sweep_tries_a_removal_that_fails_only_once(monkeypatch, tmp_path, start_locks):
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    tombstone = rig.buffer(_TOMBSTONE, 1111)
+    os.utime(tombstone, (time.time() - 60, time.time() - 60))  # idle, so nothing else holds back a second try
+    rig.buffer(_UUID_B, 2222, state=True)  # keeps it looking until the deadline
+    attempts = []
+    monkeypatch.setattr(timeshift_buffer_plugin, "_remove_tree", lambda path, logger: attempts.append(path) and False)
+
+    rig.sweep()
+
+    assert [path.name for path in attempts] == [_TOMBSTONE]
+    assert rig.now == 1000.0 + timeshift_buffer_plugin._STOP_SWEEP_SECONDS
+
+
+def test_the_sweep_retries_after_a_redis_error(monkeypatch, tmp_path, start_locks):
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    entry = rig.buffer(_UUID, 1111)
+    reads = []
+
+    def blips_once(uuid):
+        reads.append(uuid)
+        if len(reads) == 1:
+            raise ConnectionError("redis blinked")
+        return None
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_get_buffer_state", blips_once)
+
+    rig.sweep()
+
+    assert rig.stopped == [1111] and not entry.exists()
+    assert rig.now == 1000.0 + timeshift_buffer_plugin._STOP_SWEEP_INTERVAL_SECONDS
+
+
+def test_the_sweep_after_an_action_adopts_a_stop_gives_that_action_time_first(monkeypatch, tmp_path, start_locks):
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    entry = rig.buffer(_UUID, 1111)
+    seen = []
+    rig.on_sleep = lambda: seen.append((rig.now, list(rig.stopped)))
+
+    rig.sweep(5)
+
+    assert seen[0] == (1005.0, [])
+    assert rig.stopped == [1111] and not entry.exists()
+
+
+@pytest.mark.parametrize(
+    "adopted,stored,sweeps",
+    [
+        pytest.param(None, b"disable:new", 1, id="first-action-of-a-fresh-import"),
+        pytest.param("disable:old", b"disable:new", 1, id="stopped-since-the-last-action"),
+        pytest.param("disable:new", b"disable:new", 0, id="already-adopted"),
+        pytest.param("disable:old", None, 0, id="token-expired"),
+        pytest.param(None, None, 0, id="never-stopped"),
+    ],
+)
+def test_an_action_that_adopts_a_stop_sweeps_for_its_leftovers(monkeypatch, stop_sweeps, adopted, stored, sweeps):
+    """Seen live: after a quick disable and re-enable the first action's fresh import ends the old reaper before it
+    reads the token, so nothing swept, and the stopped buffers ran on until the orphan scrub took them."""
+    client = _FakeReaperRedisClient()
+    if stored is not None:
+        client.store[_STOP_KEY] = stored
+    monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: client)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_adopted_stop_token", adopted)
+
+    timeshift_buffer_plugin._adopt_stop_token(_FakeLogger())
+
+    assert len(stop_sweeps) == sweeps
+    assert all(
+        getter is timeshift_buffer_plugin._route_settings and first_look_after > 0
+        for getter, _logger, first_look_after in stop_sweeps
+    )
+    assert timeshift_buffer_plugin._adopted_stop_token == (stored.decode() if stored else None)
+
+
+def test_the_sweep_runs_beside_the_reaper_not_on_it(monkeypatch):
+    """_ensure_reaper_running() starts no reaper while the old thread is alive, so a sweep on that thread would leave a
+    worker of a quickly re-enabled plugin without one."""
+    ran = threading.Event()
+    seen = []
+    monkeypatch.setattr(
+        timeshift_buffer_plugin,
+        "_sweep_after_stop",
+        lambda *a: (seen.append(threading.current_thread()), ran.set()),
+    )
+
+    _REAL_START_STOP_SWEEP(dict, _FakeLogger())
+
+    assert ran.wait(5)
+    assert seen[0] is not threading.current_thread() and seen[0].daemon
+    assert seen[0].name != timeshift_buffer_plugin._REAPER_THREAD_NAME
 
 
 @pytest.mark.parametrize("stored", [None, b"disable:seen"])

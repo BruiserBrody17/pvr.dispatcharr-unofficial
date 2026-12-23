@@ -4329,6 +4329,16 @@ ffmpeg is left alive, the marker is gone and the error propagates; with Redis go
 ffmpeg is still stopped. Stored with the reply lost, or resent and refused: the new ffmpeg is kept and the restart
 succeeds, unless a stop marked the buffer in between.
 
+2026-12-23, still 0.8.23 (`docs/TIMESHIFT.md`, "A disable on a modular install (0.8.23)"): the sweep after a stop token,
+on real directories with the processes and the clock faked. It ends the leftovers whose ffmpeg runs here at the first
+look, removing files only after the lock is released, waits for a state the stop has not deleted yet, and leaves a
+buffer with state, one whose state is unreadable, one whose start holds the lock, one whose state lands just before the
+lock is taken, one whose ffmpeg is not in this container (another install's, a review finding; waited for while it has
+state, since a poll may be replacing it) and any directory without an owner file. A folder the stop renamed but could
+not empty is ended too, once idle if its ffmpeg is not here. A Redis error is retried, a removal that fails is tried
+once, and the sweep is not on the reaper's thread. An action that adopts a token new to its worker starts one as well, a
+fresh import's first action included, and an adopted or expired token starts none.
+
 ## Tools
 
 ### `tools/tests/`

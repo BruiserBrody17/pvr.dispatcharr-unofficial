@@ -20,6 +20,9 @@ addon release.
 - When the plugin restarts a channel's buffer (after a stream switch, for example) and Dispatcharr's Redis fails at that
   moment, a new ffmpeg the plugin could not record is stopped. It used to run on unnoticed, holding a provider
   connection, until the buffer's files were removed.
+- Disabling or deleting the plugin with a channel playing now ends its buffer on a modular install too (Dispatcharr's web
+  and Celery services in separate containers), within about 20 seconds. The buffer's ffmpeg used to run on, holding the
+  provider connection and filling the disk, until the plugin was enabled again or the Celery container restarted.
 
 ## [0.14.8] - 2026-12-23
 
