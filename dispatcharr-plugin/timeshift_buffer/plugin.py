@@ -157,9 +157,11 @@ _REDIS_PREFIX = "timeshift_buffer:"
 _REDIS_LEADER_KEY = _REDIS_PREFIX + "reaper_leader"
 _REDIS_LEADER_TTL = 30  # seconds; the reaper thread renews this while alive
 # A fresh random token written by stop() on a disable or delete, which Dispatcharr delivers to the one worker
-# that served that request only (apps/plugins/api_views.py, v0.33.0). Each worker adopts the current token whenever it
+# that served that request only (apps/plugins/api_views.py, v0.33.0): from 0.34 a web worker, while actions, and so the
+# reapers, file servers and ffmpegs, are in Celery's processes. Each worker adopts the current token whenever it
 # runs an action (_adopt_stop_token()), which only an enabled plugin does, and its reaper stops that worker's file
-# server and itself once the key holds a token the worker never adopted (_reaper_loop()). Never deleted: a marker that
+# server and itself once the key holds a token the worker never adopted (_reaper_loop()). Either way a worker that finds
+# a token new to it ends the buffers that stop() could not reach (_sweep_after_stop()). Never deleted: a marker that
 # a re-enabled worker cleared was also cleared by the disabling worker's own actions while its teardown ran (the
 # disable commits only after stop() returns), which undid the stop for every worker. The TTL only bounds how long a
 # deleted plugin leaves the key behind: every live reaper reads it within a tick, and a key that expires stops nothing.
@@ -5452,6 +5454,7 @@ def _reaper_loop(settings_getter, logger, stop_event: threading.Event, idle_trac
             # left by an earlier import stops that import's listener, not the current one's.
             if _is_new_stop_token(stop_token, _adopted_stop_token) and _stop_for_stop_token(stop_token, logger):
                 stop_event.set()
+                _start_stop_sweep(settings_getter, logger)
                 break
             settings_dict = settings_getter()
             # Every worker, leader or not: each has its own listener.
@@ -5557,6 +5560,122 @@ def _stop_for_stop_token(stop_token, logger) -> bool:
         return True
 
 
+# How long, and how often, a worker looks for buffers a disable or delete left running (_sweep_after_stop()). It can
+# start before stop() has deleted any state, and stop() takes its time with several large buffers, so one look is not
+# enough; nothing depends on the exact figures.
+_STOP_SWEEP_SECONDS = 60
+_STOP_SWEEP_INTERVAL_SECONDS = 5
+
+
+def _start_stop_sweep(settings_getter, logger, first_look_after=0) -> None:
+    """Runs _sweep_after_stop() on a thread of its own. Not on the reaper's, which must be gone by the time an action of
+    a re-enabled plugin looks for it: _ensure_reaper_running() starts none while the old one is alive."""
+    threading.Thread(
+        target=_sweep_after_stop,
+        args=(settings_getter, logger, first_look_after),
+        name="timeshift_buffer_stop_sweep",
+        daemon=True,
+    ).start()
+
+
+def _sweep_after_stop(settings_getter, logger, first_look_after=0) -> None:
+    """Ends the buffers a disable or delete could not. Dispatcharr calls stop() in the web process, and on a modular
+    install (web and Celery in containers of their own) the ffmpegs run where actions do, in the Celery container:
+    stop() deletes the state, but finds no such pid, and may not remove the files either (Dispatcharr 0.35 runs Celery
+    as root and the web workers as an unprivileged user). ffmpeg then kept the provider connection and wrote segments
+    nothing trims, for as long as the plugin stayed disabled (confirmed live, docs/TIMESHIFT.md, "A disable on a modular
+    install (0.8.23)"). Every worker does this, since each only sees that the plugin was stopped, not where. On a
+    single container stop() has done it all and the first look finds nothing."""
+    time.sleep(first_look_after)
+    deadline = time.monotonic() + _STOP_SWEEP_SECONDS
+    given_up = set()
+    errors = _LogThrottle()
+    while True:
+        try:
+            left = _end_untracked_buffers(_setting(settings_getter(), "storage_path"), given_up, logger)
+        except Exception:
+            left = True
+            if errors.check()[0]:
+                logger.exception("timeshift_buffer: couldn't look for buffers left running by the plugin's stop")
+        if not left or time.monotonic() >= deadline:
+            return
+        time.sleep(_STOP_SWEEP_INTERVAL_SECONDS)
+
+
+def _end_untracked_buffers(storage_path: str, given_up: set, logger) -> bool:
+    """Stops every ffmpeg that runs here for a buffer without Redis state, and removes its files. Returns whether
+    another look is worth it: such a buffer still has state (stop() has not got to it, or it was started since by a
+    re-enabled plugin, which this must not touch), its start lock is taken, or a removal may still be in progress.
+
+    Only where the ffmpeg its owner file names is alive in this container. No state here proves nothing about a
+    directory whose ffmpeg is not: another Dispatcharr in a container of its own may share the storage path and be
+    playing from it (found by the branch's review). Such a directory is the orphan scrub's, which goes by how long it
+    has been idle.
+
+    No minimum age, unlike that scrub: a start and a restart hold the channel's lock from before they create or take
+    over the directory until its state is written, so under the lock no state means nobody's."""
+    root = Path(storage_path)
+    if not root.is_dir():
+        return False
+
+    def tracked(name):
+        try:
+            return _get_buffer_state(name) is not None
+        except ValueError:
+            return True  # unreadable, so unknown: left to its TTL, as the orphan scrub does
+
+    left = False
+    with _deferred_removals(logger):
+        for entry in list(root.iterdir()):
+            if _is_tombstone_name(entry.name):
+                if entry.name not in given_up:
+                    left = _end_tombstone(entry, given_up, logger) or left
+                continue
+            if not _is_canonical_uuid(entry.name) or _read_owner_file(entry) is None:
+                continue
+            # Before the ffmpeg is looked for: a poll may be replacing one that exited, and stop() then deletes the
+            # state under the new one.
+            if tracked(entry.name):
+                left = True
+                continue
+            if _live_owner(entry) is None:
+                continue
+            with _start_lock(entry.name) as token:
+                if token is None or tracked(entry.name):
+                    left = True
+                    continue
+                if _reap_untracked_ffmpeg(entry, logger) and _move_aside_and_remove(entry, logger):
+                    logger.info(
+                        "timeshift_buffer: removed the buffer of channel %s, left behind when the plugin was disabled "
+                        "or deleted",
+                        entry.name,
+                    )
+    return left
+
+
+# A removal in progress keeps changing its directory (_scrub_tombstones()), so one untouched this long is most likely
+# not in progress. If it is (a rename leaves the directory's own mtime alone), two removals of one tombstone do no harm.
+_TOMBSTONE_IDLE_SECONDS = 10
+
+
+def _end_tombstone(entry: Path, given_up: set, logger) -> bool:
+    """A buffer directory stop() renamed but could not empty: it may write to the storage folder (created by the web
+    workers before Dispatcharr 0.34, say) and not to the channel's, which is root's. The segment muxer exits by itself
+    then, the hls fallback does not (ffmpeg 6.1.1). Never a wanted buffer, so no lock. Returns whether to look again."""
+    if _read_owner_file(entry) is None:
+        return False  # being removed, or not left by a buffer: the orphan scrub's
+    if not _reap_untracked_ffmpeg(entry, logger):
+        try:
+            if time.time() - entry.stat().st_mtime < _TOMBSTONE_IDLE_SECONDS:
+                return True
+        except OSError:
+            return False
+    given_up.add(entry.name)  # once: a removal that fails here fails again
+    if _remove_tree(entry, logger):
+        logger.info("timeshift_buffer: removed %s, which the plugin's stop could not empty", entry)
+    return False
+
+
 def _mark_plugin_stopped(reason, logger) -> None:
     """Tells the other workers' reapers that the plugin was disabled or deleted (see _REDIS_STOP_TOKEN_KEY). Best
     effort: with Redis unreachable they keep running until Dispatcharr restarts, as before 0.8.19."""
@@ -5577,10 +5696,19 @@ def _adopt_stop_token(logger) -> None:
     the new token on its first action and its reaper does not then stop the listener that action relied on. Adopting
     only in this worker is the point: an action that raced a disable keeps at most its own worker running. On a
     failure the previous token is kept, so the reaper may stop this worker's threads and the next run() restarts
-    them."""
+    them.
+
+    A token new to this worker is also a stop whose leftovers its reaper will now never sweep for
+    (_sweep_after_stop()), so that starts here. A quick disable and re-enable always comes this way in the worker of the
+    first action after it: Dispatcharr has re-imported the plugin, and _stop_orphaned_threads() ended the reaper that
+    would have seen the token (seen live). A little later, not to take a channel's start lock from the very action that
+    is starting it, which stops that channel's leftover itself."""
     global _adopted_stop_token
     try:
-        _adopted_stop_token = _decode_token(_redis().get(_REDIS_STOP_TOKEN_KEY))
+        token = _decode_token(_redis().get(_REDIS_STOP_TOKEN_KEY))
+        if _is_new_stop_token(token, _adopted_stop_token):
+            _start_stop_sweep(_route_settings, logger, _STOP_SWEEP_INTERVAL_SECONDS)
+        _adopted_stop_token = token
         _adopt_failures.reset()
     except Exception:
         log, suppressed = _adopt_failures.check()

@@ -4192,6 +4192,45 @@ list. The results are in `docs/CLOSED_ITEMS.md`'s entry. Two things the unit tes
   the new token. It is also why a wrapper on the module's functions sometimes missed `stop()`: the probe's Redis
   failure had to be injected in `core.utils.RedisClient.get_client` instead, for callers in this module only.
 
+## A disable on a modular install (0.8.23)
+
+*2026-12-23. Closes `docs/CLOSED_ITEMS.md`'s "Disabling or deleting `timeshift_buffer` on a modular Dispatcharr install
+leaves its ffmpeg running".*
+
+From Dispatcharr 0.34 actions run in Celery, while `stop()` still runs in the web process that served the disable or
+delete. On one container both see the same processes. On a modular install they don't: `stop()` deletes the buffers'
+state, finds no such pid, and on 0.35.0 may not remove the files either (Celery runs as root there, the web workers as
+`dispatch`).
+
+A worker that learns of a new stop token (above), from its reaper or on its next action, therefore starts
+`_sweep_after_stop()`: every 5 s for up to 60 s it takes each buffer directory that has no state and whose owner file
+names an ffmpeg alive in this container, stops that ffmpeg under the channel's start lock and removes the directory. It
+ends as soon as nothing is left to wait for. Choices:
+- **No state, checked under the lock, rather than "started before the stop".** After a quick disable and re-enable a new
+  buffer may already play when an idle worker's reaper sees the old token. It has state, or its start holds the lock, so
+  it is never touched, with no clocks to compare.
+- **Only where the ffmpeg runs.** No state in this Redis says nothing about another Dispatcharr that shares the storage
+  path from a container of its own, which the README allows. The first version took such an install's live buffers too
+  (found by the branch's review). So a buffer whose ffmpeg had already exited keeps its folder until the orphan scrub of
+  an enabled plugin takes it (after a delete, until the plugin is installed again); it holds no connection and no longer
+  grows. While it still has state it is waited for, though: a poll may be replacing that ffmpeg just then.
+- **Several looks.** The first token is written before `stop()` deletes any state, so a first look can come too early.
+- **A thread of its own.** `_ensure_reaper_running()` starts no reaper while the old thread is alive.
+- **On an action too, not only from the reaper.** After a quick disable and re-enable the first action runs in a fresh
+  import, which ends the old reaper before it has read the token. The first version swept from the reaper only, and live
+  the two stopped buffers ran on after such a toggle, up to the orphan scrub at five minutes. That sweep's first look
+  comes 5 s later, so that it does not hold the start lock of the channel the action is starting.
+- **Folders `stop()` renamed and could not empty** (the storage folder writable for the web user, the channel's root's)
+  are taken as well. The normal command's ffmpeg exits by itself when its folder is renamed; the `hls` fallback's
+  (used without the audio map) runs on in it (ffmpeg 6.1.1).
+
+Not covered: buffers in a storage path that the **Storage path** setting no longer names. Only the state knew that path,
+and `stop()` has deleted it.
+
+Dispatcharr 0.35.0 itself answers a delete on such an install with a 500 when the plugin has run: its loader, in the
+Celery container, created `/data/plugins/_data/timeshift_buffer` as root, which the web process may not remove. The
+plugin's folder is gone by then, and its buffers were ended as above.
+
 ## The manifest from the file server (0.8.19)
 
 *2026-11-18. The mitigation chosen for `docs/OPEN_ITEMS.md`'s "Dispatcharr 0.34 leaks two Redis connections per

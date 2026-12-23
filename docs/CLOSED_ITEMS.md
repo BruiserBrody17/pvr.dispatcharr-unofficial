@@ -6,6 +6,51 @@
 
 ### Fixed
 
+#### Disabling or deleting `timeshift_buffer` on a modular Dispatcharr install leaves its ffmpeg running
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (stale claims about Dispatcharr); MEDIUM; bug; untested
+side.** In 0.34.1 a disable or delete runs the plugin's `stop()` synchronously in the web process that served the
+request (`apps/plugins/api_views.py`, `pm.stop_plugin(key, reason="disable")`, `loader.py`'s `stop_plugin()`). On the
+modular compose file that is the `web` container, while the buffers' ffmpeg, file server and reapers run in the `celery`
+container, another PID namespace. `_stop_all()` tears each buffer down by pid: `_stop_ffmpeg()` finds no such process
+(`ProcessLookupError`, read as already gone) or a different one it declines on the start-ticks check, and signals
+nothing; the state is deleted and the directory removed anyway; the stop token then makes the Celery reapers stop only
+their file servers (`_stop_for_stop_token()`). So ffmpeg runs on untracked, holding its upstream connection; with
+`storage_path` on a volume only the Celery container mounts, it also keeps writing segments nobody sweeps. The comment
+on `_REDIS_STOP_TOKEN_KEY` and `TIMESHIFT.md`'s account still describe 0.33.0, and the 2026-11-19 live check of the
+modular layout (`CLOSED_ITEMS.md`, "Dispatcharr 0.34 runs plugin actions in Celery workers") covered play, pause, seek
+and stop, not a disable or delete. From reading only; first a live disable on a modular stack with a buffer running. Fix
+if confirmed: the reaper that can see ffmpeg tears its buffers down when a new stop token arrives (with the host
+recorded in the state, so `stop()` skips a pid that is not its own); at the least, tell modular users to mount
+`storage_path` in both containers. Plugin behaviour change.
+
+**Confirmed live 2026-12-23, and it needs no unusual storage path** (a throwaway modular stack on Dispatcharr 0.35.0
+following its own compose file, `/data` shared by both containers, `timeshift_buffer` 0.8.23). A disable with a buffer
+running answered 200 at once and logged "ended the buffer"; the buffer's Redis state was gone, while its ffmpeg in the
+Celery container ran on, kept its client on the live proxy (so the provider connection) and kept writing segments nothing
+trims: still going about 45 s later, when the test moved on. The shared folder does not save it, because the Celery
+container runs its workers as root and the web container as `dispatch`: `stop()` got `PermissionError` moving the
+root-owned folder aside. Delete was not run; it takes the same `stop()`. What ends the leftover: with the plugin enabled
+again, a start of the same channel stopped it at once; the scrub leaves it alone until it is five minutes old, and should
+take it then (not waited for). Removing its folder by hand, as root, ended ffmpeg 9.1 within about a second. While the
+plugin stays disabled or deleted, nothing in it does. So the fix is the reaper's: `stop()` in the web container can
+neither signal the process nor remove the files, and mounting the storage in both containers does not help.
+
+**Fixed 2026-12-23 in `timeshift_buffer` 0.8.23 (unreleased).** A worker that learns of a new stop token, from its reaper
+or on its next action, looks for buffer directories without state whose owner file names an ffmpeg running there, stops it
+and removes the directory (`_sweep_after_stop()`; the choices are in `TIMESHIFT.md`, "A disable on a modular
+install (0.8.23)"). Recording the host in the state, as proposed above, was not needed: the owner file is read where the
+ffmpeg runs. **Confirmed live the same day** on that stack: after a disable both of two buffers' ffmpegs, folders and
+proxy clients were gone 6 s later, and after a delete the same. After a disable and enable within a second, the first
+version left the old buffers running (the re-imported plugin had ended the reaper before it read the token); with the
+sweep on an action as well, its first look came 5 s after the new channel's start (the stop token deleted beforehand, so
+that no earlier stop's sweep could do it), both were gone 1 s later, and the new buffer played on. After the
+review, with the final code: a live buffer that a third container wrote into the same storage folder, unknown to this
+Redis, kept growing through a disable; with the storage folder writable for the web user, the folder `stop()` had renamed
+and could not empty was removed once idle, and an `hls` ffmpeg (started by hand) in such a folder was stopped. The delete
+itself was answered 500 by Dispatcharr, for a folder of its own (same section). Tests: the `_StopSweepRig` group and
+`test_an_action_that_adopts_a_stop_sweeps_for_its_leftovers`.
+
 #### A Redis failure at a timeshift restart's adoption write leaves the new ffmpeg running untracked
 
 **Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; bug; unit-testable (`_RestartRig`).**
