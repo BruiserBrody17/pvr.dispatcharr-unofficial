@@ -101,7 +101,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`514f009`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`393fc77`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -377,6 +377,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `6d028f9` | `a06befc` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md`'s counts, the closed entry's live-check wording, the harness README and the glue scenarios by hand; fast-forwarded) | A recording keeps playing across a new API key, and a cut settings answer after a 401 is not written back. The addon and plugin changes are the same on both. `Omega`'s scenarios use its one recorded stream at a time; the one for two streams stays on `Piers`. The live check ran on Kodi 22 only. |
 | `631095c` | `fad3543` (`git cherry-pick -x`, clean; fast-forwarded) | The glue harness's dropped zone write scenario wakes the refresh thread itself, so it no longer fails now and then. Test only. |
 | `514f009` | not ported: `Omega` holds one recorded stream at a time and has no such scenario | The glue harness's two-stream sharing scenario measures the pair against its own refreshes, and its polled phase tests something again. Test only. |
+| `393fc77` | `0458e78` (`git cherry-pick -x`, without `[skip ci]`; `CHANGELOG.md` and `OPEN_ITEMS.md`'s counts by hand; fast-forwarded) | `timeshift_buffer` 0.8.23 stops a restarted buffer's new ffmpeg when the write that records it fails, unless the state already names it. The plugin and its tests are the same on both. Not checked live. |
 
 ## Dependencies that differ by Kodi release
 
