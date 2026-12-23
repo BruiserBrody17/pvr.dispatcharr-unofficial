@@ -4323,6 +4323,12 @@ promise on deeply nested JSON (`_iter_buffer_states()`, `_parse_earlier_segments
 for a float (`_read_owner_file()`), a segment name with thousands of digits, 19 digits or non-ASCII digits
 (`_numbered_by_filename()`, `_stray_segment_names()`) and a playlist name with a NUL (`_get_live_manifest()`).
 
+2026-12-23, 0.8.23 (`CLOSED_ITEMS.md`, "A Redis failure at a timeshift restart's adoption write leaves the new ffmpeg
+running untracked"): a test helper makes the write that names the new ffmpeg fail. Not stored: on both restart rigs no
+ffmpeg is left alive, the marker is gone and the error propagates; with Redis gone for good from the spawn on, the new
+ffmpeg is still stopped. Stored with the reply lost, or resent and refused: the new ffmpeg is kept and the restart
+succeeds, unless a stop marked the buffer in between.
+
 ## Tools
 
 ### `tools/tests/`

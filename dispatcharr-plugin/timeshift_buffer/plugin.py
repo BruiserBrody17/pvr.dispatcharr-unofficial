@@ -3002,16 +3002,37 @@ def _restart_ffmpeg_locked(
         on_adopt(fresh)
         return fresh
 
+    def adoption_landed():
+        # Redis can store the write and lose only its reply: the write then raises, or, sent again by the client, is
+        # refused for no longer finding the state it expects. Either way the new ffmpeg is the buffer's, tracked and
+        # serving its viewers, and must not be stopped. A read that fails too leaves it unknown, and an ffmpeg nothing
+        # may be tracking is the worse of the two mistakes.
+        try:
+            fresh = _get_buffer_state(channel_uuid)
+        except Exception:
+            return False
+        if not fresh or not _still_running_instance(fresh, new):
+            return False
+        logger.warning(
+            "timeshift_buffer: the restarted buffer for %s was stored although Redis did not confirm it -- keeping it",
+            channel_uuid,
+        )
+        _forget_cached_manifest(channel_uuid)
+        return True
+
     try:
-        held = still_held()
+        outcome = _update_buffer_state(channel_uuid, adopt)[0] if still_held() else "lock lost"
     except Exception:
+        if adoption_landed():
+            return True
         _stop_ffmpeg(new, logger)
         if frozen:
             kill_old()
         give_up()
         raise
-    outcome = _update_buffer_state(channel_uuid, adopt)[0] if held else "lock lost"
     if outcome != "written":
+        if adoption_landed():
+            return True
         # Stopped or replaced meanwhile: this ffmpeg belongs to nobody.
         logger.warning(
             "timeshift_buffer: the buffer for %s changed during its restart (%s) -- stopping the new ffmpeg",
@@ -5700,7 +5721,7 @@ def _manifest_route_fields(channel_uuid: str) -> dict:
 
 class Plugin:
     name = "Timeshift Buffer"
-    version = "0.8.22"
+    version = "0.8.23"
     description = (
         "Server-side rolling live-TV buffer per channel, so clients can "
         "pause/rewind live playback without a local on-device buffer."
