@@ -2948,6 +2948,12 @@ static long drive_streams(DispatcharrClient& cl, std::vector<OpenStream*> stream
 // Before the sharing the two cost 2.0x (polled) and 2.1x (at the tail) what one did; with it 1.0x and 1.2x. Segments
 // of 2 s, nearer Dispatcharr's 4 s than the fake's default: at the tail each stream re-checks once right after
 // reading a new segment, and with the default's 300 ms that re-check, which nothing can share, is most of the traffic.
+//
+// At the tail "what one stream costs" is taken from the two streams' own refreshes, not from a run of one stream: a
+// waiting stream asks every 250 ms plus the time the requests take, and the stream that reuses the other's answer skips
+// that time, so on a busy machine a lone stream slows down and a pair does not. Measured against a lone run, the
+// scenario failed once in a full ci.sh run, and every time with 30 to 45 ms added to each answer (1.6x), with the
+// sharing intact.
 static void ip_two_share(DispatcharrClient& cl)
 {
   ctl("ip_seg_ms=2000&ip_reset=20");
@@ -2959,17 +2965,40 @@ static void ip_two_share(DispatcharrClient& cl)
   const long oneAtTail = drive_streams(cl, {&a}, 7, durMs, true);
   if (!open_stream(cl, 7, b))
     return;
-  const long twoPolled = drive_streams(cl, {&a, &b}, 7, durMs, false);
+  {
+    std::lock_guard<std::mutex> lock(g_logWatchMutex);
+    g_logWatch = "lookup and playlist from another stream";
+    g_logWatchCount = 0;
+  }
   const long twoAtTail = drive_streams(cl, {&a, &b}, 7, durMs, true);
-  INFO("manifest requests in %ld ms: polled one=%ld two=%ld, at the tail one=%ld two=%ld", durMs, onePolled, twoPolled,
-       oneAtTail, twoAtTail);
+  const long reused = g_logWatchCount;
+  {
+    std::lock_guard<std::mutex> lock(g_logWatchMutex);
+    g_logWatch.clear();
+  }
+  // Polled after the tail, which leaves both near it: a stream well behind it refreshes only every 5 s
+  // (dispatcharr::ChooseInProgressRefreshInterval()), so with the second one still at the start two streams cost about
+  // what one does with or without the sharing.
+  const long twoPolled = drive_streams(cl, {&a, &b}, 7, durMs, false);
+  // A refresh of its own is two requests (the lookup and the playlist), so the two streams made twoAtTail / 2 + reused
+  // refreshes, and one stream's half of them would have cost that many requests.
+  const double oneStreamsCost = twoAtTail / 2.0 + reused;
+  INFO("manifest requests in %ld ms: polled one=%ld two=%ld, at the tail one=%ld two=%ld (%ld refreshes reused, %.2fx)",
+       durMs, onePolled, twoPolled, oneAtTail, twoAtTail, reused,
+       oneStreamsCost > 0 ? twoAtTail / oneStreamsCost : 0.0);
   const double maxRatio = getenv("SHARE_MAX_RATIO") ? atof(getenv("SHARE_MAX_RATIO")) : 1.5;
   if (onePolled <= 0 || oneAtTail <= 0)
     FAIL("one stream made no manifest requests (polled %ld, at the tail %ld)", onePolled, oneAtTail);
   if (twoPolled > onePolled * maxRatio)
     FAIL("two polled streams made %ld manifest requests, one made %ld", twoPolled, onePolled);
-  if (twoAtTail > oneAtTail * maxRatio)
-    FAIL("two streams at the tail made %ld manifest requests, one made %ld", twoAtTail, oneAtTail);
+  if (twoAtTail <= 0)
+    FAIL("two streams at the tail made no manifest requests");
+  // Without the sharing this is exactly 2.0x. With it 1.1x to 1.4x, up to 1.6x when every answer takes 150 ms longer:
+  // two requests then take most of the 500 ms a fetch may be reused for.
+  const double maxTailRatio = getenv("SHARE_MAX_TAIL_RATIO") ? atof(getenv("SHARE_MAX_TAIL_RATIO")) : 1.75;
+  if (twoAtTail > oneStreamsCost * maxTailRatio)
+    FAIL("two streams at the tail made %ld manifest requests and reused %ld refreshes, one stream's share is %.0f",
+         twoAtTail, reused, oneStreamsCost);
   cl.CloseRecordedStream(a.sid);
   // The other stream refreshes on its own once its partner is gone.
   const long survivor = drive_streams(cl, {&b}, 7, 2000, true);

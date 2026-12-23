@@ -919,7 +919,12 @@ its last, and that a stream that has never refreshed (a second stream's cold sta
 tests pin taking them, nothing past the cache's end or for a different URL at the same index, and never another
 stream's zero-byte placeholder. Mutation-checked: without the already-used rule, or with a zero size accepted, a test
 fails. The wiring is the glue harness's `ip_two_share` (in CI), which counts the manifest requests on the fake: two
-streams cost 2.0x and 2.1x what one does before, 1.0x and 1.2x after, against a 1.5x limit.
+streams cost 2.0x and 2.1x what one does before, 1.0x and 1.2x after, against a 1.5x limit. Reworked 2026-12-23: at the
+tail it had compared the pair with a separate run of one stream, which slows down on a busy machine while the pair does
+not, so it failed once in a full `ci.sh` run (and every time with 30 to 45 ms added to each answer). It now compares the
+requests with what the pair's own refreshes would have cost unshared (1.1x to 1.4x, limit 1.75x, exactly 2.0x without
+the sharing). The polled phase had also stopped testing anything once a stream well behind the tail refreshed only every
+5 s, the second stream still being at the start; it now runs after the tail phase, and fails without the sharing again.
 
 2026-10-18 (`Piers`): `ShouldPruneInProgressSegmentCacheEntry()` says when the prune drops a cache entry: a day after
 its last use for a recording still recording, 15 minutes for one a stream saw finished, which used to be erased at
