@@ -10,7 +10,12 @@ Versions before `0.2.0` aren't itemized here -- that was this project's
 initial scaffold and buildout, before it had any tagged releases to
 compare against.
 
-## [Unreleased] -- addon
+## [0.13.8] - 2026-12-23
+
+For Kodi 21; Kodi 22 users want `0.14.8` (tag `0.14.8-Piers`), which has the same changes, apart from the debug-log line
+below, which Kodi 22 builds never wrote. It bundles `timeshift_buffer` `0.8.22` and `recording_edl` `0.2.6` (below), which
+both need redeploying to Dispatcharr (restart Dispatcharr after updating `timeshift_buffer`). It carries the same eight
+downloads as `0.13.7`.
 
 ### Fixed
 
@@ -65,7 +70,7 @@ compare against.
 - Saving a recurring timer shows a notice when the addon doesn't know the clock rules of Dispatcharr's time zone and no
   manual offset is set, since the timer may then record at the wrong time.
 
-## `timeshift_buffer` [0.8.22] - Unreleased
+## `timeshift_buffer` [0.8.22] - 2026-12-23
 
 Plugin only. **Requires redeploying the updated plugin to Dispatcharr, then restarting Dispatcharr.** Works with every
 addon release.
@@ -90,7 +95,7 @@ addon release.
 - A damaged buffer state, `earlier.json`, owner file or playlist costs only its own value, as intended, instead of an
   error out of the reaper or the manifest.
 
-## `recording_edl` [0.2.6] - Unreleased
+## `recording_edl` [0.2.6] - 2026-12-23
 
 Plugin only. **Requires redeploying the updated plugin to Dispatcharr.** Works with every addon release.
 

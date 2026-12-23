@@ -943,7 +943,7 @@ TROUBLESHOOTING doesn't); (3) Server-side mode with an account that "isn't an ad
 not connect to ...") and the restart after a plugin update; (4) Local mode, or "Catch-up through
 inputstream.ffmpegdirect (experimental)", without `inputstream.ffmpegdirect` installed (strings.po #30028, #30048: "must
 be installed, or live playback fails"); (5) Kodi refusing the addon with "Unknown error" and `version 'CURL_OPENSSL_4'
-not found` on LibreELEC and other non-Debian Linux until the next release, and glibc older than 2.38. Recording and
+not found` on LibreELEC and other non-Debian Linux with `0.14.7` / `0.13.7` or older, and glibc older than 2.38. Recording and
 timer problems with a known cause or message but no entry: a repeating timer an hour off after a clock change (the
 "Recurring timer: timezone" setting), "...doesn't support partial downloads" (a reverse proxy must pass `Range`),
 "Catch-up is disabled for this Dispatcharr account or instance", "Two series rules share one timer in Kodi..." (belongs
