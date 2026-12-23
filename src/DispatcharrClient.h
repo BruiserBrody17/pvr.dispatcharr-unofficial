@@ -171,7 +171,7 @@ public:
   // ffmpeg not found). OpenLiveTimeshiftStream() uses this to retry
   // briefly instead of failing outright -- a real gap found via a
   // project-wide review: this window is normally brief (bounded by
-  // _stop_ffmpeg's own ~2s SIGTERM deadline plus file removal), but a
+  // _stop_ffmpeg's own ~2s SIGTERM deadline, and file removal before plugin 0.8.23), but a
   // caller opening the same channel inside it used to get a hard,
   // non-retried failure.
   bool StartTimeshiftBuffer(const std::string& channelUuid, std::string& error, bool* retryableOut = nullptr);
