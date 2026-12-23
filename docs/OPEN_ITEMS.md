@@ -36,7 +36,8 @@ confirmed. The open ones came from:
   docs). Its inaccuracies and smaller conciseness fixes were made the same day.
 - Fifteen from the 2026-12-18 review sweep (eight read-only reviews against Dispatcharr 0.34.1's source and Kodi's
   own source at the CI pins: test effectiveness by mutation, stale claims about Dispatcharr, drift between `Omega` and
-  `Piers`, and how Kodi's PVR core really calls the addon): two to check live, an
+  `Piers`, and how Kodi's PVR core really calls the addon): one to check live, one
+  confirmed live (the modular disable), an
   in-progress recording's resume point, the shorter guide refetch and other fixes, lifecycle notes, a Kodi
   limitation and the mutation pass's unfinished part. Its test gaps (on a test-only branch), stale comments and docs,
   and branch drift were fixed the same day; three open entries gained new facts.
@@ -56,8 +57,8 @@ this branch's code); what each one found and how it was resolved here is in [CLO
 
 | Section | Entries |
 |---|---|
-| Open: Needs a live check | 7 |
-| Open: Fix known, not yet done | 26 |
+| Open: Needs a live check | 6 |
+| Open: Fix known, not yet done | 27 |
 | Open: Architectural / concurrency | 4 |
 | Open: Design decision needed | 4 |
 | Open: Release, CI and manual testing | 7 |
@@ -134,24 +135,6 @@ taught about HLS (it takes the 302 as a final answer), the setting hidden in Ser
 `inputstream.ffmpegdirect` (an optional import) required in Off mode. If the log shows a dropped connection, ffmpeg's
 own HTTP reconnect options through `inputstream.ffmpegdirect` are worth comparing with HLS.
 
-#### Disabling or deleting `timeshift_buffer` on a modular Dispatcharr install can leave its ffmpeg running
-
-**Opened 2026-12-18, from the 2026-12-18 review sweep (stale claims about Dispatcharr); MEDIUM; bug lead; untested
-side.** In 0.34.1 a disable or delete runs the plugin's `stop()` synchronously in the web process that served the
-request (`apps/plugins/api_views.py`, `pm.stop_plugin(key, reason="disable")`, `loader.py`'s `stop_plugin()`). On the
-modular compose file that is the `web` container, while the buffers' ffmpeg, file server and reapers run in the `celery`
-container, another PID namespace. `_stop_all()` tears each buffer down by pid: `_stop_ffmpeg()` finds no such process
-(`ProcessLookupError`, read as already gone) or a different one it declines on the start-ticks check, and signals
-nothing; the state is deleted and the directory removed anyway; the stop token then makes the Celery reapers stop only
-their file servers (`_stop_for_stop_token()`). So ffmpeg runs on untracked, holding its upstream connection; with
-`storage_path` on a volume only the Celery container mounts, it also keeps writing segments nobody sweeps. The comment
-on `_REDIS_STOP_TOKEN_KEY` and `TIMESHIFT.md`'s account still describe 0.33.0, and the 2026-11-19 live check of the
-modular layout (`CLOSED_ITEMS.md`, "Dispatcharr 0.34 runs plugin actions in Celery workers") covered play, pause, seek
-and stop, not a disable or delete. From reading only; first a live disable on a modular stack with a buffer running. Fix
-if confirmed: the reaper that can see ffmpeg tears its buffers down when a new stop token arrives (with the host
-recorded in the state, so `stop()` skips a pid that is not its own); at the least, tell modular users to mount
-`storage_path` in both containers. Plugin behaviour change.
-
 #### Live TV may play without `inputstream.ffmpegdirect` instead of failing, as the settings help says
 
 **Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); LOW; documentation accuracy;
@@ -193,6 +176,36 @@ check back on, let the lists and the guide refresh, and look for the option in K
 stays, a line in the setting's help is probably enough.
 
 ### Fix known, not yet done
+
+#### Disabling or deleting `timeshift_buffer` on a modular Dispatcharr install leaves its ffmpeg running
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (stale claims about Dispatcharr); MEDIUM; bug; untested
+side.** In 0.34.1 a disable or delete runs the plugin's `stop()` synchronously in the web process that served the
+request (`apps/plugins/api_views.py`, `pm.stop_plugin(key, reason="disable")`, `loader.py`'s `stop_plugin()`). On the
+modular compose file that is the `web` container, while the buffers' ffmpeg, file server and reapers run in the `celery`
+container, another PID namespace. `_stop_all()` tears each buffer down by pid: `_stop_ffmpeg()` finds no such process
+(`ProcessLookupError`, read as already gone) or a different one it declines on the start-ticks check, and signals
+nothing; the state is deleted and the directory removed anyway; the stop token then makes the Celery reapers stop only
+their file servers (`_stop_for_stop_token()`). So ffmpeg runs on untracked, holding its upstream connection; with
+`storage_path` on a volume only the Celery container mounts, it also keeps writing segments nobody sweeps. The comment
+on `_REDIS_STOP_TOKEN_KEY` and `TIMESHIFT.md`'s account still describe 0.33.0, and the 2026-11-19 live check of the
+modular layout (`CLOSED_ITEMS.md`, "Dispatcharr 0.34 runs plugin actions in Celery workers") covered play, pause, seek
+and stop, not a disable or delete. From reading only; first a live disable on a modular stack with a buffer running. Fix
+if confirmed: the reaper that can see ffmpeg tears its buffers down when a new stop token arrives (with the host
+recorded in the state, so `stop()` skips a pid that is not its own); at the least, tell modular users to mount
+`storage_path` in both containers. Plugin behaviour change.
+
+**Confirmed live 2026-12-23, and it needs no unusual storage path** (a throwaway modular stack on Dispatcharr 0.35.0
+following its own compose file, `/data` shared by both containers, `timeshift_buffer` 0.8.23). A disable with a buffer
+running answered 200 at once and logged "ended the buffer"; the buffer's Redis state was gone, while its ffmpeg in the
+Celery container ran on, kept its client on the live proxy (so the provider connection) and kept writing segments nothing
+trims: still going about 45 s later, when the test moved on. The shared folder does not save it, because the Celery
+container runs its workers as root and the web container as `dispatch`: `stop()` got `PermissionError` moving the
+root-owned folder aside. Delete was not run; it takes the same `stop()`. What ends the leftover: with the plugin enabled
+again, a start of the same channel stopped it at once; the scrub leaves it alone until it is five minutes old, and should
+take it then (not waited for). Removing its folder by hand, as root, ended ffmpeg 9.1 within about a second. While the
+plugin stays disabled or deleted, nothing in it does. So the fix is the reaper's: `stop()` in the web container can
+neither signal the process nor remove the files, and mounting the storage in both containers does not help.
 
 #### A live playlist that vanishes between its stat() and its read escapes the manifest build as a raw OSError
 

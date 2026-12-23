@@ -28,7 +28,7 @@ usually plays out what is buffered and it ends. The optional reap by owner file 
 stray this fix no longer leaves. Tests: `test_a_restart_whose_adopt_write_fails_stops_its_new_ffmpeg`,
 `test_a_restart_that_loses_redis_for_good_at_the_adopt_write_still_stops_its_new_ffmpeg` and
 `test_a_stream_switch_restart_whose_adopt_write_fails_leaves_no_ffmpeg_running`; each left the new ffmpeg alive before
-the fix. Not checked live (needs Redis to fail at that one call).
+the fix.
 
 **Two corrections from the branch's review.** (1) The first version of the fix also stopped the new ffmpeg when Redis had
 stored the write and lost only the reply, a case that worked before: the state names the new ffmpeg and the viewers are
@@ -38,7 +38,16 @@ Redis client resends was not checked. Test:
 `test_a_restart_whose_adopt_write_was_stored_unconfirmed_keeps_its_new_ffmpeg`. (2) The account above says a stray
 outlives its directory's removal until Dispatcharr restarts. The review could not reproduce that: with ffmpeg 6.1.1 and
 the plugin's own command lines (segment and hls), it exited about 7 s after the directory was removed, four runs of
-four. So the stray normally lasted until the buffer's files were removed. Not tried on the ffmpeg Dispatcharr ships.
+four. So the stray normally lasted until the buffer's files were removed. The ffmpeg 9.1 in Dispatcharr 0.35.0 exited
+within about a second of it, one run (2026-12-23).
+
+**Live check, 2026-12-23**, a throwaway modular Dispatcharr 0.35.0, three channels switched to a stream in another video
+format, the plugin driven over its API as the addon does, and a temporary patch that made the adopt write fail once. No
+fault: the buffer went on with one ffmpeg, the new one. The write failing before it was stored: both ffmpegs gone, no
+marker, the live proxy without a client, and the poll answered `ended` with the segments still listed. Stored, then
+failing: the new ffmpeg kept and the buffer growing 20 s later, with the "keeping it" line in the log. A stop then left
+no ffmpeg in any of them. Not run: Kodi itself, and the restart without the audio map, which the test source did not
+provoke.
 
 #### A refused key on the keep-alive or probe HEAD counts as a recovery attempt, and a resume can end the recording's stream
 
