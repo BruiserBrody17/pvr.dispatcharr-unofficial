@@ -1556,7 +1556,14 @@ int main(int argc, char** argv)
       if (!stored("dispatcharr_timezone_info").empty())
         FAIL("the scenario's premise: the write was not dropped");
       g_dropSetSetting = false;
+      // The retry is the refresh thread's next pass, which a wake alone does not start: the wake ages the guide, and
+      // Kodi's guide request right after it wakes the thread. Without the request the scenario passed only when the
+      // thread's first pass, at the end of the constructor, came after the line above (it failed in about 1 run in 20).
       A()->OnSystemWake(I());
+      {
+        Collected c;
+        A()->GetEPGForChannel(I(), (PVR_HANDLE)&c, 1, time(nullptr) - 86400, time(nullptr) + 86400);
+      }
       for (int i = 0; i < 100 && stored("dispatcharr_timezone_info").empty(); i++)
         sleep_ms(100);
     }
