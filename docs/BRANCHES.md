@@ -101,7 +101,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`ee9cd7a`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`1849acd`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -382,6 +382,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `1c2b327` | `0c33cc7` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md`'s counts by hand; fast-forwarded) | `timeshift_buffer` 0.8.23 ends a disabled or deleted plugin's buffers in the container their ffmpeg runs in (a modular Dispatcharr install). The plugin and its tests are the same on both. |
 | `4a76504` | `3926967` (the same edits, the counts being `Omega`'s own) | The `timeshift_buffer` README says when a restart's leftover buffer folders are deleted. |
 | `ee9cd7a` | `811a81c` (`git cherry-pick -x`, without `[skip ci]`; `CHANGELOG.md` and `OPEN_ITEMS.md`'s counts by hand; fast-forwarded) | `timeshift_buffer` 0.8.23 answers a buffer's stop before its files are deleted. The plugin and its tests are the same on both. |
+| `1849acd` | `19bffcd` (the same edits, the counts being `Omega`'s own) | Three open items from the `timeshift_buffer` 0.8.23 work, and the comments on how long a stop takes. |
 
 ## Dependencies that differ by Kodi release
 
