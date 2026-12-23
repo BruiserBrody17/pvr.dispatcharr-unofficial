@@ -6,6 +6,22 @@
 
 ### Fixed
 
+#### After a Dispatcharr restart, `timeshift_buffer` cleans nothing up until a client runs a plugin action
+
+**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (upgrades and saved state); LOW; orphaned files; plugin.** The
+reaper and the file server start only inside `Plugin.run()` (`_ensure_reaper_running()`), and the orphan scrub runs only
+in the reaper loop; nothing runs at import. Buffers alive at a restart (an image upgrade, or the restart the plugin
+README asks for after an update) leave their folders under `storage_path`, about 9 GB each at the README's figures,
+until a later action, a disable or delete, or the scrub button. A user who stopped using Server-side mode keeps them
+indefinitely. Lead, not reproduced: ffmpeg runs with `start_new_session=True`, so where a restart does not kill the
+whole process tree it could keep writing, and since 0.8.19 only the reaper deletes old segments. A version-0 manifest
+has no load hook to attach a scrub to. Options: a scrub at import guarded so it runs once per process, or a README line
+saying leftovers are cleared at the next Server-side playback or by the scrub button.
+
+**Closed 2026-12-23 by documenting it, the user's choice.** The plugin README's Notes say that such folders go at the next
+Server-side playback, or with **Scrub Now**. A scrub at import would have had the plugin deleting files in every process
+that loads it. The lead about an ffmpeg that outlives a restart stays unreproduced.
+
 #### Disabling or deleting `timeshift_buffer` on a modular Dispatcharr install leaves its ffmpeg running
 
 **Opened 2026-12-18, from the 2026-12-18 review sweep (stale claims about Dispatcharr); MEDIUM; bug; untested
