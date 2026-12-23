@@ -101,7 +101,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`5adbe45`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`1c2b327`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -379,6 +379,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `514f009` | not ported: `Omega` holds one recorded stream at a time and has no such scenario | The glue harness's two-stream sharing scenario measures the pair against its own refreshes, and its polled phase tests something again. Test only. |
 | `393fc77` | `0458e78` (`git cherry-pick -x`, without `[skip ci]`; `CHANGELOG.md` and `OPEN_ITEMS.md`'s counts by hand; fast-forwarded) | `timeshift_buffer` 0.8.23 stops a restarted buffer's new ffmpeg when the write that records it fails, unless the state already names it. The plugin and its tests are the same on both. |
 | `5adbe45` | `4ae8752` (the same edits, the counts being `Omega`'s own) | The live checks of the restart fix and of disabling `timeshift_buffer` on a modular install, whose open item is now confirmed. |
+| `1c2b327` | `0c33cc7` (`git cherry-pick -x`, without `[skip ci]`; `OPEN_ITEMS.md`'s counts by hand; fast-forwarded) | `timeshift_buffer` 0.8.23 ends a disabled or deleted plugin's buffers in the container their ffmpeg runs in (a modular Dispatcharr install). The plugin and its tests are the same on both. |
 
 ## Dependencies that differ by Kodi release
 
