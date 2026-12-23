@@ -67,6 +67,10 @@ stub includes too, so a declaration that drifts from its definition fails to com
 | `rec_open_missing` | a completed recording whose file answers 404 (`rec_status=404`): `OpenRecordingStream()` must fail |
 | `rec_range_dropped` | a proxy starts dropping `Range` and sends the whole file slowly: the read must end the stream at once |
 | `rec_refused_key` | the recording's key is refused and the account still reports it (`require_key=K2&api_keys_answer=K1`), with the fake keeping Dispatcharr's failed-key limit (`api_key_limit=1`): 3 s of back-to-back reads must put at most two refusals on record, trip no 429 and look the account's key up at most three times (the fake answers a keyless request 403, as Dispatcharr does); then the account reports the new key (`api_keys_answer=K2`) and the recording must open again within 8 s |
+| `ip_paused_new_key` | an in-progress recording paused while the account's key is regenerated, the keep-alive HEAD being the first request refused (the scenario checks that): a resume right after must deliver within 1.5 s, with no notification; with `lookup_fails` the first key lookup is answered 503 and the limit is 2.5 s. The first read that fails is a lost stream, as in Kodi |
+| `rec_new_key_lookup_fails` | the same key change under a finished recording being played, the first key lookup answered 503: the read must wait for the next one and return data within 2.5 s |
+| `rec_dead_account <recording id>` | the key and the login both refused, so no key lookup can answer: a read may wait up to 4.5 s once, later ones fail at once, a Close during a read is not held up longer than that, and the stream ends with its message |
+| `rec_two_new_key` | two streams of one finished recording across a key change, one finding the new key while the other's keyless request is still being refused (`keyless_delay_ms`): neither may be lost |
 | `rec_key_throttled` | the next four key-carrying requests answer 429 (`key_throttle_left=4`): the read must ride them out and return data |
 | `live_silent_open`, `ip_silent_open` | a server that answers the start request and then never answers the first manifest (live), or answers a missing playlist slowly (in-progress, by hand, about a minute): the open must end once its wall-clock budget has passed, not after every try has taken the full timeout (run with `TMO=5`) |
 | `live_fileserver_unreachable` | the buffer starts but the plugin's file server port is not reachable: the open must fail at once with an error naming the port (and queue a notification), and open fine once the port is reachable again |
@@ -149,7 +153,8 @@ once its re-delivery has been released and is inside the zone sync's request (`s
 construction, so the sync is owed; `api_delay_ms=3000` after): `settings_redelivery` must not be written during the
 destroy. `deep_answers` (`CTL="deep_answers=200000"`) answers core settings and users/me with a value 200,000 levels
 deep inside real rows: the constructor must sync the admin flag, the zone and the padding from them without copying the
-answer (AddressSanitizer reports a stack overflow on the code before the fix), and a padding edit must make no PATCH.
+answer (AddressSanitizer reports a stack overflow on the code before the fix), and a padding edit must make no PATCH; with
+`refused` the edit's settings read is answered 401 first, and its retry's answer must not be written back either.
 All seven are in CI.
 `dvr_access` is a view-only account (`CTL="user_level=1"`): after the connection report, the capabilities Kodi re-reads must hide timers, recording delete and rename and keep the recordings list. With `late` (`CTL="user_level=1&api_down=1"`, about a minute) the fake is unreachable until after Kodi's first read, so the level is learned on the background thread's retry; the addon must not tell the user to restart Kodi. Both are in CI.
 `streamer_account` is a Streamer account (`CTL="user_level=0&streamer=1"`, the fake refusing it the channel and group

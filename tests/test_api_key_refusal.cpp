@@ -98,6 +98,92 @@ TEST_CASE("RefusedApiKeyCooldown allows a key lookup at most every few seconds w
   CHECK(kWithheldApiKeyRecoveryInterval == std::chrono::seconds(5));
 }
 
+// The 2026-12-12 sweep: the keep-alive HEAD of a paused in-progress recording has no recovery of its own, and its
+// refusal was taken for a lookup, so a resume was refused for 3 s and the stream ended before anything asked for the
+// new key.
+TEST_CASE("RefusedApiKeyCooldown allows a lookup at once after a refusal that had no recovery", "[ApiKeyRefusal]")
+{
+  RefusedApiKeyCooldown<FakeClock> cooldown;
+  cooldown.NoteRefusedWithoutRecovery("K1", At(1000));
+  CHECK(cooldown.KeyToSend("K1", At(1000)).empty());
+  CHECK(cooldown.TakeRecoveryTurn("K1", At(1000)));
+  // From then on at the ordinary pace, whatever other requests of the same burst still come back refused.
+  cooldown.NoteRefusedWithoutRecovery("K1", At(1100));
+  CHECK_FALSE(cooldown.TakeRecoveryTurn("K1", At(1200)));
+  CHECK_FALSE(cooldown.TakeRecoveryTurn("K1", At(5999)));
+  CHECK(cooldown.TakeRecoveryTurn("K1", At(6000)));
+  // A keyless request refuses nothing.
+  cooldown.NoteRefusedWithoutRecovery("", At(6100));
+  CHECK(cooldown.KeyToSend("K1", At(6200)).empty());
+  // Another key's refusal, and one after the cooldown ran out, start afresh.
+  cooldown.NoteRefusedWithoutRecovery("K2", At(6300));
+  CHECK(cooldown.TakeRecoveryTurn("K2", At(6300)));
+  cooldown.NoteRefusedWithoutRecovery("K2", At(6300 + 60000));
+  CHECK(cooldown.TakeRecoveryTurn("K2", At(6300 + 60000)));
+}
+
+// The review of that fix: one lookup answered 503 put the next one 5 s off.
+TEST_CASE("RefusedApiKeyCooldown repeats a failed key lookup sooner than an answered one", "[ApiKeyRefusal]")
+{
+  RefusedApiKeyCooldown<FakeClock> cooldown;
+  cooldown.NoteLookupFailed("K1", At(0)); // nothing withheld: nothing to pace
+  cooldown.NoteRefused("K1", At(1000));
+  CHECK_FALSE(cooldown.TakeRecoveryTurn("K1", At(2500)));
+  // The refusal's own lookup failed.
+  cooldown.NoteLookupFailed("K1", At(2500));
+  CHECK_FALSE(cooldown.TakeRecoveryTurn("K1", At(3499)));
+  CHECK(cooldown.TakeRecoveryTurn("K1", At(3500)));
+  // That one was answered, with the same key: back to the ordinary pace.
+  CHECK_FALSE(cooldown.TakeRecoveryTurn("K1", At(8499)));
+  CHECK(cooldown.TakeRecoveryTurn("K1", At(8500)));
+  // A failed lookup for another key changes nothing, and a new refusal forgets the failure.
+  cooldown.NoteLookupFailed("K2", At(8600));
+  CHECK_FALSE(cooldown.TakeRecoveryTurn("K1", At(9700)));
+  cooldown.NoteLookupFailed("K1", At(9700));
+  cooldown.NoteRefused("K1", At(9800));
+  CHECK_FALSE(cooldown.TakeRecoveryTurn("K1", At(10900)));
+}
+
+// Seen live on Kodi 22.0 RC2 (2026-12-22): Kodi ends a recording at the first read that fails, so a read refused while
+// nobody knows yet whether there is another key has to wait for the answer.
+TEST_CASE("RefusedApiKeyCooldown says whether the lookup for a withheld key is still unanswered", "[ApiKeyRefusal]")
+{
+  RefusedApiKeyCooldown<FakeClock> cooldown;
+  CHECK_FALSE(cooldown.IsLookupUnanswered("K1", At(0)));
+  // Refused on a HEAD: nothing has asked yet, then a lookup is in flight, then it fails.
+  cooldown.NoteRefusedWithoutRecovery("K1", At(0));
+  CHECK(cooldown.IsLookupUnanswered("K1", At(1)));
+  CHECK(cooldown.TakeRecoveryTurn("K1", At(10)));
+  CHECK(cooldown.IsLookupUnanswered("K1", At(20)));
+  cooldown.NoteLookupFailed("K1", At(30));
+  CHECK(cooldown.IsLookupUnanswered("K1", At(40)));
+  // Answered with the same key: the refusal stands, also when another request of the burst comes back refused.
+  CHECK(cooldown.TakeRecoveryTurn("K1", At(1030)));
+  cooldown.NoteLookupAnswered("K2");
+  CHECK(cooldown.IsLookupUnanswered("K1", At(1040)));
+  cooldown.NoteLookupAnswered("K1");
+  CHECK_FALSE(cooldown.IsLookupUnanswered("K1", At(1040)));
+  cooldown.NoteRefusedWithoutRecovery("K1", At(1050));
+  CHECK_FALSE(cooldown.IsLookupUnanswered("K1", At(1060)));
+  // Never for another key, nor once the cooldown is over.
+  cooldown.NoteLookupFailed("K1", At(1100));
+  CHECK_FALSE(cooldown.IsLookupUnanswered("K2", At(1110)));
+  CHECK_FALSE(cooldown.IsLookupUnanswered("K1", At(1050 + 60000)));
+  // The wait ends 3 s after the first failed lookup, however many follow: with the login refused too, none is ever
+  // answered, and each read would otherwise hold up Stop for the 20 s of an outage.
+  cooldown.NoteRefused("K1", At(62000));
+  cooldown.NoteLookupFailed("K1", At(62000));
+  CHECK(cooldown.TakeRecoveryTurn("K1", At(63000)));
+  cooldown.NoteLookupFailed("K1", At(63100));
+  CHECK(cooldown.IsLookupUnanswered("K1", At(64999)));
+  CHECK_FALSE(cooldown.IsLookupUnanswered("K1", At(65000)));
+  CHECK(cooldown.TakeRecoveryTurn("K1", At(65100)));
+  CHECK_FALSE(cooldown.IsLookupUnanswered("K1", At(65100)));
+  // A refusal whose own lookup was answered is a plain refusal.
+  cooldown.NoteRefused("K1", At(70000));
+  CHECK_FALSE(cooldown.IsLookupUnanswered("K1", At(70001)));
+}
+
 TEST_CASE("IsWithheldKeyRefusal is a refused request that went out without the key it was made for", "[ApiKeyRefusal]")
 {
   CHECK(IsWithheldKeyRefusal("", "K1", 403));

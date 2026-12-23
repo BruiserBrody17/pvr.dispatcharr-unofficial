@@ -6,6 +6,59 @@
 
 ### Fixed
 
+#### A refused key on the keep-alive or probe HEAD counts as a recovery attempt, and a resume can end the recording's stream
+
+**Opened 2026-12-12, from the bug, security and hardening sweep; fixed 2026-12-22; glue and unit tests, live check
+below.** The keep-alive HEAD of a paused in-progress recording and a new segment's size probe look for no other key when
+theirs is refused, but `NoteRefused()` recorded the refusal as if a lookup had just run. The first real one was then held
+back 5 s, every request in between went out without a key and got a 403, and a viewer who resumed in that time had the
+stream ended after 3 s ("This recording can't be read from Dispatcharr any more") although the account's new key was
+there to read. **Fixed:** `NoteRefusedWithoutRecovery()` starts the key's cooldown and leaves the first lookup to the
+next request turned away for want of a key. A second refusal from the same burst does not bring the next lookup forward,
+so the pace stays one every 5 s. Harness: `ip_paused_new_key` ended the stream with no lookup before, three runs of
+three, and delivers within 1.5 s with one lookup now (45 ms measured).
+
+**One failed lookup, found by the review of the branch and its live check.** A lookup answered 503 still lost the
+recording. Repeating it after 1 s instead of 5 (`NoteLookupFailed()`) passed the harness and failed on a real Kodi: the
+harness kept reading for 3 s, while Kodi ends a recording at the first read that fails. A read refused while no lookup
+has been answered yet (`IsLookupUnanswered()`: none made, one in flight on any thread, or the last one failed) is now
+retried inside the read, as in a short outage. A finished recording had the same gap. Harness: `ip_paused_new_key
+lookup_fails` and `rec_new_key_lookup_fails`, both failing at the first refused read. An account that still reports the
+refused key is refused at once, as before (`rec_refused_key`).
+
+**Two faults in that wait, found by a second review.** (1) It lasted the 20 s of an outage, and with the login refused as
+well (a deleted account, or password and key changed together) no lookup is ever answered: each read, and a Stop during
+it, was held about 22 s, and the stream never ended with its message. The wait now stops 3 s after the first failed lookup
+(`kUnansweredApiKeyLookupWait`), so a lookup that fails for longer than that still loses the recording. Harness:
+`rec_dead_account`. (2) With two streams, one could find the new key while the other's request was still being refused for
+want of one, and the second was lost. A read refused with another key already held is now repeated. Harness:
+`rec_two_new_key`. The filed alternative, sending the bearer token while a key is withheld, was not needed.
+
+**Live check, 2026-12-22**, Kodi 22.0 RC2 on Windows and Dispatcharr 0.35.0, an in-progress recording paused, the key
+regenerated so that the first refused request was a segment HEAD, then resumed with a seek to the middle. Before the fix
+playback ended within about 1 s with no key lookup. With it, playback went on with the new key 0.2 s after the refusal;
+with the first lookup answered 503 by a proxy it went on after about 2 s. One run of each, on the final code. The refused
+login, the two streams and the finished recording ran in the harness only.
+
+#### A 401 answer to the settings read loses the too-deep guard, and the truncated dvr_settings is written back
+
+**Opened 2026-12-12, from the bug, security and hardening sweep; fixed 2026-12-22; glue test; needs a hostile or broken server,
+so not checked live.** `Request()`'s retry after a 401 did not pass `droppedTooDeepOut` on, so an answer cut at the depth
+bound counted as complete when its first attempt had been answered 401, and the padding push wrote the cut value back
+over `dvr_settings`. **Fixed:** the retry passes it. Harness: `deep_answers 0 refused` (the push's settings read answered
+401 once) sent one PATCH before and sends none now.
+
+#### A failed first fetch of the recurring rules is answered to Kodi as no recurring rules
+
+**Opened 2026-12-12, from the bug, security and hardening sweep; fixed 2026-12-22 by the early retry of "A failed
+recordings or timer-rules fetch is sent again on every Kodi call, each waiting the full timeout" (below); confirmed 2026-12-22
+in the glue harness.** The first list still lacks the rules, but 10 s after the failure the addon asks Kodi for the
+timers again and they are back: 2 timers, then 3, with nothing else prompting Kodi (`fault_probe 0
+sleep5000,lift,sleep7000,relist` with `f_recurring=s502html` from the start). **Left as it is:** the retry comes once per
+run of failures, so a server that still refuses that one list after 10 s is asked again at the next timer update (the
+recording refresh cycle, 5 min by default). Answering a server error until the rules have loaded would hide the one-off
+and series timers for that time too.
+
 #### A folder merely named like a DVR staging folder is deleted with the recordings inside it
 
 **Opened 2026-12-17, from the 2026-12-17 security sweep; fixed 2026-12-22 in `recording_edl` 0.2.6; confirmed live.**

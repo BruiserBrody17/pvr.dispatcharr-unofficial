@@ -10729,10 +10729,10 @@ def test_upstream_stream_reads_the_live_proxys_hash(monkeypatch):
 
 
 def test_switch_settle_seconds_is_the_proxys_offset_plus_a_margin(monkeypatch):
-    # Outside Dispatcharr (the tests) its config cannot be imported: the default offset of 5 s applies.
+    # Outside Dispatcharr (the tests) its config cannot be imported: the default offset of 6 s (0.35.0) applies.
     monkeypatch.setitem(sys.modules, "apps", None)
     assert (
-        timeshift_buffer_plugin._switch_settle_seconds() == 5.0 + timeshift_buffer_plugin._SWITCH_SETTLE_MARGIN_SECONDS
+        timeshift_buffer_plugin._switch_settle_seconds() == 6.0 + timeshift_buffer_plugin._SWITCH_SETTLE_MARGIN_SECONDS
     )
 
 

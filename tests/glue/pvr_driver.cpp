@@ -1999,6 +1999,7 @@ int main(int argc, char** argv)
     //            catchup  the stream properties of a past programme on a catch-up channel
     //            rec      rename, then delete, a recording     pad  a padding change pushed to the server
     //            clear    the fault lifted, a wake, 2.5 s (what comes back by itself)
+    //            lift     the fault lifted and nothing else
     //   fault  set on the fake after the baseline; a fault from the start is run.sh's CTL instead.
     const std::string ops = argc > 4 ? argv[4] : "lists";
     const std::string fault = argc > 5 ? argv[5] : "";
@@ -2285,7 +2286,7 @@ int main(int argc, char** argv)
           pre = db["settings"]["1"]["value"].value("pre_offset_minutes", -1);
         INFO("  server pre padding now %d, stored setting '%s'", pre, stored("recording_pre_offset_minutes").c_str());
       }
-      else if (op == "clear")
+      else if (op == "clear" || op == "lift")
       {
         size_t q = 0;
         while (q < fault.size())
@@ -2298,6 +2299,8 @@ int main(int argc, char** argv)
         if (const char* startFault = getenv("FP_CLEAR"))
           ctl(startFault);
         INFO("fault cleared");
+        if (op == "lift")
+          continue;
         A()->OnSystemWake(I());
         sleep_ms(2500);
         last = lists("after clear");
@@ -2375,6 +2378,13 @@ int main(int argc, char** argv)
     if (const char* n = getenv("FP_EXPECT_SLEEP_TRIGGERS"))
       if (sleepTriggers != atol(n))
         FAIL("%ld list triggers during the sleep, expected %s", sleepTriggers, n);
+    // FP_EXPECT_TIMERS=<baseline>,<last>: how many timers Kodi had in the baseline and in the last lists.
+    if (const char* want = getenv("FP_EXPECT_TIMERS"))
+    {
+      const std::string seen = std::to_string(base.timers) + "," + std::to_string(last.timers);
+      if (seen != want)
+        FAIL("timers listed at first and at the end were %s, expected %s", seen.c_str(), want);
+    }
     // FP_EXPECT_NOTIFY=N: exactly that many notifications.
     if (const char* n = getenv("FP_EXPECT_NOTIFY"))
       if (g_notifyCount != atol(n))
@@ -3153,6 +3163,10 @@ int main(int argc, char** argv)
       FAIL("the padding was not read from the deep settings answer");
     // The padding push merges into the dvr_settings value it reads and PATCHes it back whole: with a part of that
     // answer left out, it must refuse rather than delete that part on the server.
+    // With "refused", the push's read of the settings is answered 401 first, and the answer to its retry is the deep
+    // one.
+    if (argc > 4 && std::string(argv[4]) == "refused")
+      ctl("f_settings=refuse401&f_settings_n=1");
     set("recording_pre_offset_minutes", "7");
     pvr->OnAddonSettingChanged("recording_pre_offset_minutes", kodi::addon::CSettingValue("7"));
     sleep_ms(3000);

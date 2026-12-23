@@ -42,6 +42,10 @@ compare against.
 - A **Host** entered as a whole address (`http://name:9191/`), with a port or with a space around it now works. A port
   typed there is used instead of **Port**, and `https://` turns HTTPS on.
 - With no username set, the addon says so instead of sending Dispatcharr a login that can only fail.
+- A recording no longer stops when the account's API key was regenerated while it was paused or playing: the addon waits
+  a few seconds for the new key, also when its first request for it fails.
+- Changing the recording padding can no longer write a cut-down copy of Dispatcharr's DVR settings back when the settings
+  could not be read whole and the login had to be renewed for that same request.
 
 ### Changed
 
@@ -68,6 +72,8 @@ addon release.
 
 - Shorter, plainer help text for every setting and action on the plugin's page in Dispatcharr.
 - Dispatcharr's log now says why a buffer failed, and when a buffer ends. Stream addresses in it are cut to the host.
+- Where Dispatcharr's own setting for how far behind live a new client starts can't be read, the plugin assumes 6 seconds,
+  Dispatcharr 0.35's default, instead of 5.
 - The "stream was refused with HTTP 403" message names Dispatcharr's **Stream Endpoints** setting, as Dispatcharr 0.34
   calls it.
 - The README's install steps follow Dispatcharr 0.34's **Plugins -> My Plugins** page (older Dispatcharr: **Import**).

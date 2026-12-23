@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**94 open, 546 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**91 open, 549 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -20,8 +20,8 @@ confirmed. The open ones came from:
   giving two overlapping recordings of one programme the same file.
 - One from the 2026-11-29 review and live check of the settings re-delivery's destroy fix: the half second a destroy
   waits before its abort reaches a request in flight.
-- Eighteen from the 2026-12-12 bug, security and hardening sweep (six read-only reviews by area against Dispatcharr
-  0.34.1's source, each finding checked against the code): fourteen with a known fix, two in `tools/` and two on testing
+- Fifteen from the 2026-12-12 bug, security and hardening sweep (six read-only reviews by area against Dispatcharr
+  0.34.1's source, each finding checked against the code): eleven with a known fix, two in `tools/` and two on testing
   (the glue harness's fidelity, the plugins' Python version).
 - Fifteen from the 2026-12-17 security sweep (five read-only reviews by attack surface against Dispatcharr 0.34.1's
   source, each finding checked against the code): nine with a known fix, three in `tools/` and two on the build and CI
@@ -56,7 +56,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 6 |
-| Open: Fix known, not yet done | 29 |
+| Open: Fix known, not yet done | 26 |
 | Open: Architectural / concurrency | 3 |
 | Open: Design decision needed | 4 |
 | Open: Release, CI and manual testing | 8 |
@@ -64,7 +64,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 16 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 487 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 490 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -256,35 +256,6 @@ the library: the root's own link sits outside what a library writer can replace.
 root under it to `realpath(_RECORDINGS_ROOT)/<rest>` and require that to be link-free); at minimum stop advising an
 absolute template in the error and the README.
 
-#### A 401 answer to the settings read loses the too-deep guard, and the truncated dvr_settings is written back
-
-**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; bug (a gap in the 2026-11-30
-parse-bound fix); glue-testable.** `Request()`'s 401 retry calls itself again without passing `droppedTooDeepOut`. When
-`GET /api/core/settings/` is answered 401, re-authenticates and the retried answer nests deeper than the parse bound,
-the inner call logs its warning but the flag never reaches `GetReusableAnswer()`, so the memoized answer says nothing
-was dropped and the padding push (`SetDvrOffsetMinutesLocked()`) PATCHes the cut-down value back. Dispatcharr's settings
-PATCH replaces the whole value, so the dropped part of `dvr_settings` is lost on the server. Reproduced in a scratch
-glue scenario: 100 levels deep with no 401 refused the write; the same with one 401 sent one PATCH and the stored row
-was cut at the bound. Needs a hostile or broken server or proxy (0.34.1 does not produce such an answer). Fix: pass
-`droppedTooDeepOut` through the recursive call.
-
-#### A refused key on the keep-alive or probe HEAD counts as a recovery attempt, and a resume can end the recording's stream
-
-**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; bug (a side effect of the 2026-11-29
-failed-key limit fix); the cooldown is unit-testable, the end to end is glue.** `RefusedApiKeyCooldown::NoteRefused()`
-stamps `m_lastRecoveryAt` ("the refusal's own recovery attempt counts as the first"), but `ProbeSegmentByteSize()` and
-`MaybeSendInProgressHlsKeepAlive()` call `NoteApiKeyRefused()` with no recovery of their own. A paused viewer of an
-in-progress recording sends the keep-alive HEAD more often than the playlist fetch, so after the account's key is
-regenerated the HEAD can be the first refusal: the key is withheld, the first lookup is deferred 5 s, every request in
-between goes out keyless and gets 0.34.1's 403, which is classed permanent, and a resume inside about 2 s reaches 5
-failures over 3 s and ends the stream with "This recording can't be read from Dispatcharr any more" although the new key
-was there to read. Reproduced in a scratch glue scenario (ended at 3,007 ms, 0 key lookups; without the poll first, 213
-good reads and the new key). `tests/test_api_key_refusal.cpp`, "The refusal's own recovery attempt was the first
-lookup", pins the wrong assumption for these callers. Fix: let the no-recovery callers start the cooldown without
-stamping the recovery time, or have them call `RecoverFromRefusedApiKey()`. Possibly simpler for this entry and the
-next: 0.34.1's recording endpoints also accept the bearer token (`RECORDING_PLAYBACK_AUTHENTICATORS`), so a withheld key
-could be replaced by it rather than by nothing (from the source, not live-checked).
-
 #### A reactivated account whose key is unchanged stays withheld for the whole 60 s cooldown
 
 **Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; docs or incomplete fix (the 2026-11-29
@@ -295,22 +266,8 @@ retries only a key other than the held one, so when the same key is accepted aga
 lookup returns it unchanged and opens fail with "Dispatcharr refused access to this recording" until 60 s after the
 refusal. Reproduced in a scratch glue scenario (key accepted again 2 s after the refusal, recording opened 60.1 s after
 it, 12 lookups). Fix: correct the wording to "regenerated", or allow one paced retry with the unchanged key after a
-successful lookup.
-
-#### A failed first fetch of the recurring rules is answered to Kodi as no recurring rules
-
-**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; bug (wrong answer to Kodi); the
-decision is unit-testable once extracted, the end to end is glue.** `EnsureTimerRulesLoaded()` commits the series rules
-and their timestamp even when the recurring-rules GET failed, and `GetTimersAmount()`/`GetTimers()` gate only on
-`m_recordingsEverLoaded` and `m_seriesRulesEverLoaded`. That narrowing was deliberate (2026-09-27: a view-only account
-always gets a 403 on recurring rules), but on an account that can read them a transient failure (5xx, 429, a timeout) on
-the instance's first load leaves `m_cachedRecurringRules` empty, and Kodi lists no recurring rule, so none can be
-edited, disabled or deleted from Kodi, until its next timer update: the recording refresh cycle (5 min by default) or a
-realtime event. Only the first load: once loaded, a failed fetch keeps the old cache. Reproduced in a scratch glue
-scenario with a fake answering the recurring-rules list 503 (3 timers listed, rule missing; listed after recovery). Fix:
-tell a permanent refusal (403, or `m_dvrManageAllowed` false: today's behaviour) from a transient failure, and for the
-latter while the recurring rules have never loaded leave the timestamp unstamped and schedule a short delayed
-`InvalidateAndTriggerTimerUpdate()`, or answer `PVR_ERROR_SERVER_ERROR` until one load succeeds.
+successful lookup. Another way: 0.34.1's recording endpoints also accept the bearer token
+(`RECORDING_PLAYBACK_AUTHENTICATORS`; from the source, not live-checked), so it could be sent while a key is withheld.
 
 #### A realtime WebSocket message is still parsed with no value or depth bound
 
@@ -1074,7 +1031,8 @@ server's saved proxy settings hold.
 in Server-side mode; every Local and Server-side play also survived a 12 s pause and a 10 s seek back, with no `Packet
 corrupt` line. Picture was moving about 2.5 to 3.3 s after the open in Off mode, 1.7 to 2.9 s in Local and 2.3 to 4.4 s
 in Server-side. A recording in progress and finished recordings played, paused and sought on both. Still due: the
-timings with the stream analysis switch on and off, the twenty cold starts, and the two constants.
+timings with the stream analysis switch on and off and the twenty cold starts. The plugin's comment and
+its `_DEFAULT_NEW_CLIENT_BEHIND_SECONDS` fallback moved to 6 on 2026-12-22 (`timeshift_buffer` 0.8.22).
 
 #### Dispatcharr 0.35.0 drops the guide's `xmltv_ns` episode number for season 0 or episode 0
 

@@ -542,7 +542,7 @@ bool DispatcharrClient::Request(const std::string& method, const std::string& pa
     std::string refreshError;
     if (EnsureAuthenticated(refreshError, timeoutMsOverride))
       return Request(method, path, body, responseOut, error, withAuth, retryOnAuthFailure - 1, httpStatusOut,
-                     timeoutMsOverride, errorBodyOut);
+                     timeoutMsOverride, errorBodyOut, droppedTooDeepOut);
     // The request was never retried, so nothing is known about its answer: -1, not the first attempt's 401, which a
     // caller could read as the server refusing the resource for good when the re-login only hit an outage or a
     // backoff (docs/CLOSED_ITEMS.md, "A 401 whose re-authentication fails is reported to the caller as a 401").
@@ -1954,7 +1954,10 @@ bool DispatcharrClient::RecoverFromRefusedApiKey(const std::string& sentKey, con
               "this address",
               static_cast<long long>(dispatcharr::kRefusedApiKeyCooldown.count()));
   std::lock_guard<std::mutex> lock(m_apiKeyMutex);
-  m_refusedApiKey.NoteRefused(sentKey, std::chrono::steady_clock::now());
+  const auto now = std::chrono::steady_clock::now();
+  m_refusedApiKey.NoteRefused(sentKey, now);
+  if (!recovered)
+    m_refusedApiKey.NoteLookupFailed(heldKey, now);
   return false;
 }
 
@@ -1969,13 +1972,31 @@ bool DispatcharrClient::RecoverWithheldApiKey(const std::string& sentKey, const 
   }
   std::string recoveredKey, error;
   const bool recovered = ObtainApiKey(recoveredKey, error);
+  {
+    std::lock_guard<std::mutex> lock(m_apiKeyMutex);
+    if (recovered)
+      m_refusedApiKey.NoteLookupAnswered(heldKey);
+    else
+      m_refusedApiKey.NoteLookupFailed(heldKey, std::chrono::steady_clock::now());
+  }
   return dispatcharr::ShouldRetryWithRecoveredApiKey(recovered, heldKey, recoveredKey);
+}
+
+bool DispatcharrClient::IsRefusalAwaitingApiKey(const std::string& heldKey, long httpCode) const
+{
+  if (httpCode != 401 && httpCode != 403)
+    return false;
+  std::lock_guard<std::mutex> lock(m_apiKeyMutex);
+  // Another thread may have found the new key while this request was being refused for want of one.
+  if (!m_config.apiKey.empty() && m_config.apiKey != heldKey)
+    return true;
+  return m_refusedApiKey.IsLookupUnanswered(heldKey, std::chrono::steady_clock::now());
 }
 
 void DispatcharrClient::NoteApiKeyRefused(const std::string& sentKey) const
 {
   std::lock_guard<std::mutex> lock(m_apiKeyMutex);
-  m_refusedApiKey.NoteRefused(sentKey, std::chrono::steady_clock::now());
+  m_refusedApiKey.NoteRefusedWithoutRecovery(sentKey, std::chrono::steady_clock::now());
 }
 
 bool DispatcharrClient::DeleteRecording(int recordingId, std::string& error)
@@ -3968,6 +3989,8 @@ int DispatcharrClient::ReadInProgressRecordingStreamImpl(InProgressRecordingStre
         }
         outcome = ClassifyInProgressSegmentResponse(res == CURLE_OK, httpCode, /*apiKeyAlreadyRefreshed=*/true);
       }
+      if (outcome == InProgressSegmentOutcome::kFailPermanently && IsRefusalAwaitingApiKey(heldKey, httpCode))
+        outcome = InProgressSegmentOutcome::kRetryTransient;
 
       if (outcome == InProgressSegmentOutcome::kRetryTransient)
       {
@@ -4429,6 +4452,8 @@ int DispatcharrClient::ReadRecordingStreamImpl(RecordingStreamState& st, uint8_t
       outcome = ClassifyRecordingReadResponse(res == CURLE_OK, httpCode, /*apiKeyAlreadyRefreshed=*/true, st.position,
                                               st.length, serverReportedTotal);
     }
+    if (outcome == RecordingReadOutcome::kFailPermanently && IsRefusalAwaitingApiKey(heldKey, httpCode))
+      outcome = RecordingReadOutcome::kRetryTransient;
 
     switch (outcome)
     {
