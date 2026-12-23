@@ -54,6 +54,7 @@ _spec.loader.exec_module(timeshift_buffer_plugin)
 _REAL_CAS = timeshift_buffer_plugin._cas_buffer_state
 _REAL_CAD = timeshift_buffer_plugin._compare_and_delete_buffer_state
 _REAL_START_STOP_SWEEP = timeshift_buffer_plugin._start_stop_sweep
+_REAL_REMOVE_IN_BACKGROUND = timeshift_buffer_plugin._remove_in_background
 
 
 class _FakeLogger:
@@ -122,6 +123,19 @@ def stop_sweeps(monkeypatch):
     started = []
     monkeypatch.setattr(timeshift_buffer_plugin, "_start_stop_sweep", lambda *a: started.append(a))
     return started
+
+
+@pytest.fixture(autouse=True)
+def background_removals(monkeypatch):
+    """The removals an action left to a background thread, by path; done at once, so a test can look at the result."""
+    handed_over = []
+
+    def remove(paths, logger):
+        handed_over.extend(paths)
+        timeshift_buffer_plugin._remove_trees(paths, logger)
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_remove_in_background", remove)
+    return handed_over
 
 
 @pytest.fixture(autouse=True)
@@ -9734,12 +9748,127 @@ def test_a_start_during_a_dead_buffers_removal_reattaches_instead_of_starting_a_
     assert channel_dir.is_dir()
 
 
+def _running_buffer(tmp_path, monkeypatch, state_redis):
+    channel_dir = tmp_path / _UUID
+    channel_dir.mkdir()
+    (channel_dir / "seg_00001.ts").write_bytes(b"old")
+    state = {"channel_uuid": _UUID, "pid": 999, "started_at": 1.0, "storage_path": str(tmp_path), "viewers": ["v1"]}
+    _seed(state_redis, state)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_stop_ffmpeg", lambda state, logger: None)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_is_process_alive", lambda pid, *_a: pid == _FakeProc.pid)
+    return channel_dir
+
+
+def test_the_last_viewers_stop_answers_before_the_files_are_deleted(tmp_path, monkeypatch, state_redis, start_locks):
+    """Kodi waits for the answer before it opens the next channel, and a full buffer took seconds to delete. Once it has
+    it, the channel can start again: its name and its state are free."""
+    channel_dir = _running_buffer(tmp_path, monkeypatch, state_redis)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_remove_in_background", _REAL_REMOVE_IN_BACKGROUND)
+    real_rmtree = shutil.rmtree
+    let_it_finish, finished = threading.Event(), threading.Event()
+
+    def slow_rmtree(path, *a, **k):
+        assert let_it_finish.wait(10)
+        real_rmtree(path, *a, **k)
+        finished.set()
+
+    monkeypatch.setattr(timeshift_buffer_plugin.shutil, "rmtree", slow_rmtree)
+
+    result, _logger = _run(monkeypatch, "stop_buffer", {"channel_uuid": _UUID, "viewer_id": "v1"}, {}, tmp_path)
+
+    assert result["status"] == "ok"
+    assert not channel_dir.exists() and timeshift_buffer_plugin._get_buffer_state(_UUID) is None
+    (tombstone,) = tmp_path.iterdir()
+    assert timeshift_buffer_plugin._is_tombstone_name(tombstone.name) and (tombstone / "seg_00001.ts").exists()
+    # a daemon, or a worker told to exit would wait for it
+    assert [t.daemon for t in threading.enumerate() if t.name == "timeshift_buffer_removal"] == [True]
+
+    let_it_finish.set()
+    assert finished.wait(10)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("raises", [False, True], ids=["answers", "raises"])
+@pytest.mark.parametrize(
+    "action", ["start_buffer", "stop_buffer", "heartbeat", "get_live_manifest", "list_buffers", "stop_all"]
+)
+def test_every_action_but_the_scrub_leaves_its_removals_to_the_background(
+    tmp_path, monkeypatch, background_removals, action, raises
+):
+    channel_dir = tmp_path / _UUID
+    channel_dir.mkdir()
+
+    def act(self, *_args):
+        timeshift_buffer_plugin._move_aside_and_remove(channel_dir, _FakeLogger())
+        if raises:
+            raise RuntimeError("boom")
+        return {"status": "ok"}
+
+    monkeypatch.setattr(timeshift_buffer_plugin.Plugin, "_run_action", act)
+
+    with pytest.raises(RuntimeError, match="boom") if raises else contextlib.nullcontext():
+        _run(monkeypatch, action, {}, {}, tmp_path)
+
+    assert len(background_removals) == 1 and list(tmp_path.iterdir()) == []
+
+
+def test_an_action_with_nothing_to_remove_starts_no_thread(tmp_path, monkeypatch, state_redis):
+    monkeypatch.setattr(timeshift_buffer_plugin, "_remove_in_background", lambda *a: pytest.fail("started a thread"))
+    monkeypatch.setattr(timeshift_buffer_plugin, "_list_buffer_keys", lambda: [])
+
+    result, _logger = _run(monkeypatch, "list_buffers", {}, {}, tmp_path)
+
+    assert result["status"] == "ok"
+
+
+def test_a_removal_is_done_at_once_when_no_thread_can_be_started(tmp_path, monkeypatch):
+    def refuse(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(timeshift_buffer_plugin.threading.Thread, "start", refuse)
+    tombstone = tmp_path / _TOMBSTONE
+    tombstone.mkdir()
+
+    _REAL_REMOVE_IN_BACKGROUND([tombstone], _FakeLogger())
+
+    assert not tombstone.exists()
+
+
+def test_the_scrub_action_deletes_before_it_answers_and_reports_a_directory_once(
+    tmp_path, monkeypatch, state_redis, start_locks, background_removals
+):
+    orphan = tmp_path / _UUID
+    orphan.mkdir()
+    os.utime(orphan, (time.time() - 3600, time.time() - 3600))
+
+    result, _logger = _run(monkeypatch, "scrub_orphaned_buffers", {}, {}, tmp_path)
+
+    assert result["removed"] == [_UUID]
+    assert list(tmp_path.iterdir()) == [] and background_removals == []
+
+
+def test_the_plugins_own_stop_deletes_before_it_returns(
+    tmp_path, monkeypatch, state_redis, start_locks, background_removals
+):
+    """Nobody waits for a disable the way Kodi does for a channel change, and what follows it may be the end of the
+    process."""
+    _running_buffer(tmp_path, monkeypatch, state_redis)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_stop_http_server", lambda logger: None)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_list_buffer_keys", lambda: [f"timeshift_buffer:buffer:{_UUID}"])
+
+    timeshift_buffer_plugin.Plugin().stop(
+        {"logger": _FakeLogger(), "settings": {"storage_path": str(tmp_path)}, "reason": "disable"}
+    )
+
+    assert list(tmp_path.iterdir()) == [] and background_removals == []
+
+
 @pytest.mark.parametrize(
     "case",
     ["dead", "stale_config", "leftover"],
 )
 def test_every_removal_a_start_makes_runs_after_it_releases_its_locks(
-    case, tmp_path, monkeypatch, state_redis, start_locks
+    case, tmp_path, monkeypatch, state_redis, start_locks, background_removals
 ):
     channel_dir = tmp_path / _UUID
     channel_dir.mkdir()
@@ -9769,6 +9898,7 @@ def test_every_removal_a_start_makes_runs_after_it_releases_its_locks(
     assert result["status"] == "ok" and result["already_running"] is False
     assert len(removals) == 1
     name, held = removals[0]
+    assert [path.name for path in background_removals] == [name]  # nor does the start wait for it
     assert timeshift_buffer_plugin._is_tombstone_name(name)
     assert held == set()
     assert not (channel_dir / "seg_00001.ts").exists()

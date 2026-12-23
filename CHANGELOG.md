@@ -24,6 +24,11 @@ addon release.
   and Celery services in separate containers), within about 20 seconds. The buffer's ffmpeg used to run on, holding the
   provider connection and filling the disk, until the plugin was enabled again or the Celery container restarted.
 
+### Changed
+
+- Stopping the last viewer's channel no longer waits until the buffer's files are deleted, so the next channel opens
+  sooner after a long session (on Dispatcharr 0.34 or later). The files are deleted in the background.
+
 ## [0.14.8] - 2026-12-23
 
 For Kodi 22 only, and still built against Kodi 22.0 RC1, so it is a pre-release like `0.14.7`; it also runs on Kodi

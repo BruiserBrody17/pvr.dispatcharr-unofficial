@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**88 open, 552 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**87 open, 553 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -26,7 +26,7 @@ confirmed. The open ones came from:
 - Fifteen from the 2026-12-17 security sweep (five read-only reviews by attack surface against Dispatcharr 0.34.1's
   source, each finding checked against the code): nine with a known fix, three in `tools/` and two on the build and CI
   (the addon's hardening flags, the Windows runner's guard), and one sweep note (`.gitignore`).
-- Fifteen from the 2026-12-17 performance sweep (five read-only reviews by area against Dispatcharr 0.34.1's
+- Fourteen from the 2026-12-17 performance sweep (five read-only reviews by area against Dispatcharr 0.34.1's
   source, each proposal checked against the code), all under Refactoring and optimization; two need a design
   decision first (the guide-fetch skip, the shorter ffmpeg probe).
 - Nine from the 2026-12-18 human-facing documentation sweep (five read-only reviews by doc area): the restructures
@@ -63,8 +63,8 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Open: Upstream (Dispatcharr) or documentation accuracy | 20 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
-| Open: Refactoring and optimization | 16 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 493 |
+| Open: Refactoring and optimization | 15 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 494 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -1245,21 +1245,6 @@ it. The option changes pugixml's ABI, which is safe because every build, the Cor
 addon's own static FetchContent copy; but nothing in `CMakeLists.txt` hides symbols, so whether another loaded addon's
 non-compact pugixml could interpose on Linux needs checking first, and it needs a live smoke test on at least one device
 per platform family.
-
-#### The last viewer's Stop waits for the whole timeshift buffer directory to be deleted
-
-**Opened 2026-12-17, from the 2026-12-17 performance sweep; MEDIUM payoff, LOW-MEDIUM risk; unit-testable teardown
-order; the latency is live-only.** `_teardown_buffer()` stops ffmpeg, then `_remove_channel_files()` renames the
-directory aside (`_move_aside_and_remove()`, 0.5 ms) and removes the tombstone inline (or in `_deferred_removals()`,
-still inside the action) before `stop_buffer` answers, and the addon waits for that answer before Kodi opens the next
-channel. Measured: about 0.25 ms per file, so 0.9 s after two hours at defaults and about 3.6 s at the segment cap,
-against the addon's 5 s stop bound. Proposal: after the rename, hand the tombstone to one module-level daemon worker
-with a queue; `stop_buffer` then answers once ffmpeg is stopped and the state deleted, which is all the next start
-needs. A worker that dies mid-removal is already covered by `_scrub_tombstones()`; keep the in-place fallback (rename
-failed) synchronous. A real gain on 0.34 (prefork worker, real threads); neither better nor worse on gevent (0.33 and
-earlier). Tests: a slowed removal with teardown returning before it and the name free at once, a drain helper for the
-tests that assert the directory is gone, and a queued tombstone left behind taken by `_scrub_tombstones()`. Plugin
-version bump.
 
 #### The release gate searches for blocklist terms one regular expression at a time
 

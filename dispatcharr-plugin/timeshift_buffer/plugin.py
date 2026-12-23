@@ -3935,14 +3935,31 @@ def _remove_tree(path: Path, logger) -> bool:
 _pending_removals = threading.local()
 
 
+def _remove_trees(paths: list, logger) -> None:
+    for path in paths:
+        _remove_tree(path, logger)
+
+
+def _remove_in_background(paths: list, logger) -> None:
+    """_remove_trees() on a thread of its own, for an action somebody waits for. One that dies with its process (Celery
+    can retire an idle worker) leaves a tombstone, which the orphan scrub takes once it has been idle for five minutes:
+    in another worker whose reaper runs, or else after the next plugin action."""
+    try:
+        threading.Thread(
+            target=_remove_trees, args=(paths, logger), name="timeshift_buffer_removal", daemon=True
+        ).start()
+    except RuntimeError:  # no thread to be had
+        _remove_trees(paths, logger)
+
+
 @contextlib.contextmanager
-def _deferred_removals(logger):
+def _deferred_removals(logger, in_background=False):
     """While active on this thread, _move_aside_and_remove() only renames, and the tombstones are removed on exit.
     Entered outside the start lock (`with _deferred_removals(logger), _start_lock(...)`), so the removals run after the
     release: the lock's _START_BUFFER_LOCK_TTL is never renewed, and a removal under it (network storage, a buffer at
     _MAX_BUFFER_MINUTES) could outlast it, letting a second start_buffer for the channel take the lock and run beside
     the first -- two ffmpegs in one directory, or its state deleted by the first (2026-10-23 sweep). A nested use leaves
-    the removals to the outermost."""
+    the removals to the outermost, whose `in_background` decides whether the caller waits for them."""
     if getattr(_pending_removals, "paths", None) is not None:
         yield
         return
@@ -3952,8 +3969,10 @@ def _deferred_removals(logger):
         yield
     finally:
         _pending_removals.paths = None
-        for path in paths:
-            _remove_tree(path, logger)
+        if paths and in_background:
+            _remove_in_background(paths, logger)
+        else:
+            _remove_trees(paths, logger)
 
 
 #: A buffer directory moved aside for removal is named `.<channel uuid>.removing-<8 hex digits>`.
@@ -6072,6 +6091,15 @@ class Plugin:
         _ensure_http_server_running(storage_path, _setting(settings_dict, "http_port"), logger)
         _ensure_reaper_running(settings_dict, logger)
 
+        # Kodi waits for a stop before it opens the next channel, and for a start, and a large buffer takes seconds to
+        # delete (0.25 ms a file). With the directory renamed, the state gone and ffmpeg stopped, nothing depends on it.
+        # Not the scrub: it reports what it removed, and would find its own renamed directories as leftovers.
+        if action != "scrub_orphaned_buffers":
+            with _deferred_removals(logger, in_background=True):
+                return self._run_action(action, params, settings_dict, logger)
+        return self._run_action(action, params, settings_dict, logger)
+
+    def _run_action(self, action, params, settings_dict, logger):
         if action == "start_buffer":
             return self._start_buffer(params, settings_dict, logger)
         if action == "stop_buffer":
