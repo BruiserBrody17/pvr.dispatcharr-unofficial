@@ -167,7 +167,6 @@ docs/OPEN_ITEMS.md|function|remove_child
 docs/OPEN_ITEMS.md|function|resolve_safe_local_data_path
 docs/OPEN_ITEMS.md|function|scan_member
 docs/OPEN_ITEMS.md|setting|advanced_stream_analysis
-docs/OPEN_ITEMS.md|setting|dvr_settings
 docs/OPEN_ITEMS.md|setting|new_client_behind_seconds
 docs/OPEN_ITEMS.md|setting|prepare_first_join_chunk
 docs/PVR_HTS_COMPARISON.md|function|SendSubscribe

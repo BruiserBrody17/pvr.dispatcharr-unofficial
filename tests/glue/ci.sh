@@ -116,6 +116,12 @@ run "completed recording"        TMO=30 T=120 -- rec
 run "recording, Range dropped"   TMO=30 T=120 -- rec_range_dropped
 run "recording with no file"     TMO=30 T=120 -- rec_open_missing
 run "recording, key refused"    TMO=30 T=120 -- rec_refused_key
+run "in-progress, new key while paused" TMO=30 T=60 -- ip_paused_new_key
+run "in-progress, new key while paused, first lookup fails" TMO=30 T=60 EXPECT_STATS="fault apikeys>=1" -- ip_paused_new_key lookup_fails
+run "recording, new key, first lookup fails" TMO=30 T=60 EXPECT_STATS="fault apikeys>=1" -- rec_new_key_lookup_fails
+run "recording, key and login refused" TMO=30 T=90 -- rec_dead_account 5
+run "in-progress, key and login refused" TMO=30 T=90 -- rec_dead_account 7
+run "in-progress, closed with key and login refused" TMO=30 T=90 -- rec_dead_account 7 close
 run "recording, key limit hit"  TMO=30 T=120 -- rec_key_throttled
 run "in-progress recording"      TMO=30 T=120 -- ip 6000
 run "in-progress (tail wait in one read)" TMO=30 T=120 -- ip_tail_bound
@@ -150,6 +156,7 @@ run "PVR: an exception inside an override" BIN=pvr_harness T=60 -- escaped_excep
 run "PVR: an exception in the constructor" BIN=pvr_harness T=60 -- escaped_exception_ctor
 run "PVR: settings delivered again after construction" BIN=pvr_harness T=60 -- settings_redelivery
 run "PVR: deeply nested settings and user answers" BIN=pvr_harness T=60 CTL="deep_answers=200000" -- deep_answers
+run "PVR: deeply nested settings after a refused token" BIN=pvr_harness T=60 CTL="deep_answers=200000" EXPECT_STATS="fault settings>=1" -- deep_answers 0 refused
 run_long "PVR: Streamer account reported as access denied" BIN=pvr_harness T=240 CTL="user_level=0&streamer=1" -- streamer_account
 run "PVR: padding saved during construction, slow server" BIN=pvr_harness T=60 TMO=5 -- padding_ctor 20000 reachable
 run_long "PVR: padding saved during construction, server not answering" BIN=pvr_harness T=150 TMO=5 -- padding_ctor 120000 hang
@@ -192,6 +199,7 @@ run "PVR faults: failing rule lists are not asked for on every call" BIN=pvr_har
 run "PVR faults: a server that never answers is waited for once" BIN=pvr_harness T=90 TMO=12 FP_EXPECT_MAX="GET /api/channels/recordings/=1;GET /api/channels/series-rules/=0;GET /api/channels/recurring-rules/=0" -- fault_probe 0 lists "f_recs=hang&f_series=hang&f_recurring=hang"
 run "PVR faults: an unanswered rules request holds back the rest" BIN=pvr_harness T=90 TMO=12 FP_EXPECT_MAX="GET /api/channels/series-rules/=1;GET /api/channels/recurring-rules/=0" -- fault_probe 0 lists "f_series=hang&f_recurring=hang"
 run "PVR faults: failing lists get one early retry, not a loop" BIN=pvr_harness T=90 FP_EXPECT_SLEEP_TRIGGERS=2 -- fault_probe 0 lists,sleep9000,relist,sleep13000 "f_recs=s502html"
+run "PVR timers: recurring rules whose first fetch failed come back by themselves" BIN=pvr_harness T=90 CTL="seed_offset_check=1&f_recurring=s502html" FP_CLEAR="f_recurring=off" FP_EXPECT_TIMERS=2,3 FP_EXPECT_SLEEP_TRIGGERS=2 -- fault_probe 0 sleep5000,lift,sleep7000,relist
 run "PVR timers: a skipped series evaluation is asked for again" BIN=pvr_harness T=90 EXPECT_STATS="POST /api/channels/series-rules/evaluate/>=2" FP_EXPECT_MAX="POST /api/channels/series-rules/evaluate/=2" -- fault_probe 0 add,sleep34000 "eval_busy=1"
 run "PVR timers: a programme search never answered" BIN=pvr_harness T=90 TMO=30 FP_EXPECT_MAX_MS=9000 -- fault_probe 0 add "f_search=hang"
 run "PVR timers: a guide-data lookup never answered" BIN=pvr_harness T=90 TMO=30 FP_EXPECT_MAX_MS=9000 -- fault_probe 0 add "f_epgdata=hang"

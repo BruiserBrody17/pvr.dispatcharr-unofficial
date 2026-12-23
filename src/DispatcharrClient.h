@@ -1137,10 +1137,15 @@ private:
   // that was sent, so the next reads stop adding refusals to Dispatcharr's failed-key limit.
   bool RecoverFromRefusedApiKey(const std::string& sentKey, const std::string& heldKey);
   // After a request sent without `heldKey` because it is withheld was refused (IsWithheldKeyRefusal()): looks the
-  // account's key up again, at most every kWithheldApiKeyRecoveryInterval, and answers whether there is now another key
+  // account's key up again, at the pace TakeRecoveryTurn() sets, and answers whether there is now another key
   // to retry with.
   bool RecoverWithheldApiKey(const std::string& sentKey, const std::string& heldKey, long httpCode);
-  // A request that carried `sentKey` and has no recovery of its own (a HEAD) was refused: starts that key's cooldown.
+  // Whether a recording read refused with `httpCode` is to be tried again: a key other than `heldKey` is held by now,
+  // or `heldKey` is withheld and it is not known yet if the account has another
+  // (RefusedApiKeyCooldown::IsLookupUnanswered()).
+  bool IsRefusalAwaitingApiKey(const std::string& heldKey, long httpCode) const;
+  // A request that carried `sentKey` and has no recovery of its own (a HEAD) was refused: starts that key's cooldown,
+  // and leaves the key lookup to the next request turned away without it (RecoverWithheldApiKey()).
   void NoteApiKeyRefused(const std::string& sentKey) const;
   // Serializes ObtainApiKey() end to end (unlike m_apiKeyMutex, which only
   // guards the string itself and is never held across network I/O): the

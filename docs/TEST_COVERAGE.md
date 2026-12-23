@@ -144,7 +144,7 @@ closing it.
 `ApiKeyRefusal` (added 2026-11-30, `src/ApiKeyRefusal.h`, `tests/test_api_key_refusal.cpp`) keeps a refused API key off
 the wire for the 60 s window of Dispatcharr's failed-key limit, ten refusals a minute per client address, after which
 every key-carrying request from it answers 429 (`CLOSED_ITEMS.md`, "A 429 from Dispatcharr's failed-API-key limit ends a
-recording read, and a refused key can trip the limit"). Six cases: the key withheld for exactly the window and sent at
+recording read, and a refused key can trip the limit"). Nine cases: the key withheld for exactly the window and sent at
 its end; any other key (recovered, or the user's) sent at once, with only the latest refusal kept; a keyless request's
 refusal not restarting the window, and a clock that went back ending it; `ShouldRetryWithRecoveredApiKey()` retrying
 only with a key other than the one the request was made for; the account's key looked up at most every 5 s while a key
@@ -159,6 +159,14 @@ account's new key picked up within seconds, which the branch's first version mis
 From the 2026-12-18 test-effectiveness sweep: the next refusal after a keyless one still withholds the key
 (`tests/test_api_key_refusal.cpp`, a check between the two existing ones): with the empty-key guard in `NoteRefused()`
 removed it fails. Checked by mutation.
+
+2026-12-22 (`CLOSED_ITEMS.md`, "A refused key on the keep-alive or probe HEAD counts as a recovery attempt, ..."): a refusal
+noted by a request with no recovery of its own (`NoteRefusedWithoutRecovery()`) allows a lookup at once, and further
+refusals from the same burst leave the 5 s pace alone. The wiring is the glue scenario `ip_paused_new_key` (in CI). A
+lookup that got no answer is repeated after 1 s instead of 5 (`NoteLookupFailed()`), and `IsLookupUnanswered()` says
+whether a refused read should wait for one: from the first refusal until an answer, for at most 3 s after the first failed
+lookup (`rec_dead_account`: no lookup can ever answer), never for another key or after the cooldown. Wired in `ip_paused_new_key lookup_fails` and `rec_new_key_lookup_fails`, where one failed read is a lost
+stream, as it is in Kodi.
 
 ### `AuthBackoff`
 
@@ -1898,7 +1906,9 @@ reported as complete, a deep answer's result copied and dumped on a 1 MiB stack 
 (exactly the bound passes, one more fails, a left-out subtree does not count), and agreement with `json::parse()` on
 ordinary, duplicate-key and malformed documents, a failed parse leaving the output untouched. The glue scenario
 `deep_answers` (in CI) is the wiring: it crashes the old code under AddressSanitizer, and with the fix the constructor's
-syncs read the deep answers and the padding push refuses to write back a settings answer with a part left out.
+syncs read the deep answers and the padding push refuses to write back a settings answer with a part left out. Since
+2026-12-22 a second run (`deep_answers 0 refused`) has the push's settings read answered 401 first: the retry's answer must
+be refused too.
 
 
 ### `SegmentAppendOffsets`
@@ -3951,7 +3961,7 @@ switched after the buffer started), waits until a switch is the settle time old,
 same id, no id, a buffer stopping or one mid-restart, and thaws a buffer held for a switch that went back or whose
 proxy channel went away; `_upstream_stream()` reads `stream_id` and `stream_switch_time` from
 `live:channel:<uuid>:metadata` (bytes or str, an unreadable time as None, a Redis error as nothing);
-`_switch_settle_seconds()` is the proxy's offset (5 s outside Dispatcharr) plus the margin; `continue_playlist` adds
+`_switch_settle_seconds()` is the proxy's offset (6 s outside Dispatcharr) plus the margin; `continue_playlist` adds
 `append_list+discont_start` and nothing else; `_dead_only_for_a_restart()` holds a dead ffmpeg as not ended while the
 same instance is marked or once the adopted state names it; `_stream_limit_blocks_reconnect()` is true for a limit
 that counts every connection and false with no limit, an unknown account or same-channel connections ignored;

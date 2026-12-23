@@ -2572,6 +2572,217 @@ static void rec_refused_key(DispatcharrClient& cl)
   }
 }
 
+// A completed recording being played while the account's key is regenerated, with the first key lookup answered 503:
+// the read must wait for the next lookup, since Kodi ends the recording at the first read that fails.
+static void rec_new_key_lookup_fails(DispatcharrClient& cl)
+{
+  std::string err;
+  if (!cl.OpenRecordingStream(5, err))
+  {
+    FAIL("rec open: %s", err.c_str());
+    return;
+  }
+  std::vector<uint8_t> buf(65536);
+  if (cl.ReadRecordingStream(buf.data(), (unsigned)buf.size()) <= 0)
+    FAIL("the first read failed with the key still accepted");
+  ctl("require_key=K2&api_keys_answer=K2");
+  ctl("f_apikeys=refuse503&f_apikeys_n=1");
+  const long t0 = ms();
+  const int n = cl.ReadRecordingStream(buf.data(), (unsigned)buf.size());
+  INFO("read across the key change: %d after %ld ms, %d refused key(s), %d key lookup(s)", n, ms() - t0,
+       fake_count("refused key"), fake_count("GET /api/accounts/api-keys/"));
+  if (n <= 0)
+    FAIL("the read failed (%d) although the next lookup had the new key", n);
+  else if (ms() - t0 > 2500)
+    FAIL("the new key was picked up only after %ld ms", ms() - t0);
+  if (fake_count("refused key") > 1)
+    FAIL("the refused key was sent %d times", fake_count("refused key"));
+  cl.CloseRecordingStream();
+}
+
+// The key refused with the login refused too (a deleted account, or its password and key changed together), so no
+// lookup can ever answer: the first read may wait for one, but only briefly, the later ones must fail at once, and the
+// stream must end with its message. Waiting as for an outage held every read, and so Stop, 22 s. With `closeDuringRead`
+// an in-progress stream is closed 300 ms into the waiting read instead, as Stop does. Not for a finished recording:
+// Kodi never overlaps its Read and Close, and that stream has no lock between the two.
+static void rec_dead_account(DispatcharrClient& cl, int recId, bool closeDuringRead)
+{
+  // A finished recording is one ranged GET per read; an in-progress one needs a segment the cache does not hold.
+  ctl("ip_seg_ms=2000&ip_reset=600");
+  ctl("ip_freeze=1");
+  const bool ip = recId == 7;
+  std::string err;
+  if (!(ip ? cl.OpenInProgressRecordingStream(7, time(nullptr) - 600, err) : cl.OpenRecordingStream(recId, err)))
+  {
+    FAIL("open: %s", err.c_str());
+    return;
+  }
+  std::vector<uint8_t> buf(16384);
+  auto read = [&]
+  {
+    return ip ? cl.ReadInProgressRecordingStream(buf.data(), (unsigned)buf.size())
+              : cl.ReadRecordingStream(buf.data(), (unsigned)buf.size());
+  };
+  auto close = [&] { ip ? cl.CloseInProgressRecordingStream() : cl.CloseRecordingStream(); };
+  if (read() <= 0)
+    FAIL("the first read failed with the key still accepted");
+  ctl("require_key=K2&api_key_limit=1&refuse_token=A&refresh_status=401&login_status=401");
+  if (ip)
+    cl.SeekInProgressRecordingStream(cl.GetInProgressRecordingStreamLength() / 2, SEEK_SET);
+  else
+    cl.SeekRecordingStream(cl.GetRecordingStreamLength() / 2, SEEK_SET);
+  if (closeDuringRead)
+  {
+    long closeMs = -1;
+    std::thread closer(
+        [&]
+        {
+          sleep_ms(300);
+          const long c0 = ms();
+          close();
+          closeMs = ms() - c0;
+        });
+    const long r0 = ms();
+    const int n = read();
+    const long readMs = ms() - r0;
+    closer.join();
+    INFO("recording %d: close took %ld ms during a read of %ld ms (%d)", recId, closeMs, readMs, n);
+    if (readMs < 300)
+      FAIL("the scenario's premise: the read had ended (%ld ms) before the Close", readMs);
+    if (closeMs > 4500)
+      FAIL("a Close was held up %ld ms", closeMs);
+    return;
+  }
+  const long notifiesBefore = g_notifyCount;
+  const long t0 = ms();
+  long first = -1, slowestLater = 0;
+  int last = -1;
+  while (ms() - t0 < 12000 && last != 0)
+  {
+    const long r0 = ms();
+    last = read();
+    const long took = ms() - r0;
+    if (first < 0)
+      first = took;
+    else
+      slowestLater = std::max(slowestLater, took);
+    if (last > 0)
+    {
+      FAIL("a read returned %d bytes with the account refused", last);
+      break;
+    }
+    if (last < 0)
+      sleep_ms(100);
+  }
+  INFO("recording %d: first read %ld ms, slowest later read %ld ms, ended=%d after %ld ms, %d refused key(s)", recId,
+       first, slowestLater, last == 0, ms() - t0, fake_count("refused key"));
+  if (first > 4500 || slowestLater > 1000)
+    FAIL("a read was held up (first %ld ms, later %ld ms)", first, slowestLater);
+  if (last != 0 || g_notifyCount == notifiesBefore)
+    FAIL("the stream did not end with its message (last read %d)", last);
+  close();
+}
+
+// An in-progress recording paused while the account's key is regenerated, where the keep-alive HEAD is the first
+// request to be refused. That HEAD has no key recovery of its own, but its refusal was recorded as if one had just run,
+// so the first lookup was held back 5 s; every request in between went out without a key and got 403, and a resume
+// within that time ended the stream (docs/CLOSED_ITEMS.md, "A refused key on the
+// keep-alive or probe HEAD counts as a recovery attempt").
+// With `lookupFails` the first key lookup is answered 503 as well: the read must wait for the next one.
+static void ip_paused_new_key(DispatcharrClient& cl, bool lookupFails)
+{
+  // Ten minutes of backlog, so the playlist is fetched every 5 s and the keep-alive (10 s after the last segment read)
+  // falls due between two fetches; no new segments (a stalled source), whose size probes would put it off.
+  ctl("ip_seg_ms=2000&ip_reset=600");
+  ctl("ip_freeze=1");
+  std::string err;
+  if (!cl.OpenInProgressRecordingStream(7, time(nullptr) - 600, err))
+  {
+    FAIL("open: %s", err.c_str());
+    return;
+  }
+  std::vector<uint8_t> buf(16384);
+  auto poll = [&]
+  {
+    cl.GetInProgressRecordingStreamLength();
+    sleep_ms(50);
+  };
+  // Read on a little later than the open, so the two schedules are not in step: a fetch comes about 8 s after this
+  // read.
+  for (const long opened = ms(); ms() - opened < 2000;)
+    poll();
+  for (int64_t got = 0; got < 65536;)
+  {
+    const int n = cl.ReadInProgressRecordingStream(buf.data(), (unsigned)buf.size());
+    if (n <= 0)
+    {
+      FAIL("a read before the key change answered %d", n);
+      break;
+    }
+    got += n;
+  }
+  const long lastRead = ms();
+  // The key changes right after a playlist fetch that leaves the keep-alive due before the next one.
+  long fetches = ip_manifest_requests();
+  bool rotated = false;
+  while (!rotated && ms() - lastRead < 9500)
+  {
+    poll();
+    const long now = ip_manifest_requests();
+    if (now != fetches && ms() - lastRead > 5500)
+    {
+      sleep_ms(200); // the lookup's playlist fetch, if only the lookup was counted yet
+      ctl("require_key=K2&api_keys_answer=K2");
+      if (lookupFails)
+        ctl("f_apikeys=refuse503&f_apikeys_n=1");
+      rotated = true;
+    }
+    fetches = now;
+  }
+  if (!rotated)
+    FAIL("the scenario's premise: no playlist fetch between 5.5 and 9.5 s after the last read");
+  while (fake_count("refused key") == 0 && ms() - lastRead < 14000)
+    poll();
+  const int refusedHeads = fake_count("401 HEAD /hls/seg");
+  INFO("key changed; first refusal %ld ms after the last read (%d on a HEAD)", ms() - lastRead, refusedHeads);
+  if (refusedHeads == 0)
+    FAIL("the scenario's premise: the first refused request was not the keep-alive HEAD");
+
+  // The viewer resumes at once, on a segment the cache does not hold. Kodi ends a recording at the first read that
+  // fails (seen live, Kodi 22.0 RC2), so one -1 here is a lost stream, however soon the next read would have succeeded.
+  const long notifiesBefore = g_notifyCount;
+  const int64_t pos = cl.SeekInProgressRecordingStream(cl.GetInProgressRecordingStreamLength() / 2, SEEK_SET);
+  const long resumed = ms();
+  long firstData = -1;
+  int last = -1;
+  while (ms() - resumed < 6000 && firstData < 0)
+  {
+    last = cl.ReadInProgressRecordingStream(buf.data(), (unsigned)buf.size());
+    if (last > 0)
+      firstData = ms() - resumed;
+    else
+      break;
+  }
+  INFO("after the resume: first data in %ld ms, last read %d, %d key lookup(s)", firstData, last,
+       fake_count("GET /api/accounts/api-keys/"));
+  if (firstData < 0)
+    FAIL("the resumed stream delivered nothing (last read %d)", last);
+  else
+  {
+    for (int i = 0; i < last; i++)
+      if (buf[i] != ip_byte(pos + i))
+      {
+        FAIL("byte mismatch at %lld after the resume", (long long)(pos + i));
+        break;
+      }
+    if (firstData > (lookupFails ? 2500 : 1500))
+      FAIL("the account's new key was picked up only after %ld ms", firstData);
+  }
+  if (g_notifyCount != notifiesBefore)
+    FAIL("a notification was shown (%s)", g_lastNotify.c_str());
+  cl.CloseInProgressRecordingStream();
+}
+
 // Dispatcharr's failed-key limit, tripped by another client at the same address, answers 429 to every request that
 // carries a key, a valid one included, and lifts within a minute: a read must ride it out, not end the recording.
 static void rec_key_throttled(DispatcharrClient& cl)
@@ -2873,6 +3084,12 @@ int main(int argc, char** argv)
       rec_open_missing(*cl);
     else if (what == "rec_refused_key")
       rec_refused_key(*cl);
+    else if (what == "ip_paused_new_key")
+      ip_paused_new_key(*cl, arg && std::string(arg) == "lookup_fails");
+    else if (what == "rec_dead_account")
+      rec_dead_account(*cl, arg ? atoi(arg) : 5, argc > 4 && std::string(argv[4]) == "close");
+    else if (what == "rec_new_key_lookup_fails")
+      rec_new_key_lookup_fails(*cl);
     else if (what == "rec_key_throttled")
       rec_key_throttled(*cl);
     else if (what == "rec_range_dropped")

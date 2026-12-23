@@ -1426,7 +1426,8 @@ class H(BaseHTTPRequestHandler):
                 return self.J(429, {"detail": "Too many API key attempts. Try again later."})
             if CTL["require_key"] and rest and self.headers.get("X-API-Key") is None:
                 # As 0.34.1's file and hls views answer a request with no credentials (AllowAny, then
-                # _playable_recording()): 403, not the 401 a bad key gets.
+                # _playable_recording()): 403, not the 401 a bad key gets. keyless_delay_ms holds that answer back.
+                time.sleep(ctl_int("keyless_delay_ms", 0) / 1000.0)
                 with lock:
                     counts["403 " + key] += 1
                 return self.J(403, {"error": "Forbidden"})

@@ -3982,7 +3982,7 @@ decides:
 1. **Record.** The first sighting is stored in the buffer's state (`upstream_stream_id`), unless the switch came after
    the buffer started (ffmpeg may then have probed the stream before it), which is followed like any other.
 2. **Hold, then settle.** A new id is followed only once the switch is `new_client_behind_seconds` (Dispatcharr's
-   Stream Settings, 5 s by default, read from its config) plus 3 s old. The proxy starts a new client that far behind
+   Stream Settings, 6 s by default from 0.35.0 and 5 s before, read from its config) plus 3 s old. The proxy starts a new client that far behind
    live, so a restart sooner reads the old stream's last seconds first, probes the old format again and is mislabelled
    as before, with no second restart to come (checked live: on an abrupt drop, a restart about 1 s after the switch
    left Kodi on its H.264 decoder with a frozen picture; and once, on a manual switch, a restart 1 to 2 s after it

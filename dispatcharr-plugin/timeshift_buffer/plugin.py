@@ -3031,12 +3031,13 @@ def _restart_ffmpeg_locked(
 # manual (ChannelService.change_stream_url()), and not on a reconnect to the same stream. Read in apps/proxy/live_proxy
 # at v0.30.0, v0.32.0 and v0.33.0 (redis_keys.py, constants.py).
 _UPSTREAM_METADATA_KEY = "live:channel:{}:metadata"
-# Dispatcharr starts a new client this far behind live (Stream Settings' new_client_behind_seconds, 5 by default), so a
-# new ffmpeg reads the old stream's last seconds first, probes the old format again and is mislabelled as before, unless
-# the switch is at least that old. The margin covers the new stream's connect and the proxy's own switch handling: a
-# restart 1 to 2 s after a manual switch once raced it, and the channel stayed on its old stream.
+# Dispatcharr starts a new client this far behind live (Stream Settings' new_client_behind_seconds: 6 by default from
+# 0.35.0, 5 before; the value here stands in only when the setting can't be read), so a new ffmpeg reads the old
+# stream's last seconds first, probes the old format again and is mislabelled as before, unless the switch is at least
+# that old. The margin covers the new stream's connect and the proxy's own switch handling: a restart 1 to 2 s after a
+# manual switch once raced it, and the channel stayed on its old stream.
 _SWITCH_SETTLE_MARGIN_SECONDS = 3.0
-_DEFAULT_NEW_CLIENT_BEHIND_SECONDS = 5.0
+_DEFAULT_NEW_CLIENT_BEHIND_SECONDS = 6.0
 # The first Kodi whose player follows a change of video format in the programme map. Kodi 21's demuxer ignores one in
 # every mode (checked live), so holding the picture for it gains nothing.
 _FIRST_KODI_FOLLOWING_FORMAT_CHANGE = 22
