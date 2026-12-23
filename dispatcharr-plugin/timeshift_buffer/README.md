@@ -105,6 +105,9 @@ purpose. A buffer started by the Kodi addon gets its token in the response inste
 - Don't share one storage path between two Dispatcharr instances that can see each other's processes (the same
   container, or `--pid=host`): each treats a buffer folder its own Redis doesn't know as abandoned and stops the ffmpeg
   that owns it, after five minutes or as soon as the plugin is disabled in either.
+- Buffers that were running when Dispatcharr restarted leave their folders under **Storage path**, several gigabytes each
+  after a long session. The plugin deletes them the next time someone plays a channel in Server-side mode. If you have
+  stopped using that mode, press **Scrub Now** (above) once.
 
 ## Updating the plugin
 

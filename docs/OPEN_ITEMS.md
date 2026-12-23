@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**89 open, 551 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**88 open, 552 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -39,10 +39,10 @@ confirmed. The open ones came from:
   in-progress recording's resume point, the shorter guide refetch and other fixes, lifecycle notes, a Kodi
   limitation and the mutation pass's unfinished part. Its test gaps (on a test-only branch), stale comments and docs,
   and branch drift were fixed the same day; three open entries gained new facts.
-- Eleven from the 2026-12-19 eight-part sweep (eight read-only reviews run one after another: fault injection
+- Ten from the 2026-12-19 eight-part sweep (eight read-only reviews run one after another: fault injection
   through the glue harness, a look ahead at Dispatcharr's `dev` branch, upgrades and saved state, logs against the
   troubleshooting guide, setting text against behaviour, resource buildup over long uptime, test-suite robustness and
-  a fuzz run): two to check live, one fix known (smaller logging fixes), two design decisions, five on Dispatcharr's
+  a fuzz run): two to check live, one fix known (smaller logging fixes), one design decision, five on Dispatcharr's
   next release (0.35.0, out 2026-12-21; the five entries now say what shipped) and a CI fuzz smoke test. Nothing grew
   without bound and the fuzz run found no C++ defect. Its test gaps and its small fixes were fixed the same day, six
   more on 2026-12-22; four open entries gained new facts.
@@ -58,13 +58,13 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Open: Needs a live check | 5 |
 | Open: Fix known, not yet done | 25 |
 | Open: Architectural / concurrency | 3 |
-| Open: Design decision needed | 4 |
+| Open: Design decision needed | 3 |
 | Open: Release, CI and manual testing | 8 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 20 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 16 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 492 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 493 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -581,18 +581,6 @@ one-off timers. A server that really has no channels gives the same answer. Opti
 once (keep the old list, refetch after the one-minute gate, accept the second empty answer), or record that an empty
 answer is trusted. Reproduced: `FP_EXPECT_KEEP=1 BIN=pvr_harness tests/glue/run.sh fault_probe 0 lists
 "f_channels=empty"`.
-
-#### After a Dispatcharr restart, `timeshift_buffer` cleans nothing up until a client runs a plugin action
-
-**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (upgrades and saved state); LOW; orphaned files; plugin.** The
-reaper and the file server start only inside `Plugin.run()` (`_ensure_reaper_running()`), and the orphan scrub runs only
-in the reaper loop; nothing runs at import. Buffers alive at a restart (an image upgrade, or the restart the plugin
-README asks for after an update) leave their folders under `storage_path`, about 9 GB each at the README's figures,
-until a later action, a disable or delete, or the scrub button. A user who stopped using Server-side mode keeps them
-indefinitely. Lead, not reproduced: ffmpeg runs with `start_new_session=True`, so where a restart does not kill the
-whole process tree it could keep writing, and since 0.8.19 only the reaper deletes old segments. A version-0 manifest
-has no load hook to attach a scrub to. Options: a scrub at import guarded so it runs once per process, or a README line
-saying leftovers are cleared at the next Server-side playback or by the scrub button.
 
 ### Release, CI and manual testing
 
