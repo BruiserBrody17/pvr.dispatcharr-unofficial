@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**87 open, 553 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**90 open, 553 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -49,6 +49,8 @@ confirmed. The open ones came from:
 - Two from the 2026-12-22 live checks (the certificate fix and playback on Dispatcharr 0.35.0): artwork addresses saved
   with certificate checking off, and the slow open of a long recording Dispatcharr could not convert. The 0.35.0
   playback results are in the entries on how a live channel starts and on the catch-up proxy pool.
+- Three from the 2026-12-23 `timeshift_buffer` 0.8.23 work: a buffer in an earlier storage path on a modular install, a
+  symbolic link the scrub cannot remove, and Dispatcharr 0.35.0 answering a plugin's delete with a 500.
 
 Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
 in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
@@ -56,11 +58,11 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 5 |
-| Open: Fix known, not yet done | 25 |
+| Open: Fix known, not yet done | 27 |
 | Open: Architectural / concurrency | 3 |
 | Open: Design decision needed | 3 |
 | Open: Release, CI and manual testing | 8 |
-| Open: Upstream (Dispatcharr) or documentation accuracy | 20 |
+| Open: Upstream (Dispatcharr) or documentation accuracy | 21 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 15 |
@@ -492,6 +494,23 @@ failure of a streak at WARNING. (6) An unreachable server writes about 120 defau
 "deferring the guide fetch" WARNING repeating the ERROR before it: ERROR on the first of a streak and when the text
 changes, DEBUG for repeats, one INFO on recovery. (7) A deliberate series-rule refusal (the cases TROUBLESHOOTING calls
 "not bugs") is logged as a WARNING and then an ERROR "failed to delete timer": return it without the generic ERROR.
+
+#### On a modular install, a disable misses a buffer that runs in an earlier storage path
+
+**Opened 2026-12-23, from the review of the modular disable fix (0.8.23); LOW; bug; from reading; unit-testable
+(`_StopSweepRig`).** `_sweep_after_stop()` looks only under the current **Storage path** setting. A buffer started before
+that setting was changed keeps its old path in its Redis state, which the plugin's `stop()` in the web container deletes
+without being able to end the ffmpeg in the Celery container. Once an action has published the new setting, nothing names
+the old folder any more, and that ffmpeg runs on with its provider connection. A single container is not affected (`stop()`
+ends the ffmpeg itself). Fix: let the reaper remember the storage paths it sees in the states and sweep those too.
+
+#### A symbolic link named like a channel in the storage folder leaves a tombstone the scrub never removes
+
+**Opened 2026-12-23, from the review of the modular disable fix (0.8.23), there before it; LOW; reproduced against the real
+functions; unit-testable.** The orphan scrub takes a link named with a channel UUID for a leftover folder and renames it to
+a tombstone. `shutil.rmtree()` refuses a link, so the tombstone stays and every later pass logs a traceback for it. What
+the link points to is not touched. Nothing in the plugin makes such links. Fix: unlink a tombstone that is itself a link,
+in `_remove_tree()` and `_scrub_tombstones()`.
 
 ### Architectural / concurrency
 
@@ -1048,6 +1067,15 @@ order should show in Kodi, `GetChannelGroups()` could sort by it once the releas
 save the order. In 0.35.0 the order already decides the category order its own Xtream Codes output sends
 (`get_live_categories`), with unranked groups after the ranked ones by lowest channel number, so following the same rule
 in Kodi would match what other clients show.
+
+#### Dispatcharr 0.35.0 answers a plugin's delete with a 500 on a modular install
+
+**Opened 2026-12-23, from the live check of the modular disable fix; LOW; upstream; confirmed live on a throwaway 0.35.0
+with its default modular layout.** Dispatcharr's plugin loader, running as root in the Celery container, creates
+`/data/plugins/_data/<plugin key>`, and the delete runs in the web container as an unprivileged user: `PermissionError` on
+that folder and a 500 answer. The plugin's own folder is gone by then and its `stop()` has run, so `timeshift_buffer`'s
+buffers are ended as after any other delete (`TIMESHIFT.md`, "A disable on a modular install (0.8.23)"). Nothing to change
+here. Recheck on a later Dispatcharr.
 
 ### Known gaps, deliberately deferred
 

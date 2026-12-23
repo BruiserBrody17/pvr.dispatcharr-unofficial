@@ -5009,10 +5009,11 @@ bool DispatcharrClient::OpenLiveTimeshiftStream(const std::string& channelUuid, 
   // comment) instead of failing outright on the first attempt -- a real
   // gap found via a project-wide review: this window is normally brief
   // (bounded by the plugin's own _stop_ffmpeg()'s ~2s SIGTERM deadline
-  // plus file removal), so a caller opening the same channel inside it
+  // plus, before plugin 0.8.23, file removal), so a caller opening the same channel inside it
   // deserves a real chance to land just after teardown finishes, not an
   // immediate hard failure.
-  // 20 x 500 ms: the plugin's teardown (SIGTERM grace, then removing a large buffer on slow storage) can outlast
+  // 20 x 500 ms: the plugin's teardown (SIGTERM grace, then before plugin 0.8.23, and still in its reaper, removing a
+  // large buffer on slow storage) can outlast
   // the 3 s this used to wait, and a Close whose stop_buffer was cut off at ShortRequestTimeoutMs() leaves the buffer
   // mid-teardown for the quick same-channel reopen (fifteenth hardening sweep).
   constexpr int kStartBufferRetryableMaxAttempts = 20;

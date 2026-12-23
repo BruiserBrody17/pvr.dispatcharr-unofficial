@@ -4042,7 +4042,8 @@ def _classify_existing_buffer(
       only when it's still True: _stop_ffmpeg() can make the process
       stop testing alive well before _teardown_buffer() actually finishes
       removing its files and deleting its own Redis state (file removal
-      for a large buffer can itself take real time), and the old version
+      for a large buffer can itself take real time, though a stop run as
+      an action leaves it to the background since 0.8.23), and the old version
       of this function treated that entire remaining window as "dead"
       instead -- a concurrent start_buffer landing there ran its own
       full cleanup-and-restart, spawning a brand-new ffmpeg and writing
@@ -6319,7 +6320,7 @@ class Plugin:
         # own OpenLiveTimeshiftStream() retry briefly instead of failing
         # outright -- a real gap found via a project-wide review: this
         # window is normally brief (bounded by _stop_ffmpeg's own ~2s
-        # SIGTERM deadline plus file removal), but a caller opening the
+        # SIGTERM deadline, plus file removal when the reaper does it), but a caller opening the
         # same channel inside it used to get a hard, non-retried failure.
         if classification == "stopping":
             return {
