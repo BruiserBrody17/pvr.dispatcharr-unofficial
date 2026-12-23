@@ -6,6 +6,40 @@
 
 ### Fixed
 
+#### A Redis failure at a timeshift restart's adoption write leaves the new ffmpeg running untracked
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; bug; unit-testable (`_RestartRig`).**
+The same class as the 2026-11-28 sweep's start-path entry (`CLOSED_ITEMS.md`), fixed then for the start only. In
+`timeshift_buffer`'s `_restart_ffmpeg_locked()`, the `still_held()` check is wrapped so a Redis error stops the new
+ffmpeg, but the adopt write after it (`_update_buffer_state(channel_uuid, adopt)`) is not. A stream-switch or
+without-audio-map restart that has spawned its new ffmpeg (and, after a switch, killed the old one) and then meets a
+Redis error on that write leaves the new ffmpeg running while the state still names the old pid and keeps
+`restarting_since`; the callers swallow the exception. Reproduced with a pytest scenario on a scratch copy (stopped: the
+old pid; alive: the new one). From reading plus one real ffmpeg 6.1.1 run: after the 30 s marker the buffer answers
+`ended`, nothing reaps the stray by its owner file, and a stray that outlives its directory's removal keeps writing
+segments (filling the disk) and holds a provider connection until Dispatcharr restarts. Fix: wrap the adopt write as
+`still_held()` is (`_stop_ffmpeg(new)`, `kill_old()` if frozen, `give_up()`, re-raise); optionally reap by owner file
+before the "dead"/"stale_config" paths move the directory aside.
+
+**Fixed 2026-12-23 in `timeshift_buffer` 0.8.23 (unreleased), as proposed.** The adopt write shares the lock check's
+handler: on any exception the new ffmpeg is stopped, the marker cleared if Redis answers again, and the exception
+re-raised. The buffer then has a dead ffmpeg: without a playlist the next poll fails it; after a stream switch the viewer
+usually plays out what is buffered and it ends. The optional reap by owner file was not added: it would only catch a
+stray this fix no longer leaves. Tests: `test_a_restart_whose_adopt_write_fails_stops_its_new_ffmpeg`,
+`test_a_restart_that_loses_redis_for_good_at_the_adopt_write_still_stops_its_new_ffmpeg` and
+`test_a_stream_switch_restart_whose_adopt_write_fails_leaves_no_ffmpeg_running`; each left the new ffmpeg alive before
+the fix. Not checked live (needs Redis to fail at that one call).
+
+**Two corrections from the branch's review.** (1) The first version of the fix also stopped the new ffmpeg when Redis had
+stored the write and lost only the reply, a case that worked before: the state names the new ffmpeg and the viewers are
+on it. The state is now read again first, and a buffer that names the new ffmpeg is kept. The same read covers a client
+that sends the write again and is refused, which stopped an adopted ffmpeg before this change too; whether Dispatcharr's
+Redis client resends was not checked. Test:
+`test_a_restart_whose_adopt_write_was_stored_unconfirmed_keeps_its_new_ffmpeg`. (2) The account above says a stray
+outlives its directory's removal until Dispatcharr restarts. The review could not reproduce that: with ffmpeg 6.1.1 and
+the plugin's own command lines (segment and hls), it exited about 7 s after the directory was removed, four runs of
+four. So the stray normally lasted until the buffer's files were removed. Not tried on the ffmpeg Dispatcharr ships.
+
 #### A refused key on the keep-alive or probe HEAD counts as a recovery attempt, and a resume can end the recording's stream
 
 **Opened 2026-12-12, from the bug, security and hardening sweep; fixed 2026-12-22; glue and unit tests, live check

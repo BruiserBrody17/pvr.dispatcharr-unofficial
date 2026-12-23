@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**93 open, 538 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**92 open, 539 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -20,8 +20,8 @@ confirmed. The open ones came from:
   giving two overlapping recordings of one programme the same file.
 - One from the 2026-11-29 review and live check of `Piers`'s settings re-delivery destroy fix: the half second a
   destroy waits before its abort reaches a request in flight.
-- Fifteen from the 2026-12-12 bug, security and hardening sweep (six read-only reviews by area on `Piers` against
-  Dispatcharr 0.34.1's source, each finding checked against this branch's code too): eleven with a known fix, two in
+- Fourteen from the 2026-12-12 bug, security and hardening sweep (six read-only reviews by area on `Piers` against
+  Dispatcharr 0.34.1's source, each finding checked against this branch's code too): ten with a known fix, two in
   `tools/` and two on testing (the glue harness's fidelity, the plugins' Python version).
 - Fifteen from the 2026-12-17 security sweep (five read-only reviews by attack surface on `Piers` against Dispatcharr
   0.34.1's source, each finding checked against this branch's code too): nine with a known fix, three in `tools/` and two
@@ -57,7 +57,7 @@ this branch's code); what each one found and how it was resolved here is in [CLO
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 7 |
-| Open: Fix known, not yet done | 27 |
+| Open: Fix known, not yet done | 26 |
 | Open: Architectural / concurrency | 4 |
 | Open: Design decision needed | 4 |
 | Open: Release, CI and manual testing | 7 |
@@ -65,7 +65,7 @@ this branch's code); what each one found and how it was resolved here is in [CLO
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 16 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 480 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 481 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 48 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -193,21 +193,6 @@ check back on, let the lists and the guide refresh, and look for the option in K
 stays, a line in the setting's help is probably enough.
 
 ### Fix known, not yet done
-
-#### A Redis failure at a timeshift restart's adoption write leaves the new ffmpeg running untracked
-
-**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; bug; unit-testable (`_RestartRig`).**
-The same class as the 2026-11-28 sweep's start-path entry (`CLOSED_ITEMS.md`), fixed then for the start only. In
-`timeshift_buffer`'s `_restart_ffmpeg_locked()`, the `still_held()` check is wrapped so a Redis error stops the new
-ffmpeg, but the adopt write after it (`_update_buffer_state(channel_uuid, adopt)`) is not. A stream-switch or
-without-audio-map restart that has spawned its new ffmpeg (and, after a switch, killed the old one) and then meets a
-Redis error on that write leaves the new ffmpeg running while the state still names the old pid and keeps
-`restarting_since`; the callers swallow the exception. Reproduced with a pytest scenario on a scratch copy (stopped: the
-old pid; alive: the new one). From reading plus one real ffmpeg 6.1.1 run: after the 30 s marker the buffer answers
-`ended`, nothing reaps the stray by its owner file, and a stray that outlives its directory's removal keeps writing
-segments (filling the disk) and holds a provider connection until Dispatcharr restarts. Fix: wrap the adopt write as
-`still_held()` is (`_stop_ffmpeg(new)`, `kill_old()` if frozen, `give_up()`, re-raise); optionally reap by owner file
-before the "dead"/"stale_config" paths move the directory aside.
 
 #### A live playlist that vanishes between its stat() and its read escapes the manifest build as a raw OSError
 

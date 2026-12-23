@@ -10,6 +10,17 @@ Versions before `0.2.0` aren't itemized here -- that was this project's
 initial scaffold and buildout, before it had any tagged releases to
 compare against.
 
+## `timeshift_buffer` [0.8.23] - Unreleased
+
+Plugin only. **Requires redeploying the updated plugin to Dispatcharr, then restarting Dispatcharr.** Works with every
+addon release.
+
+### Fixed
+
+- When the plugin restarts a channel's buffer (after a stream switch, for example) and Dispatcharr's Redis fails at that
+  moment, a new ffmpeg the plugin could not record is stopped. It used to run on unnoticed, holding a provider
+  connection, until the buffer's files were removed.
+
 ## [0.13.8] - 2026-12-23
 
 For Kodi 21; Kodi 22 users want `0.14.8` (tag `0.14.8-Piers`), which has the same changes, apart from the debug-log line

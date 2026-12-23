@@ -10631,6 +10631,103 @@ def test_a_restart_that_fails_after_the_kill_clears_its_marker(monkeypatch, tmp_
     assert state["pid"] == rig.OLD_PID and "restarting_since" not in state
 
 
+def _fail_the_adopt_write(monkeypatch, rig, written=False, resent=False):
+    """Redis drops the connection on the write that adopts the new ffmpeg (`written`: after storing it, the reply lost;
+    `resent`: the client then sends it again and is refused, the state no longer being the expected one), and answers
+    again from the next one on."""
+    store_state = timeshift_buffer_plugin._cas_buffer_state
+
+    def cas(uuid, expected, updated):
+        if updated["pid"] != rig.NEW_PID:
+            return store_state(uuid, expected, updated)
+        if written:
+            store_state(uuid, expected, updated)
+        if resent:
+            return False
+        raise ConnectionError("redis blinked")
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_cas_buffer_state", cas)
+
+
+def test_a_restart_whose_adopt_write_fails_stops_its_new_ffmpeg(monkeypatch, tmp_path, start_locks):
+    """The new ffmpeg ran on with the state still naming the old one: nothing tracked it, so it held a provider
+    connection and kept writing segments nobody swept (2026-12-12 sweep). None is left running, and the state names a
+    dead one without a marker, which the next poll sees at once."""
+    rig = _RestartRig(monkeypatch, tmp_path, start_locks)
+    _fail_the_adopt_write(monkeypatch, rig)
+
+    with pytest.raises(ConnectionError, match="redis blinked"):
+        rig.restart()
+
+    assert rig.stopped == [rig.OLD_PID, rig.NEW_PID]
+    assert rig.alive == set()
+    state = rig.store[_UUID]
+    assert state["pid"] == rig.OLD_PID and "restarting_since" not in state
+    assert start_locks.held == set()
+
+
+@pytest.mark.parametrize("resent", [False, True], ids=["raises", "resent-by-the-client-and-refused"])
+@pytest.mark.parametrize("rig_name", ["_RestartRig", "_SwitchRig"])
+def test_a_restart_whose_adopt_write_was_stored_unconfirmed_keeps_its_new_ffmpeg(
+    monkeypatch, tmp_path, start_locks, rig_name, resent
+):
+    """The state names the new ffmpeg and the viewers are on it: stopping it would end a working buffer (found by the
+    branch's review)."""
+    rig = globals()[rig_name](monkeypatch, tmp_path, start_locks)
+    _fail_the_adopt_write(monkeypatch, rig, written=True, resent=resent)
+
+    restarted, logger = rig.restart()
+
+    assert restarted is True
+    assert rig.alive == {rig.NEW_PID}
+    state = rig.store[_UUID]
+    assert state["pid"] == rig.NEW_PID and state["viewers"] == ["v1"] and "restarting_since" not in state
+    assert any(level == "warning" and "keeping it" in msg for level, msg in logger.calls)
+
+
+def test_a_stop_that_follows_an_unconfirmed_adopt_write_still_gets_its_new_ffmpeg_stopped(
+    monkeypatch, tmp_path, start_locks
+):
+    rig = _RestartRig(monkeypatch, tmp_path, start_locks)
+    _fail_the_adopt_write(monkeypatch, rig, written=True)
+    adopt_write = timeshift_buffer_plugin._cas_buffer_state
+
+    def cas(uuid, expected, updated):
+        try:
+            return adopt_write(uuid, expected, updated)
+        except ConnectionError:
+            rig.store[uuid]["stopping"] = True
+            raise
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_cas_buffer_state", cas)
+
+    with pytest.raises(ConnectionError, match="redis blinked"):
+        rig.restart()
+
+    assert rig.alive == set()
+
+
+def test_a_restart_that_loses_redis_for_good_at_the_adopt_write_still_stops_its_new_ffmpeg(
+    monkeypatch, tmp_path, start_locks
+):
+    """The marker cannot be cleared either; it runs out by itself (_restart_in_progress())."""
+    rig = _RestartRig(monkeypatch, tmp_path, start_locks)
+
+    def redis_goes_away():
+        def down(*args):
+            raise ConnectionError("redis is unreachable")
+
+        monkeypatch.setattr(timeshift_buffer_plugin, "_get_buffer_state", down)
+
+    rig.on_spawn = redis_goes_away
+
+    with pytest.raises(ConnectionError):
+        rig.restart()
+
+    assert rig.stopped == [rig.OLD_PID, rig.NEW_PID]
+    assert rig.alive == set()
+
+
 def test_no_restart_on_a_port_the_buffer_does_not_run_on(monkeypatch, tmp_path, start_locks):
     rig = _RestartRig(monkeypatch, tmp_path, start_locks)
 
@@ -11040,6 +11137,19 @@ class _SwitchRig(_RestartRig):
             _UUID, copy.deepcopy(self.state), self.upstream, settings or {"storage_path": str(self.tmp_path)}, logger
         )
         return result, logger
+
+
+def test_a_stream_switch_restart_whose_adopt_write_fails_leaves_no_ffmpeg_running(monkeypatch, tmp_path, start_locks):
+    rig = _SwitchRig(monkeypatch, tmp_path, start_locks)
+    _fail_the_adopt_write(monkeypatch, rig)
+
+    with pytest.raises(ConnectionError, match="redis blinked"):
+        rig.restart()
+
+    assert rig.alive == set()
+    assert ("stop", rig.NEW_PID) in rig.events
+    state = rig.store[_UUID]
+    assert state["pid"] == rig.OLD_PID and "restarting_since" not in state and "switch_frozen" not in state
 
 
 def test_a_stream_switch_restarts_ffmpeg_on_the_same_playlist_keeping_viewers_and_token(
