@@ -998,3 +998,51 @@ TEST_CASE("ParseXmlTvTime refuses a time one digit short", "[XmlTvParser]")
   // The 2026-12-18 test-effectiveness sweep: 14 digits is the shortest the parser takes.
   CHECK(ParseXmlTvTime("2026010112000") == 0);
 }
+
+TEST_CASE("Skipped programmes between good ones cost no neighbour anything", "[XmlTvParser]")
+{
+  // The parse removes each programme's node once it has moved past it, on the skip paths too. Enough programmes to fill
+  // many of pugixml's 32 KiB pages, on several channels, with every kind of skipped one between them and a <channel>
+  // element in the middle.
+  constexpr int kPerChannel = 400;
+  constexpr int kChannels = 3;
+  std::string doc = "<tv>";
+  for (int i = 0; i < kPerChannel; ++i)
+  {
+    for (int c = 1; c <= kChannels; ++c)
+    {
+      const std::string channel = std::to_string(c);
+      const std::string name = channel + "-" + std::to_string(i);
+      doc +=
+          R"(<programme channel="" start="20260101120000 +0000" stop="20260101130000 +0000"><title>x</title></programme>)";
+      doc += R"(<programme channel=")" + channel + R"(" start="bad" stop="20260101130000 +0000"/>)";
+      doc += R"(<programme channel=")" + channel + R"(" start="20260101130000 +0000" stop="20260101120000 +0000"/>)";
+      doc += R"(<programme channel=")" + channel +
+             R"(" start="20260101120000 +0000" stop="20260101130000 +0000"><title>T)" + name + "</title><desc>D" +
+             name + "</desc><category>C" + name + "</category><credits><actor>A" + name +
+             "</actor></credits></programme>";
+    }
+    if (i == kPerChannel / 2)
+      doc += R"(<channel id="9"><display-name>Late</display-name></channel>)";
+  }
+  // The last programme of the document is a skipped one.
+  doc += R"(<programme channel="1" start="bad" stop="bad"/></tv>)";
+
+  std::unordered_map<std::string, std::vector<EpgEntry>> out;
+  std::string error;
+  REQUIRE(XmlTvParser::Parse(doc, out, error));
+  REQUIRE(out.size() == kChannels);
+  for (int c = 1; c <= kChannels; ++c)
+  {
+    const auto& entries = out.at(std::to_string(c));
+    REQUIRE(entries.size() == kPerChannel);
+    for (int i = 0; i < kPerChannel; ++i)
+    {
+      const std::string name = std::to_string(c) + "-" + std::to_string(i);
+      REQUIRE(entries[i].title == "T" + name);
+      REQUIRE(entries[i].description == "D" + name);
+      REQUIRE(entries[i].categories == std::vector<std::string>{"C" + name});
+      REQUIRE(entries[i].Cast() == "A" + name);
+    }
+  }
+}

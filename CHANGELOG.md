@@ -21,6 +21,11 @@ compare against.
 - The guide shows a programme's own categories again when one of them matches a Kodi genre; it used to show only Kodi's
   name for that genre. The colours in the guide stay.
 
+### Changed
+
+- Loading the guide needs about 30% less memory at its peak and keeps less afterwards, which matters most for a large
+  guide on a small box.
+
 ## `timeshift_buffer` [0.8.23] - Unreleased
 
 Plugin only. **Requires redeploying the updated plugin to Dispatcharr, then restarting Dispatcharr.** Works with every

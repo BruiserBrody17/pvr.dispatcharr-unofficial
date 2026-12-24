@@ -2909,6 +2909,11 @@ a space and an offset, and leaves 15 digits, digits run into a letter and `YYYYM
 digits passed through and Kodi read the month from the wrong characters (`CLOSED_ITEMS.md`, "A 14-digit XMLTV `<date>`
 reached Kodi unchanged...").
 
+Since 2026-12-24 the parse removes each programme's node from the DOM once it has moved past it (`docs/CLOSED_ITEMS.md`, "The
+guide parse keeps the whole XML tree alive while it builds the guide map"). "Skipped programmes between good ones cost no
+neighbour anything" pins that no entry is lost or damaged by it: 1,200 good programmes on three channels, with skipped
+ones of every kind between them and as the last node. The memory saved is a measurement, not a test.
+
 ### Glue and threading notes (not unit-tested)
 
 `EnsureEpgLoaded()` defers when the forced channel refresh it follows did not happen (not unit-tested -- member state --
