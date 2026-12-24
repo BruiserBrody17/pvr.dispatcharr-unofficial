@@ -386,6 +386,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `5baf586` | `3880c5a` (`git cherry-pick -x`; the start time, its harness check and the counts by hand) | Resume points for a recording still in progress, a guide refresh fetched after a minute, and a programme's own categories. Kodi 21 asks `GetStreamTimes()` for live channels and recordings alike, so only its recording branch reports start time 0, and the harness checks both in `stream_times` instead of `streams2`. Checked live on Kodi 21.3, the guide refresh excepted. |
 | `73848e2` | `e82b6d4` (`git cherry-pick -x`, without `[skip ci]`; the counts by hand) | The guide's XML is freed as it is read, for about 30% less memory at the peak. `src/` and `tests/` are the same on both. |
 | `554f67f` | `f4751ac` (`git cherry-pick -x`; the counts by hand, and `Omega`'s own live check added) | Kodi is told only of the channels whose guide changed. `src/` and `tests/` are the same on both. Checked live on Kodi 21. |
+| `40dc08f` | `2fbf614` (the same edits, the counts being `Omega`'s own) | Two recordings sharing one file: closed, fixed in Dispatcharr 0.35.1. Docs only. |
 
 ## Dependencies that differ by Kodi release
 
