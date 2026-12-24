@@ -6,6 +6,33 @@
 
 ### Fixed
 
+#### The guide parse keeps the whole XML tree alive while it builds the guide map
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; MEDIUM payoff, LOW risk; unit-testable (`XmlTvParser`).**
+`XmlTvParser` builds the per-channel map beside a pugixml DOM that lives until the parse returns, and glibc then cannot
+give the DOM's freed pages back because the map's allocations sit above them. Proposal: in the second `programme` loop
+take the next sibling first and `remove_child()` each node once converted (the skip paths too); pugixml frees a page
+once its nodes are gone, so the map reuses the DOM's memory. The count pass's keys point into the document buffer, not
+the nodes, so they are unaffected. Measured with synthetic guides shaped like Dispatcharr's export, peak and retained
+RSS on the largest, 64-bit: 795/614 MB today against 585/404 MB; 32-bit 563/382 against 383/202 MB; on the smallest,
+64-bit, 111/86 against 82/57 MB. About 3% more parse time, on the background thread; output identical and the existing
+parser tests pass unmodified against a prototype. The code already names this parse as where a large guide runs out of
+memory on small boxes. Test: add a case with skipped programmes interleaved among good ones on several channels; record
+the numbers in `docs/TEST_COVERAGE.md`'s XmlTvParser section. Android and Windows allocators not measured.
+
+**Fixed 2026-12-24 (unreleased):** the conversion loop removes each programme's node once it has moved past it, which
+covers the skip paths without touching them. Measured again with a new synthetic guide (64-bit x86, g++ -O2, three runs
+each):
+
+| Programmes | Peak before | Peak now | Kept before | Kept now |
+|---|---|---|---|---|
+| 400,000 | 974 MB | 684 MB | 761 MB | 472 MB |
+| 40,000 | 100 MB | 71 MB | 79 MB | 50 MB |
+
+The parse took no longer, and a hash over the main fields of every entry is the same. Not measured with the Android or Windows allocator. Test:
+"Skipped programmes between good ones cost no neighbour anything" (`tests/test_xmltv_parser.cpp`), also run under ASan and
+UBSan; it guards the removal, and cannot see the memory itself.
+
 #### An in-progress recording never gets a resume point or a watched mark
 
 **Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); MEDIUM; behaviour; untested side.**

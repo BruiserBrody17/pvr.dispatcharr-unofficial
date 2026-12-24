@@ -269,10 +269,20 @@ bool XmlTvParser::Parse(std::string&& xmlContent, std::unordered_map<std::string
     ++programmesPerChannel[channel];
   }
 
+  // Each programme's node is removed once the loop has moved past it (so on the skip paths too): pugixml frees a page
+  // of the DOM when its last node goes, and the guide map then reuses that memory. Kept until the parse returned, the
+  // DOM sat beside the whole map at the peak, and glibc could not give its pages back afterwards because the map's
+  // allocations lay above them. The texts are in xmlContent, not in the nodes, so programmesPerChannel's keys stay
+  // valid.
   std::size_t reserved = 0;
   std::size_t stored = 0;
+  pugi::xml_node converted;
   for (pugi::xml_node programme : tv.children("programme"))
   {
+    if (converted)
+      tv.remove_child(converted);
+    converted = programme;
+
     std::string_view channel = programme.attribute("channel").as_string();
     if (channel.empty())
       continue;
