@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "DispatcharrClient.h"
+#include "GuideLoad.h"
 #include "XmlTvParser.h"
 
 class PVRDispatcharr : public kodi::addon::CInstancePVRClient
@@ -644,7 +645,28 @@ private:
   // why EnsureEpgLoaded() needs this immediately before its own XMLTV
   // fetch.
   bool EnsureChannelsLoaded(bool forceStale = false);
-  bool EnsureEpgLoaded();
+  // On true, `heldBefore` is the guide the new one replaced (empty when there was none), for TellKodiOfChangedGuides().
+  bool EnsureEpgLoaded(dispatcharr::GuideMap& heldBefore);
+  // The background thread's guide refresh: EnsureEpgLoaded(), then TellKodiOfChangedGuides() if it loaded one.
+  void RefreshGuide();
+  // Asks Kodi to import the guide again for each channel whose guide differs from `heldBefore`. Kodi has no whole-guide
+  // trigger, and each one costs it a full GetEPGForChannel() and a merge against its database, so doing it for every
+  // channel after every load re-imported an unchanged lineup up to six times a day at the defaults, on top of Kodi's
+  // own pass. All channels are told when `allToldAt` is long enough ago (dispatcharr::ShouldTellAllGuides()) or the
+  // device has slept. Background thread only.
+  void TellKodiOfChangedGuides(const dispatcharr::GuideMap& heldBefore,
+                               std::chrono::steady_clock::time_point allToldAt);
+  // Used by the two above alone, so on the background thread only and unguarded. The time is zero until every channel
+  // has been told once, and while a refresh is under way: one that throws leaves the next to tell them all.
+  std::unordered_map<int, std::string> m_guideKeysTold;
+  std::chrono::steady_clock::time_point m_allGuidesToldAt{};
+  // Set by OnSystemWake(): m_allGuidesToldAt is on a clock that stands still while the device sleeps, and Kodi 22 drops
+  // a trigger sent while it is suspending.
+  std::atomic<bool> m_tellAllGuides{false};
+  // The channels (by id) Kodi was asked to update and has not come for since; guarded by m_dataMutex. Kodi loses such a
+  // request for good in several ways (a full pass clears the mark of a channel that is not due without importing it,
+  // and restarting its PVR manager empties the queue), so these are told again after the next load, changed or not.
+  std::unordered_set<int> m_guideAsksOwed;
   // Same staleness-cache shape as the pair above, but a much shorter TTL
   // (kRecordingsAndTimersCacheTtlSeconds, not channel_refresh_hours-scale)
   // -- recordings/timers can change the instant the user acts, unlike

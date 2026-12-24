@@ -144,6 +144,7 @@ run "PVR: startup reads the settings and the user once" BIN=pvr_harness T=60 -- 
 run "PVR: refresh skips the recordings with no rule due" BIN=pvr_harness T=60 -- refresh_fetches
 run "PVR: refresh reads the recordings for a rule due" BIN=pvr_harness T=60 -- refresh_fetches 0 due
 run "PVR: M3U refresh event"       BIN=pvr_harness T=60 -- refresh_events
+run "PVR: guide loads tell Kodi of changed channels only" BIN=pvr_harness T=60 -- guide_triggers
 run "PVR: server offset vs table"   BIN=pvr_harness T=60 -- offset_cross_check
 run "PVR: start time of a live stream and a recording" BIN=pvr_harness T=60 -- stream_times
 run "PVR: finished recording, playlist gone" BIN=pvr_harness T=60 -- finished_hls_gone

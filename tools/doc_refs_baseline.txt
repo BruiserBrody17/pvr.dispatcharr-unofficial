@@ -150,6 +150,7 @@ docs/OPEN_ITEMS.md|function|OnPreInstall
 docs/OPEN_ITEMS.md|function|ReCreate
 docs/OPEN_ITEMS.md|function|SettingsWritesBlocked
 docs/OPEN_ITEMS.md|function|StopClient
+docs/OPEN_ITEMS.md|function|UnloadComponents
 docs/OPEN_ITEMS.md|function|UpdateEPG
 docs/OPEN_ITEMS.md|function|WaitForUpdateFinish
 docs/OPEN_ITEMS.md|function|_dispatch_late_mapped_epg_parses

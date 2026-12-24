@@ -857,6 +857,13 @@ each give a different picture), and the bounded, ordered text of the shared numb
 is the glue harness's `fault_probe` with `f_epg=emptytv`, which lost the whole guide before (`docs/CLOSED_ITEMS.md`, "A
 well-formed guide with no programmes replaces a populated one for the whole refresh interval").
 
+2026-12-24: which channels Kodi is told of after a load (`HasChannelGuideChanged()`, `ShouldTellChannelGuide()`,
+`GuideKeysInLineupOrder()`): a guide that only aged is unchanged, and a programme added, moved, edited or taken away
+before it ended is a change, checked for every field of `EpgEntry` one at a time (the comparison names every member, so a
+new field does not compile until it is compared), and which of Kodi's calls count as it having come for a channel
+(`IsWholeGuideAsk()`). When all are told is `ShouldTellAllGuides()` (`tests/test_staleness.cpp`). The wiring is the glue harness's `guide_triggers`
+(`docs/CLOSED_ITEMS.md`, "Every guide load makes Kodi re-import every channel's guide, changed or not").
+
 ### `HostSetting`
 
 2026-12-22: `NormalizeHostSetting()` (`HostSetting.h`, `tests/test_host_setting.cpp`): plain names and addresses are

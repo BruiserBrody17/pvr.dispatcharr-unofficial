@@ -25,6 +25,8 @@ compare against.
 
 - Loading the guide needs about 30% less memory at its peak and keeps less afterwards, which matters most for a large
   guide on a small box.
+- After fetching the guide, the addon has Kodi update only the channels whose guide changed, and all of them about
+  every 12 hours. It used to be every channel after every fetch, which kept slow devices busy for nothing.
 
 ## `timeshift_buffer` [0.8.23] - Unreleased
 

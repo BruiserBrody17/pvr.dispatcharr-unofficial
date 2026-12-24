@@ -463,6 +463,13 @@ int main(int argc, char** argv)
   }
   if (what == "timer_id_range")
     ctl("seed_huge_ids=1");
+  if (what == "guide_triggers")
+  {
+    ctl("guide_now=" + std::to_string(time(nullptr)));
+    set("debug_logging", "true");
+    g_logWatch = "asked Kodi to update";
+    g_logWatchCount = 0;
+  }
   // refresh_fetches [due]: the one-time adoption of existing rules is already done, as at every start but the first.
   if (what == "refresh_fetches")
   {
@@ -1441,6 +1448,67 @@ int main(int argc, char** argv)
     INFO("channel fetches: %ld before, %ld after an M3U refresh that created channels", before, after);
     if (after == before)
       FAIL("an M3U refresh that created channels did not make the addon fetch the channel list again");
+  }
+  else if (what == "guide_triggers")
+  {
+    // Which channels Kodi is asked to import the guide of again after a load (TellKodiOfChangedGuides()): all after the
+    // first; none after the same guide, once Kodi has come for what it was told of, and again those it has not come
+    // for; the edited one alone; all after a wake. Each load is waited for by the line logged once its triggers are
+    // out, so "none" is not a load that never came.
+    long loads = 0;
+    auto told = [&]() -> std::vector<unsigned int>
+    {
+      ++loads;
+      for (int i = 0; i < 150 && g_logWatchCount < loads; i++)
+        sleep_ms(100);
+      if (g_logWatchCount != loads)
+        FAIL("%d guide loads, expected %ld", g_logWatchCount.load(), loads);
+      std::lock_guard<std::mutex> lock(g_epgTriggerMu);
+      return std::exchange(g_epgTriggers, {});
+    };
+    auto ask = [&](unsigned int uid, time_t span)
+    {
+      Collected c;
+      const time_t now = time(nullptr);
+      A()->GetEPGForChannel(I(), (PVR_HANDLE)&c, uid, now, now + span);
+    };
+    auto reload = [&]() -> std::vector<unsigned int>
+    {
+      // No refresh interval, so the request below finds the guide stale and wakes the background thread. It spans half
+      // an hour, a lookup of one programme, which must not count as Kodi having come for the channel.
+      pvr->OnAddonSettingChanged("epg_refresh_hours", kodi::addon::CSettingValue("0"));
+      ask(1, 1800);
+      auto channels = told();
+      pvr->OnAddonSettingChanged("epg_refresh_hours", kodi::addon::CSettingValue("4"));
+      return channels;
+    };
+    auto expect = [&](const char* step, const std::vector<unsigned int>& got, const std::vector<unsigned int>& want)
+    {
+      INFO("%s: %zu channel(s) told", step, got.size());
+      if (got != want)
+        FAIL("%s: Kodi was told of %zu channel(s), expected %zu (or others, or in another order)", step, got.size(),
+             want.size());
+    };
+    const std::vector<unsigned int> all = {1, 2, 3, 4, 5, 6, 7};
+    expect("first load", told(), all);
+    expect("same guide, Kodi has not come for any", reload(), all);
+    for (unsigned int uid : all)
+      if (uid != 3)
+        ask(uid, 86400);
+    expect("same guide, Kodi has not come for one", reload(), {3});
+    g_throwInEpgTransfer = true;
+    ask(3, 86400);
+    g_throwInEpgTransfer = false;
+    expect("same guide, the answer to the one failed", reload(), {3});
+    ask(3, 86400);
+    expect("same guide, Kodi has come for all", reload(), {});
+    ctl("guide_edit=5.1"); // channel id 6
+    expect("one channel edited", reload(), {6});
+    ask(6, 86400);
+    expect("same guide after the edit", reload(), {});
+    A()->OnSystemWake(I());
+    ask(1, 1800);
+    expect("after a wake", told(), all);
   }
   else if (what == "offset_cross_check")
   {

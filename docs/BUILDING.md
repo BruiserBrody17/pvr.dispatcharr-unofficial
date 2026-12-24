@@ -886,7 +886,7 @@ produce real non-zero values -- for every channel Kodi actually asked
 about. The affected channels were never asked about at all: this
 addon's own `StartChannelEpgRefreshThread()` (see `src/PVRDispatcharr.cpp`)
 calls Kodi's `TriggerEpgUpdate()` once per channel, for all channels
-unconditionally, on a loop meant to repeat every `kChannelEpgRefreshCheckMinutes`
+unconditionally (since 2026-12-24 only at the first load, after a wake and about every 12 hours, otherwise for changed ones), on a loop meant to repeat every `kChannelEpgRefreshCheckMinutes`
 (10) -- but on this device, its own "background thread refreshed
 channels/groups" log line appeared exactly **once** across a 28+ minute
 observation window (confirmed via `kodi.log`, not inferred), meaning

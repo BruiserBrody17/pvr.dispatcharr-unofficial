@@ -444,7 +444,8 @@ def channels():
 
 
 def xmltv():
-    now = int(time.time()) // 1800 * 1800
+    # guide_now: the guide as of this time instead of the present, so two fetches a half hour apart are the same.
+    now = (ctl_int("guide_now") or int(time.time())) // 1800 * 1800
     parts = ['<?xml version="1.0" encoding="UTF-8"?><tv>']
     for c in channels():
         num = c["channel_number"]
@@ -471,10 +472,12 @@ def xmltv():
                 if CTL["tls_port"]
                 else "",
             }.get(k % 5, "")
+            # guide_edit: one later programme of the channel with this guide key has another description.
+            desc = "edited" if k == 5 and CTL["guide_edit"] == key else "d"
             parts.append(
-                '<programme start="%s" stop="%s" channel="%s"><title>Show %s-%d</title><desc>d</desc>%s'
+                '<programme start="%s" stop="%s" channel="%s"><title>Show %s-%d</title><desc>%s</desc>%s'
                 '<episode-num system="xmltv_ns">0.%d.</episode-num><category>News</category></programme>'
-                % (f(st), f(st + 1800), key, key, k % 5, extras, k % 7)
+                % (f(st), f(st + 1800), key, key, k % 5, desc, extras, k % 7)
             )
     parts.append("</tv>")
     return "".join(parts).encode()

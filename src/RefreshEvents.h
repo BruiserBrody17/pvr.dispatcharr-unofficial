@@ -42,8 +42,9 @@ RefreshEventKind ClassifyRefreshEvent(const nlohmann::json& parsed);
 // cache.
 constexpr std::chrono::seconds kGuideRefetchAfterRefreshEvent{60};
 
-// The least time between a guide load and the next one a refresh event causes. Every load makes Kodi import every
-// channel's guide again, which takes a slow device many minutes, so sources finishing a few minutes apart share one.
+// The least time between a guide load and the next one a refresh event causes. Every load downloads
+// and parses the whole guide and has Kodi import each channel it changed again, which for a whole lineup takes a slow
+// device many minutes, so sources finishing a few minutes apart share one.
 // With this an event's fetch still never waits longer than the 330 s it used to.
 constexpr std::chrono::seconds kGuideRefetchMinSpacing{300};
 

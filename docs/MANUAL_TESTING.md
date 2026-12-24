@@ -160,7 +160,7 @@ Not substituted for by a virtual GPU or a laptop.
   Dispatcharr (the Sources page, or `POST /api/epg/import/` with the source's id) and watch Kodi's log with debug
   logging on: when the source finishes parsing, a line says the guide will be fetched again shortly, and one to
   two minutes later (60 s, or 5 minutes after the last guide load if that is later, see `docs/EPG.md`) the guide is downloaded again and the
-  per-channel EPG updates are triggered. Refresh an M3U account that changes channels (or just trigger its refresh,
+  channels whose guide changed are updated (the log says how many of how many). Refresh an M3U account that changes channels (or just trigger its refresh,
   `POST /api/m3u/refresh/<id>/`: one that changes none is correctly ignored) and the channel list is fetched again
   within a minute. Pass: both happen without waiting for the polling interval. See `docs/EPG.md`'s section on refresh events.
 - **Rule renewal.** With a recurring rule the addon created, leave Kodi running
