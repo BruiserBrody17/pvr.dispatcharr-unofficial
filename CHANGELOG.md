@@ -10,6 +10,17 @@ Versions before `0.2.0` aren't itemized here -- that was this project's
 initial scaffold and buildout, before it had any tagged releases to
 compare against.
 
+## [Unreleased] -- addon
+
+### Fixed
+
+- Stopping a recording that is still being made now saves a resume point, so it can be continued where you left off.
+  Stopping close to its live end saves none, as with a finished recording.
+- With real-time updates on, a guide refreshed in Dispatcharr reaches Kodi one to two minutes later instead of about six,
+  or up to about six if Kodi had just loaded the guide.
+- The guide shows a programme's own categories again when one of them matches a Kodi genre; it used to show only Kodi's
+  name for that genre. The colours in the guide stay.
+
 ## `timeshift_buffer` [0.8.23] - Unreleased
 
 Plugin only. **Requires redeploying the updated plugin to Dispatcharr, then restarting Dispatcharr.** Works with every

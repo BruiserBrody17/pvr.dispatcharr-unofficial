@@ -3571,8 +3571,8 @@ bool DispatcharrClient::RefreshInProgressRecordingManifest(InProgressRecordingSt
   return true;
 }
 
-bool DispatcharrClient::OpenInProgressRecordingStream(int recordingId, time_t startTime, int64_t& streamIdOut,
-                                                      std::string& error, bool* finishedPlaylistGoneOut)
+bool DispatcharrClient::OpenInProgressRecordingStream(int recordingId, int64_t& streamIdOut, std::string& error,
+                                                      bool* finishedPlaylistGoneOut)
 {
   streamIdOut = 0;
   if (finishedPlaylistGoneOut)
@@ -3591,7 +3591,6 @@ bool DispatcharrClient::OpenInProgressRecordingStream(int recordingId, time_t st
     std::lock_guard<std::mutex> cacheLock(m_inProgressSegmentCacheMutex);
     st.open = true;
     st.recordingId = recordingId;
-    st.startTime = startTime;
     auto cacheIt = m_inProgressSegmentCache.find(recordingId);
     if (cacheIt != m_inProgressSegmentCache.end())
     {
@@ -4610,8 +4609,6 @@ DispatcharrClient::RecordedStreamLookup DispatcharrClient::GetRecordedStreamTime
     return RecordedStreamLookup::kNoTimes;
   auto& st = static_cast<InProgressRecordingStreamState&>(*stream);
   out.durationMs = GetInProgressRecordingStreamDurationMsImpl(st);
-  std::lock_guard<std::mutex> stateLock(st.stateMutex);
-  out.startTime = st.startTime;
   return RecordedStreamLookup::kOk;
 }
 

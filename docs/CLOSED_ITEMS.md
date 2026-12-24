@@ -6,6 +6,72 @@
 
 ### Fixed
 
+#### An in-progress recording never gets a resume point or a watched mark
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); MEDIUM; behaviour; untested side.**
+VideoPlayer fills the stop bookmark only when the stream's start time is 0 (`VideoPlayer.cpp`, both lines), and
+`OnPlayerCloseFile` returns at once on an empty bookmark (`ApplicationPlayerCallback.cpp`). The addon reports an
+in-progress recording's real start time (`GetRecordedStreamTimes()` on `Piers`, the recording branch of
+`GetStreamTimes()` on `Omega`), so stopping one saves no resume point and playing it to the end sets no play count;
+finished recordings are fine (Kodi uses the demuxer's times). The reason in `DispatcharrClient.h` for the non-zero start
+applies to live channels only: `CPVRGUITimesInfo` resets unless a channel is playing. A non-zero start also makes
+`GetContentRanges()` return no cut or chapter ranges. From Kodi's source, not seen live. Fix: report start time 0 for a
+recorded stream, keeping the growing end; needs a live check that the seek bar still tracks, and a decision on the side
+effect: a stop near the current end would then mark a still-growing recording watched.
+
+**Fixed 2026-12-24 (unreleased):** `GetRecordedStreamTimes()` reports start time 0, still with the growing end, and the
+recording's start time is no longer carried through `OpenInProgressRecordingStream()`. **Checked live** on Kodi 22.0 RC2
+(Linux, Dispatcharr 0.35.0) with a disposable recording: stopped at 3:38 of 5:56 while still recording, it kept a resume
+point of 218 s and resumed there; the released 0.14.8, stopped at the same place, kept none. Seeks to 1:40, 1:00 and 3:30
+landed within 3 s and the progress followed, so the seek bar does not need the start time. The resume point was still
+there, and worked, once the recording had been stopped on the server.
+
+The side effect feared above was not seen: stopped 4 s before the live end, the recording was not marked watched, only
+its resume point was cleared. Kodi 21 and 22 both skip the watched mark while the recording's timer is active
+(`SaveFileStateJob.cpp`). So playing an in-progress recording to its live end still sets no watched mark, now by Kodi's
+own rule. Kodi's in-progress state can latch to finished when the timer reaches it late (`RECORDINGS.md`, the 2026-09-27
+update on `IsInProgress()`); then a stop near the live end does mark the recording watched. Test: the glue harness's
+`streams2` fails with a non-zero start.
+
+#### The guide is fetched again 330 s after a server EPG refresh, though the server's cache is already cleared
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (stale claims about Dispatcharr); LOW; latency; unit-testable
+(`RefreshEvents`).** `kGuideRefetchAfterRefreshEvent` was set past Dispatcharr's 300 s cache of the exported guide on
+the belief that a refresh does not clear it. In 0.34.1 `parse_programs_for_source()` calls
+`invalidate_epg_chunk_cache()` before it sends the final `parsing_programs` success event the addon reacts to
+(`apps/epg/tasks.py`; the export's cache key carries the generation it bumps, `apps/output/streaming_chunk_cache.py`),
+and Dispatcharr's changelog has the invalidation since 0.29.0; an M3U refresh that changes channels does the same. So
+with real-time updates on, Kodi's guide lags a server refresh by five to six minutes for nothing. The comment and docs
+were corrected on 2026-12-18. Fix: cut the window to a short debounce (30 to 60 s, which keeps one fetch for several
+sources finishing together), update the `RefreshEvents` test constants, and check live that a fetch that soon carries
+the new programmes. The renumbering follow-up (`kGuideRefetchAfterRenumber`) keeps its window: a manual renumbering does
+not clear the cache.
+
+**Fixed 2026-12-24 (unreleased):** `kGuideRefetchAfterRefreshEvent` is 60 s, which matches the background thread's
+one-minute check while a fetch is pending. The order the fix relies on (cache cleared, then the event) was read in the
+0.33.0, 0.34.1 and 0.35.0 sources. Every load also makes Kodi import every channel's guide again, so an event's fetch
+keeps 300 s from the last load (`kGuideRefetchMinSpacing`): four sources two minutes apart cost two loads, not four (one
+before this change). **Checked live** on Dispatcharr 0.35.0 with Kodi 22.0 RC2: the same export request, repeated within
+the cache's 300 s, returned a different guide after the refresh, and the addon had the new, larger guide loaded 78 s
+after the event (392 s when the wait was 330 s). That was before the 300 s spacing was added. With it, a refresh that
+finished 77 s after a load had the next load done 334 s after that load, in one fetch. The log line for such a fetch no
+longer calls every one a channel renumbering.
+
+#### A guide entry whose category maps to a Kodi genre shows the genre's name, not its categories
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); LOW; display; untested side.**
+`GetEPGForChannel()` always sets the joined XMLTV categories as the genre description and sets a genre type when a
+keyword matches. Kodi uses the description only when the type or sub-type is `EPG_GENRE_USE_STRING`; otherwise it shows
+its own label for the type (`EpgInfoTag.cpp`, both lines), so a programme that maps to Sports shows "Sports" and loses
+its own categories. Kodi's comment there names the intended recipe: the real type for the grid colour and sub-type
+`EPG_GENRE_USE_STRING` for the text. Fix: `SetGenreSubType(EPG_GENRE_USE_STRING)` when a type was mapped and the
+description is not empty; one live look at the guide.
+
+**Fixed 2026-12-24 (unreleased)** as proposed, in `GenreForCategories()` (`EpgTagUtil`). **Checked live** on Kodi 22.0
+RC2: programmes of a guide source with one to eight categories each show those categories, and Kodi's guide database
+holds the mapped type beside the marker, which is what colours the grid. Kodi 21's `EpgInfoTag.cpp` has the same rule.
+Tests: `tests/test_epg_tag_util.cpp`, and the glue harness's `functional`, which fails without the sub-type.
+
 #### The last viewer's Stop waits for the whole timeshift buffer directory to be deleted
 
 **Opened 2026-12-17, from the 2026-12-17 performance sweep; MEDIUM payoff, LOW-MEDIUM risk; unit-testable teardown

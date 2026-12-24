@@ -2,6 +2,7 @@
 
 #include "JsonResponse.h"
 
+#include <algorithm>
 #include <climits>
 
 #include <nlohmann/json.hpp>
@@ -79,13 +80,16 @@ RefreshEventKind ClassifyRefreshEvent(const nlohmann::json& parsed)
 }
 
 std::chrono::steady_clock::time_point ScheduleGuideRefetchForEvent(std::chrono::steady_clock::time_point currentDueAt,
-                                                                   std::chrono::steady_clock::time_point now)
+                                                                   std::chrono::steady_clock::time_point now,
+                                                                   std::chrono::steady_clock::time_point lastLoadedAt)
 {
-  const auto due = now + kGuideRefetchAfterRefreshEvent;
-  // An already scheduled fetch that is due later than this refresh needs keeps its time. One due sooner (or already
-  // due, or running) would fetch inside Dispatcharr's cache window of this refresh and be served the old guide, then
-  // clear the schedule: it moves out to this event's time instead, and a fetch running now no longer matches the due
-  // time it saw, so it does not clear it.
+  auto due = now + kGuideRefetchAfterRefreshEvent;
+  if (lastLoadedAt != std::chrono::steady_clock::time_point{})
+    due = std::max(due, lastLoadedAt + kGuideRefetchMinSpacing);
+  // An already scheduled fetch that is due later than this refresh needs keeps its time (a renumbering's follow-up,
+  // which must not run early). One due sooner moves out to this event's time. That matters most for one already
+  // running: it may have read the guide before this refresh, and since it no longer matches the due time it saw, it
+  // does not clear the schedule and one more fetch follows.
   if (currentDueAt != std::chrono::steady_clock::time_point{} && currentDueAt >= due)
     return currentDueAt;
   return due;

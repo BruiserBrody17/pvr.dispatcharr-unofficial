@@ -206,8 +206,8 @@ Not substituted for by a virtual GPU or a laptop.
   Lab-checked on `timeshift_buffer` 0.8.0.
 - **A refresh on the server reaches Kodi within minutes.** With "Enable real-time recording/timer updates" on, refresh the EPG source in
   Dispatcharr (the Sources page, or `POST /api/epg/import/` with the source's id) and watch Kodi's log with debug
-  logging on: when the source finishes parsing, a line says the guide will be fetched again shortly, and about
-  330 seconds later (the addon's fixed wait, see `docs/EPG.md`) the guide is downloaded again and the
+  logging on: when the source finishes parsing, a line says the guide will be fetched again shortly, and one to
+  two minutes later (60 s, or 5 minutes after the last guide load if that is later, see `docs/EPG.md`) the guide is downloaded again and the
   per-channel EPG updates are triggered. Refresh an M3U account that changes channels (or just trigger its refresh,
   `POST /api/m3u/refresh/<id>/`: one that changes none is correctly ignored) and the channel list is fetched again
   within a minute. Pass: both happen without waiting for the polling interval. See `docs/EPG.md`'s section on refresh events.

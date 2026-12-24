@@ -806,17 +806,12 @@ public:
   // task keeps writing the recording regardless of whether this addon is
   // reading it, so opening always starts at true byte 0, matching normal
   // recording/VOD conventions (and the existing completed-recording
-  // behaviour). startTime is the recording's own real, known start time
-  // (kodi::addon::PVRRecording::GetRecordingTime(), the exact value
-  // PVRDispatcharr::GetRecordings() already populated it with) -- simpler
-  // than live-timeshift's own "anchor at the trim point" approach below,
-  // since a recording always starts at true byte 0 with a genuinely known
-  // start time, no cold-start trim to anchor instead.
+  // behaviour).
   // `finishedPlaylistGoneOut`, if given, is set true when the open failed because
   // the recording is over and its HLS playlist is gone
   // (InProgressColdStartStep::kFinishedPlaylistGone): the caller should open the
   // finished file with OpenRecordingStream() instead.
-  bool OpenInProgressRecordingStream(int recordingId, time_t startTime, int64_t& streamIdOut, std::string& error,
+  bool OpenInProgressRecordingStream(int recordingId, int64_t& streamIdOut, std::string& error,
                                      bool* finishedPlaylistGoneOut = nullptr);
 
   // The calls both kinds of recorded stream share, dispatched on the kind the id was opened as. Read returns 0 for an
@@ -828,10 +823,8 @@ public:
 
   struct RecordedStreamTimes
   {
-    // The recording's own real start time (passed in at open) and how much of it exists so far, in ms. startTime must
-    // not be 0/unset, for the Kodi-core reason in LiveTimeshiftStreamTimes::startTime's comment; here it is simply
-    // the recording's real start, since a recording always plays from true byte 0.
-    time_t startTime = 0;
+    // How much of the recording exists so far. No start time: PVRDispatcharr::GetRecordedStreamTimes() reports 0 on
+    // purpose (its comment says why).
     int64_t durationMs = 0;
   };
   enum class RecordedStreamLookup
@@ -1653,9 +1646,6 @@ private:
     std::mutex curlMutex;
     bool open = false;
     int recordingId = -1;
-    // Real UTC wall-clock start time of the underlying recording -- see
-    // RecordedStreamTimes::startTime's own comment (GetRecordedStreamTimes()).
-    time_t startTime = 0;
     // Append-only for the life of this open stream: Dispatcharr's own HLS
     // output for a recording, unlike the live-timeshift plugin's rolling
     // buffer, never evicts old segments (a recording is meant to be kept

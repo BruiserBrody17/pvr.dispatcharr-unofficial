@@ -65,6 +65,21 @@ TEST_CASE("Scans categories in order, not just the first one", "[EpgTagUtil]")
   CHECK(genreType == 0x30);
 }
 
+TEST_CASE("GenreForCategories keeps the category text shown beside a mapped genre type", "[EpgTagUtil]")
+{
+  // Kodi shows the entry's own categories only when the type or the sub-type is EPG_GENRE_USE_STRING (0x100).
+  const EpgGenre mapped = GenreForCategories({"Football", "Sports"});
+  CHECK(mapped.type == 0x40);
+  CHECK(mapped.subType == 0x100);
+}
+
+TEST_CASE("GenreForCategories marks the type itself when no category maps to one", "[EpgTagUtil]")
+{
+  const EpgGenre unmapped = GenreForCategories({"Unrelated", "Whatever"});
+  CHECK(unmapped.type == 0x100);
+  CHECK(unmapped.subType == 0);
+}
+
 TEST_CASE("ComputeBroadcastId is deterministic for the same inputs", "[EpgTagUtil]")
 {
   CHECK(ComputeBroadcastId(42, 1767268800) == ComputeBroadcastId(42, 1767268800));

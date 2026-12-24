@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**90 open, 553 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**88 open, 556 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -33,11 +33,11 @@ confirmed. The open ones came from:
   of `docs/BUILDING.md`, `CHANGELOG.md` and `tests/glue/README.md`, the audit history in `settings.xml`, and five groups of
   improvements (TROUBLESHOOTING coverage, the bug report template, the READMEs, Kodi's release notes, the contributor
   docs). Its inaccuracies and smaller conciseness fixes were made the same day.
-- Twelve from the 2026-12-18 review sweep (eight read-only reviews against Dispatcharr 0.34.1's source and Kodi's
+- Nine from the 2026-12-18 review sweep (eight read-only reviews against Dispatcharr 0.34.1's source and Kodi's
   own source at the CI pins: test effectiveness by mutation, stale claims about Dispatcharr, drift between `Omega` and
-  `Piers`, and how Kodi's PVR core really calls the addon): one to check live, an
-  in-progress recording's resume point, the shorter guide refetch and other fixes, lifecycle notes, a Kodi
-  limitation and the mutation pass's unfinished part. Its test gaps (on a test-only branch), stale comments and docs,
+  `Piers`, and how Kodi's PVR core really calls the addon): one to check live, a
+  design decision on recordings' channel names, a few known fixes, lifecycle notes, a Kodi limitation and the mutation
+  pass's unfinished part. Its test gaps (on a test-only branch), stale comments and docs,
   and branch drift were fixed the same day; three open entries gained new facts.
 - Ten from the 2026-12-19 eight-part sweep (eight read-only reviews run one after another: fault injection
   through the glue harness, a look ahead at Dispatcharr's `dev` branch, upgrades and saved state, logs against the
@@ -51,22 +51,23 @@ confirmed. The open ones came from:
   playback results are in the entries on how a live channel starts and on the catch-up proxy pool.
 - Three from the 2026-12-23 `timeshift_buffer` 0.8.23 work: a buffer in an earlier storage path on a modular install, a
   symbolic link the scrub cannot remove, and Dispatcharr 0.35.0 answering a plugin's delete with a 500.
+- One from the 2026-12-24 review of the shorter guide refetch: channels mapped while a guide source refreshes.
 
 Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
 in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 
 | Section | Entries |
 |---|---|
-| Open: Needs a live check | 5 |
-| Open: Fix known, not yet done | 27 |
+| Open: Needs a live check | 6 |
+| Open: Fix known, not yet done | 25 |
 | Open: Architectural / concurrency | 3 |
-| Open: Design decision needed | 3 |
+| Open: Design decision needed | 2 |
 | Open: Release, CI and manual testing | 8 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 21 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 15 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 494 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 497 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -159,6 +160,15 @@ Kodi new addresses. The next successful refresh is expected to replace them, whi
 affected: a stream's address is built at each play. Check live with a server whose certificate becomes valid: turn the
 check back on, let the lists and the guide refresh, and look for the option in Kodi's TV and guide databases. If it
 stays, a line in the setting's help is probably enough.
+
+#### Channels mapped while a guide source refreshes can wait hours for their guide
+
+**Opened 2026-12-24, from the review of the shorter guide refetch; LOW; lead; live-only.** For an XMLTV source,
+`parse_programs_for_source()` sends the success event and only then queues one parse for each channel mapped to that
+source meanwhile (`_dispatch_late_mapped_epg_parses()`, `apps/epg/tasks.py`, 0.33.0 to 0.35.0). Those parses send no such
+event, so if the addon's fetch, now 60 s after the event instead of 330 s, runs before they finish, those channels have
+no guide in Kodi until the next `epg_refresh_hours` load. Check live by mapping several channels during the refresh of a
+large source. If it happens: one more fetch some minutes after the last event.
 
 ### Fix known, not yet done
 
@@ -419,20 +429,6 @@ recording's `hls/index.m3u8` while it is played in progress. Fix: cap the entrie
 refresh past it (a whole day of recording is tens of thousands of segments, so a few hundred thousand fails
 nothing real).
 
-#### The guide is fetched again 330 s after a server EPG refresh, though the server's cache is already cleared
-
-**Opened 2026-12-18, from the 2026-12-18 review sweep (stale claims about Dispatcharr); LOW; latency; unit-testable
-(`RefreshEvents`).** `kGuideRefetchAfterRefreshEvent` was set past Dispatcharr's 300 s cache of the exported guide on
-the belief that a refresh does not clear it. In 0.34.1 `parse_programs_for_source()` calls
-`invalidate_epg_chunk_cache()` before it sends the final `parsing_programs` success event the addon reacts to
-(`apps/epg/tasks.py`; the export's cache key carries the generation it bumps, `apps/output/streaming_chunk_cache.py`),
-and Dispatcharr's changelog has the invalidation since 0.29.0; an M3U refresh that changes channels does the same. So
-with real-time updates on, Kodi's guide lags a server refresh by five to six minutes for nothing. The comment and docs
-were corrected on 2026-12-18. Fix: cut the window to a short debounce (30 to 60 s, which keeps one fetch for several
-sources finishing together), update the `RefreshEvents` test constants, and check live that a fetch that soon carries
-the new programmes. The renumbering follow-up (`kGuideRefetchAfterRenumber`) keeps its window: a manual renumbering does
-not clear the cache.
-
 #### `timeshift_buffer` blames the provider when Dispatcharr's own stream limit refuses a buffer
 
 **Opened 2026-12-18, from the 2026-12-18 review sweep (stale claims about Dispatcharr); LOW; message; unit-testable.**
@@ -442,16 +438,6 @@ branches for a 403 and for a failed connection only, so this gets the generic "a
 is the most common cause"; the real line is only in the appended log tail. Fix: a 429 branch naming the user's stream
 limit and Dispatcharr's user limit settings, with a test beside the 403 one (ffmpeg's exact wording for a 429 to be
 checked). Plugin text, so a plugin version bump.
-
-#### A guide entry whose category maps to a Kodi genre shows the genre's name, not its categories
-
-**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); LOW; display; untested side.**
-`GetEPGForChannel()` always sets the joined XMLTV categories as the genre description and sets a genre type when a
-keyword matches. Kodi uses the description only when the type or sub-type is `EPG_GENRE_USE_STRING`; otherwise it shows
-its own label for the type (`EpgInfoTag.cpp`, both lines), so a programme that maps to Sports shows "Sports" and loses
-its own categories. Kodi's comment there names the intended recipe: the real type for the grid colour and sub-type
-`EPG_GENRE_USE_STRING` for the text. Fix: `SetGenreSubType(EPG_GENRE_USE_STRING)` when a type was mapped and the
-description is not empty; one live look at the guide.
 
 #### A login 429 counts toward the credential backoff, though correct credentials can get one
 
@@ -562,19 +548,6 @@ then needs that lock can no longer dismiss the dialog. Needs a save during const
 unrelated destroy at once, so rare; from reading only. No cheap fix; recorded so it is recognised if seen.
 
 ### Design decision needed
-
-#### An in-progress recording never gets a resume point or a watched mark
-
-**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); MEDIUM; behaviour; untested side.**
-VideoPlayer fills the stop bookmark only when the stream's start time is 0 (`VideoPlayer.cpp`, both lines), and
-`OnPlayerCloseFile` returns at once on an empty bookmark (`ApplicationPlayerCallback.cpp`). The addon reports an
-in-progress recording's real start time (`GetRecordedStreamTimes()` on `Piers`, the recording branch of
-`GetStreamTimes()` on `Omega`), so stopping one saves no resume point and playing it to the end sets no play count;
-finished recordings are fine (Kodi uses the demuxer's times). The reason in `DispatcharrClient.h` for the non-zero start
-applies to live channels only: `CPVRGUITimesInfo` resets unless a channel is playing. A non-zero start also makes
-`GetContentRanges()` return no cut or chapter ranges. From Kodi's source, not seen live. Fix: report start time 0 for a
-recorded stream, keeping the growing end; needs a live check that the seek bar still tracks, and a decision on the side
-effect: a stop near the current end would then mark a still-growing recording watched.
 
 #### Recordings carry no channel name, and Kodi keys their resume state on a path that changes
 
@@ -1218,7 +1191,7 @@ real-ffmpeg mid-GOP tests need re-timing. Plugin version bump.
 
 **Opened 2026-12-17, from the 2026-12-17 performance sweep; potentially HIGH payoff, MEDIUM-HIGH risk; design decision
 needed (changes what a setting means).** With realtime updates on, a finished EPG refresh already schedules a guide
-fetch 330 s later, yet the `epg_refresh_hours` poll (gate: `ShouldAttemptGuideFetch`) still downloads and parses the
+fetch a minute later, yet the `epg_refresh_hours` poll (gate: `ShouldAttemptGuideFetch`) still downloads and parses the
 whole guide on top; with realtime off (the default) the poll is the only signal. `docs/EPG.md` records the guide export
 taking 24 s against a real instance, and each client repeats it six times a day at defaults. Two variants, neither
 tried: stretch the periodic staleness (to a day, say) while the realtime session is healthy, falling back to

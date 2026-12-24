@@ -805,6 +805,15 @@ int main(int argc, char** argv)
         FAIL("channel %u has no guide entries", ch.iUniqueId);
       if (dup)
         FAIL("channel %u lists %d guide entries with a duplicate id", ch.iUniqueId, dup);
+      // Every programme of the fake is in the category "News": the type colours Kodi's grid, the sub-type makes Kodi
+      // show the category text rather than its own name for the type.
+      for (auto& t : e.epg)
+        if (t.iGenreType != EPG_EVENT_CONTENTMASK_NEWSCURRENTAFFAIRS || t.iGenreSubType != EPG_GENRE_USE_STRING)
+        {
+          FAIL("channel %u: a guide entry has genre type 0x%x, sub-type 0x%x", ch.iUniqueId, (unsigned)t.iGenreType,
+               (unsigned)t.iGenreSubType);
+          break;
+        }
       // The icon and credits the fake gives by the title's last digit (fake_dispatcharr.py's xmltv()) reach Kodi, and
       // only on those programmes: EpgEntry keeps them in a side struct allocated only when one is set.
       {
@@ -1434,7 +1443,7 @@ int main(int argc, char** argv)
   {
     // The realtime socket tells the addon an M3U refresh finished: one that changed channels makes it fetch the channel
     // list again within moments; one that changed none (the usual scheduled refresh) costs nothing. (The EPG case
-    // schedules a fetch 330 s out, which is unit-tested but too slow for this harness.)
+    // schedules a fetch a minute out, which is unit-tested but too slow for this harness.)
     auto stat = [&](const char* key) -> long
     {
       const std::string all = http("/__stats");
@@ -1942,7 +1951,8 @@ int main(int argc, char** argv)
     PVR_STREAM_TIMES ta{}, tb{};
     if (abi::RecordedStreamTimes(I(), a, ta) != PVR_ERROR_NOT_IMPLEMENTED)
       FAIL("a completed recording offered stream times (Kodi derives them from the container)");
-    if (abi::RecordedStreamTimes(I(), b, tb) != PVR_ERROR_NO_ERROR || tb.startTime == 0 || tb.ptsEnd <= 0)
+    // Start time 0: Kodi saves no resume point for a stream that reports another one.
+    if (abi::RecordedStreamTimes(I(), b, tb) != PVR_ERROR_NO_ERROR || tb.startTime != 0 || tb.ptsEnd <= 0)
       FAIL("in-progress stream times: start %lld, ptsEnd %lld", (long long)tb.startTime, (long long)tb.ptsEnd);
     if (abi::PauseRecorded(I(), a, true) != PVR_ERROR_NO_ERROR ||
         abi::PauseRecorded(I(), b, true) != PVR_ERROR_NO_ERROR)

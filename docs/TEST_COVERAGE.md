@@ -792,6 +792,10 @@ fails. Checked by mutation.
 
 ### `EpgTagUtil`
 
+`GenreForCategories()` (2026-12-24) gives the genre type and sub-type for an entry's categories: the mapped type with
+`EPG_GENRE_USE_STRING` as the sub-type, or that marker as the type when nothing maps. The glue harness's `functional`
+checks both reach Kodi.
+
 `EpgTagUtil` also gained `ShouldIncludeEpisodeDates()`,
 `CategoriesIndicateSeries()`, `JoinCategories()`, and
 `ComputeEpgTagFlags()`, covering four small field-mapping decisions
@@ -1912,8 +1916,7 @@ Three modules from the same stretch were not in this list: `RequestTimeout` (`Sh
 connection timeout clamped to 5-30 s, the bound of Stop, the steady-state refreshes and the authentication before them;
 `IsInProgressSteadyState()` and `ShouldSkipPlaylistAfterUnansweredLookup()`), `RefreshEvents` (`ClassifyRefreshEvent()`
 reads Dispatcharr's realtime `epg_refresh`/`m3u_refresh` events, and `ScheduleGuideRefetchForEvent()` puts the guide
-fetch 330 s later, chosen to clear the server's 300 s cache of the exported guide, which a refresh in fact already
-retires, see `docs/EPG.md`) and `ServerOffsetCrossCheck` (reads the UTC
+fetch 60 s later, 330 s until 2026-12-24, at least 300 s after the last guide load, and never pulls in a renumbering's later one, see `docs/EPG.md`) and `ServerOffsetCrossCheck` (reads the UTC
 offset Dispatcharr actually applied from a recurring rule and its upcoming occurrences, bounded to an hour from the table,
 followed instant by instant when the zone's older rules explain it, adopted after two evaluations in a row and forgotten
 when the zone setting changes). The glue harness wires the last two in CI: `refresh_events` and `offset_cross_check`

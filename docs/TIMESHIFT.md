@@ -1030,7 +1030,7 @@ bug, but wasn't the confirmed/tested case here -- see
 **Update: fixed for in-progress recordings too, live-confirmed.** Same
 mechanism, simpler fix: a recording always plays from true byte 0 (no
 cold-start trim the way live timeshift has), and its real start time
-is already known -- `kodi::addon::PVRRecording::GetRecordingTime()`,
+is already known -- the recording time Kodi hands back at open,
 the exact value `PVRDispatcharr::GetRecordings()` already populates
 the recording with. `OpenRecordedStream()` now passes that value
 through to `OpenInProgressRecordingStream()`, which stores it on
@@ -1039,7 +1039,11 @@ recording branch reports it via the new
 `GetInProgressRecordingStreamStartTime()` instead of a hardcoded `0`.
 (On `Piers` that function is gone: Kodi 22 asks a recording's times through
 `GetRecordedStreamTimes()`, and `GetStreamTimes()` is live-only; note
-2026-11-29.)
+2026-11-29. Undone for recordings on 2026-12-24: a start time other than 0
+costs a recording its resume point, `CPVRGUITimesInfo` only looks at it
+while a channel plays, and seeks were confirmed live to track with 0; see
+`docs/CLOSED_ITEMS.md`, "An in-progress recording never gets a resume point
+or a watched mark".)
 Confirmed live (Windows, addon 0.9.0): started an instant recording of
 Channel A, played it back while still in progress. A -45s seek from
 01:21 landed at 00:38 (matches exactly); after playback resumed and

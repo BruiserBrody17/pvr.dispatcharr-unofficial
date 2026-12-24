@@ -2401,10 +2401,9 @@ void PVRDispatcharr::HandleRefreshEvent(dispatcharr::RefreshEventKind kind)
     std::lock_guard<std::mutex> lock(m_dataMutex);
     if (kind == dispatcharr::RefreshEventKind::kGuideParsed)
     {
-      // Not at once: Dispatcharr's own cache of the exported guide outlives the refresh, and an earlier fetch would
-      // download the old guide again (the same follow-up a channel renumbering schedules). The background thread
-      // runs it when due and, while one is pending, checks every minute.
-      m_epgRefetchDueAt = dispatcharr::ScheduleGuideRefetchForEvent(m_epgRefetchDueAt, now);
+      // Not at once: several sources often finish close together, and each fetch downloads the whole guide. The
+      // background thread runs it when due and, while one is pending, checks every minute.
+      m_epgRefetchDueAt = dispatcharr::ScheduleGuideRefetchForEvent(m_epgRefetchDueAt, now, m_epgLoadedAt);
     }
     else
     {
@@ -3371,8 +3370,8 @@ bool PVRDispatcharr::EnsureEpgLoaded()
     {
       m_epgRefetchDueAt = {};
       kodi::Log(ADDON_LOG_INFO,
-                "pvr.dispatcharr-unofficial: guide fetched again after a channel renumbering, past the server's "
-                "guide cache window");
+                "pvr.dispatcharr-unofficial: guide fetched again after a channel renumbering or a guide refresh on "
+                "the server");
     }
   }
   fetchLock.unlock();
@@ -4255,9 +4254,10 @@ try
     {
       tag.SetGenreDescription(dispatcharr::JoinCategories(entry.categories, EPG_STRING_TOKEN_SEPARATOR));
 
-      int genreType = EPG_GENRE_USE_STRING;
-      dispatcharr::MapCategoriesToGenreType(entry.categories, genreType);
-      tag.SetGenreType(genreType);
+      static_assert(dispatcharr::kEpgGenreUseString == EPG_GENRE_USE_STRING);
+      const dispatcharr::EpgGenre genre = dispatcharr::GenreForCategories(entry.categories);
+      tag.SetGenreType(genre.type);
+      tag.SetGenreSubType(genre.subType);
     }
 
     // >= 0, not > 0: season 0 (a "specials" episode) is a real,
@@ -5157,8 +5157,7 @@ try
   kodi::Log(ADDON_LOG_DEBUG, "pvr.dispatcharr-unofficial: OpenRecordedStream: recording %d viewerAsked=%d", id,
             viewerAsked ? 1 : 0);
   bool finishedPlaylistGone = false;
-  bool opened = useGrowingBuffer ? m_client.OpenInProgressRecordingStream(id, recording.GetRecordingTime(), streamId,
-                                                                          error, &finishedPlaylistGone)
+  bool opened = useGrowingBuffer ? m_client.OpenInProgressRecordingStream(id, streamId, error, &finishedPlaylistGone)
                                  : m_client.OpenRecordingStream(id, streamId, error, viewerAsked);
   // A leftover `_hls_dir` sent a finished recording down the HLS path (see
   // InProgressColdStartStep::kFinishedPlaylistGone); whatever is left of it is the finished file.
@@ -5343,9 +5342,12 @@ try
   case DispatcharrClient::RecordedStreamLookup::kOk:
     break;
   }
-  // The recording's real start time must not be 0/unset, see LiveTimeshiftStreamTimes::startTime's comment for
-  // why. ptsEnd is in microseconds and grows as the recording does, which is what gives real seeking and live-follow.
-  times.SetStartTime(recordedTimes.startTime);
+  // Start time 0, unlike a live channel's: VideoPlayer saves a resume point only when it is 0 (VideoPlayer.cpp,
+  // OnExit() and the item change in HandleMessages()), so the recording's real start left an in-progress recording
+  // without one. The seek bar problem a 0 causes (LiveTimeshiftStreamTimes::startTime) is CPVRGUITimesInfo's, which
+  // resets itself unless a channel is playing. ptsEnd is in microseconds and grows as the recording does, which is what
+  // gives real seeking and live-follow.
+  times.SetStartTime(0);
   times.SetPTSStart(0);
   times.SetPTSBegin(0);
   times.SetPTSEnd(recordedTimes.durationMs * 1000);

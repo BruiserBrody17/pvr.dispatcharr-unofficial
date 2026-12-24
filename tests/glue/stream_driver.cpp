@@ -1554,7 +1554,7 @@ static void ip_play(DispatcharrClient& cl, int recordMs, const char* faults, boo
             p = semi + 1;
           }
         });
-  bool ok = cl.OpenInProgressRecordingStream(7, time(nullptr) - 600, sid, err);
+  bool ok = cl.OpenInProgressRecordingStream(7, sid, err);
   INFO("ip open ok=%d in %ld ms err=%s", ok, ms() - t, err.c_str());
   if (!ok)
   {
@@ -1773,7 +1773,7 @@ static void ip_cascade(DispatcharrClient& cl)
   std::string err;
   int64_t sid = 0;
   long t = ms();
-  bool ok = cl.OpenInProgressRecordingStream(7, time(nullptr) - 600, sid, err);
+  bool ok = cl.OpenInProgressRecordingStream(7, sid, err);
   INFO("cascade open ok=%d in %ld ms err=%s", ok, ms() - t, err.c_str());
   ctl("ip_head_status=0");
   ctl("ip_head_seq=");
@@ -1838,7 +1838,7 @@ static void ip_cold_probe_stall(DispatcharrClient& cl, const std::string& mode)
   std::string err;
   int64_t sid = 0;
   const long t0 = ms();
-  const bool ok = cl.OpenInProgressRecordingStream(7, time(nullptr) - 600, sid, err);
+  const bool ok = cl.OpenInProgressRecordingStream(7, sid, err);
   const long took = ms() - t0;
   opened = true;
   if (silencer.joinable())
@@ -2277,8 +2277,7 @@ static void silent_open(DispatcharrClient& cl, bool inProgress)
   else
     ctl("manifest_hang=1");
   const long t0 = ms();
-  const bool ok = inProgress ? cl.OpenInProgressRecordingStream(7, time(nullptr) - 600, sid, err)
-                             : cl.OpenLiveTimeshiftStream("uuid", err);
+  const bool ok = inProgress ? cl.OpenInProgressRecordingStream(7, sid, err) : cl.OpenLiveTimeshiftStream("uuid", err);
   const long took = ms() - t0;
   INFO("silent %s open: ok=%d in %ld ms (budget %ld ms, timeout %ld ms) err=%s", inProgress ? "in-progress" : "live",
        ok, took, budgetMs, timeoutMs, err.c_str());
@@ -2589,7 +2588,7 @@ static void ip_blackhole_close(DispatcharrClient& cl, long limitMs)
   ctl("ip_reset=3");
   std::string err;
   int64_t sid = 0;
-  if (!cl.OpenInProgressRecordingStream(7, time(nullptr) - 600, sid, err))
+  if (!cl.OpenInProgressRecordingStream(7, sid, err))
   {
     FAIL("open: %s", err.c_str());
     return;
@@ -2640,7 +2639,7 @@ static void ip_tail_bound(DispatcharrClient& cl)
   ctl("ip_reset=3");
   std::string err;
   int64_t sid = 0;
-  if (!cl.OpenInProgressRecordingStream(7, time(nullptr) - 600, sid, err))
+  if (!cl.OpenInProgressRecordingStream(7, sid, err))
   {
     FAIL("open: %s", err.c_str());
     return;
@@ -2734,8 +2733,8 @@ static bool open_stream(DispatcharrClient& cl, int recId, OpenStream& st)
   st.recId = recId;
   st.inProgress = recId >= 7;
   st.pos = 0;
-  const bool ok = st.inProgress ? cl.OpenInProgressRecordingStream(recId, time(nullptr) - 600, st.sid, err)
-                                : cl.OpenRecordingStream(recId, st.sid, err);
+  const bool ok =
+      st.inProgress ? cl.OpenInProgressRecordingStream(recId, st.sid, err) : cl.OpenRecordingStream(recId, st.sid, err);
   if (!ok)
     FAIL("open of recording %d: %s", recId, err.c_str());
   return ok;
@@ -3825,7 +3824,7 @@ int main(int argc, char** argv)
       cl->OpenRecordingStream(5, sid, err);
       cl->ReadRecordedStream(sid, b.data(), 1000);
       int64_t sid2 = 0;
-      cl->OpenInProgressRecordingStream(7, time(nullptr), sid2, err);
+      cl->OpenInProgressRecordingStream(7, sid2, err);
       cl->ReadRecordedStream(sid2, b.data(), 1000);
       cl->AbortInFlightRequests();
     }

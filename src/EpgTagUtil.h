@@ -24,6 +24,21 @@ namespace dispatcharr
 // ones.
 bool MapCategoriesToGenreType(const std::vector<std::string>& categories, int& genreType);
 
+// The genre type and sub-type to report beside an entry's own category text (the genre description). Kodi shows that
+// text only when one of the two is EPG_GENRE_USE_STRING, and otherwise its own label for the type (CPVREpgInfoTag::
+// Genre(), Kodi 21 and 22), so a programme listed as "Football" and "Sports" read just "Sports". With a mapped type
+// the sub-type carries the marker: the type still colours the grid and drives the genre search. With none, the type
+// carries it, as before.
+//
+// kEpgGenreUseString mirrors Kodi's own EPG_GENRE_USE_STRING; PVRDispatcharr.cpp asserts that they agree.
+constexpr int kEpgGenreUseString = 0x100;
+struct EpgGenre
+{
+  int type = 0;
+  int subType = 0;
+};
+EpgGenre GenreForCategories(const std::vector<std::string>& categories);
+
 // Broadcast ids only need to be unique per channel/addon, not globally;
 // combining channel id with the *full* start time (not just its low bits)
 // is what actually keeps this stable across refreshes without colliding.
