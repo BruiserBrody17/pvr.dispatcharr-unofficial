@@ -6,6 +6,37 @@
 
 ### Fixed
 
+#### Dispatcharr gives two overlapping recordings of one programme the same output file
+
+**Opened 2026-11-18, from closing "Kodi 22 reads two finished recordings end to end at start" (`CLOSED_ITEMS.md`); seen
+on the lab's server (recorded under 0.33.0) and read in the `v0.34.1` source.** `_build_output_paths()`
+(`apps/channels/tasks.py`) renders a recording's path from the DVR templates, and avoids a clash only with an MKV that
+already exists and is not empty when the recording starts. The MKV is written by the remux at the end, so two
+recordings running at once whose templates render the same path both get it. Here it was one programme on two
+channels, started within 2 ms of each other, through the TV fallback template, whose file name is the start time. Both
+remuxes reported success, and left one file of tens of GB that ffmpeg reads with structural
+errors and two of each stream; both recordings list that one file. Not this addon's bug (it plays what the server
+serves), but one of the two recordings is lost outright, and Kodi 22 reads a third of the damaged file to make a
+thumbnail. Worth reporting to Dispatcharr: reserve the path when a recording starts (an empty placeholder would not be
+enough, since the check skips empty files), or add the recording id to a name that clashes with a running recording's.
+
+**Fixed upstream in Dispatcharr 0.35.0 and 0.35.1 (0.35.1 released 2026-12-23); checked live 2026-12-24, no change
+here.** 0.35.0 also skips a path another recording has saved (`claimed_paths` in `_build_output_paths()`, not in
+0.34.1), but a recording saved its path only after looking up artwork, so recordings starting together still got the
+same one. 0.35.1 chooses the path under a lock and saves it before anything else; the second
+recording gets a numbered name (`_2.mkv`). Checked on throwaway all-in-one servers of both versions, each channel
+playing a video of its own width so that a file shows whose recording it holds:
+
+| | 0.35.0 | 0.35.1 |
+| --- | --- | --- |
+| Four channels recording one title from the same second | one file for all four, each remux reported as a success, one channel's video in it | four files, each with its own channel's video |
+| Two overlapping recordings of one episode, 10 s apart | two files, the second `_2.mkv` | the same |
+| Deleting one of the four recordings | the other three have no file left | the other three keep theirs |
+
+Upgrading does not repair recordings that already share a file, and deleting one of them still removes it for the
+others: 0.35.1's `RecordingViewSet.destroy()` deletes the path without asking whether another recording lists it (read
+in its source). Not checked: a modular install, where the lock across worker processes is PostgreSQL's.
+
 #### Every guide load makes Kodi re-import every channel's guide, changed or not
 
 **Opened 2026-12-17, from the 2026-12-17 performance sweep; MEDIUM payoff, MEDIUM risk; pure compare unit-testable,
@@ -13780,7 +13811,7 @@ recordings were read again. The reader is Kodi 22's thumbnail extractor (`CDVDFi
 from `CVideoThumbLoader` on `JobWorker` threads), which opens each recording through the addon and seeks a third of the
 way in for its picture. What set the two apart: they were one programme recorded on two channels at once, Dispatcharr
 gave both the same output path ("Dispatcharr gives two overlapping recordings of one programme the same output file",
-`OPEN_ITEMS.md`), and their two remuxes left one MKV of tens of GB whose header mixes both (ffmpeg reports EBML length and
+above, fixed in Dispatcharr 0.35.1), and their two remuxes left one MKV of tens of GB whose header mixes both (ffmpeg reports EBML length and
 duplicate-element errors and four streams). With no usable index, the seek read the file linearly: tens of thousands of
 256 KiB reads per recording (a third of the file) over several minutes, after which Kodi
 closed each stream normally (`CloseRecordedStream()` on the same thread) and cached the thumbnail. The 2026-11-16 run

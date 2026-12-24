@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**87 open, 558 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**86 open, 559 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -16,8 +16,7 @@ confirmed. The open ones came from:
   client restart.
 - One user report from 2026-11-14: Off-mode live TV ending by itself on an Android tablet.
 - One user report from 2026-11-24 (GitHub issue #3): the repository offering nothing to 32-bit CoreELEC on Kodi 21.
-- Two from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections, and Dispatcharr
-  giving two overlapping recordings of one programme the same file.
+- One from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections.
 - One from the 2026-11-29 review and live check of the settings re-delivery's destroy fix: the half second a destroy
   waits before its abort reaches a request in flight.
 - Fourteen from the 2026-12-12 bug, security and hardening sweep (six read-only reviews by area against Dispatcharr
@@ -64,11 +63,11 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Open: Architectural / concurrency | 3 |
 | Open: Design decision needed | 2 |
 | Open: Release, CI and manual testing | 8 |
-| Open: Upstream (Dispatcharr) or documentation accuracy | 21 |
+| Open: Upstream (Dispatcharr) or documentation accuracy | 20 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 13 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 499 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 500 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -726,20 +725,6 @@ thread calls `GetWindow()`, which takes the graphics lock. The main thread, hold
 the event before destroying the handler, or not to join under it. A possible user workaround, untested live:
 `<epg><displayupdatepopup>false</displayupdatepopup> </epg>` in `advancedsettings.xml`, which keeps the handler from
 being created.
-
-#### Dispatcharr gives two overlapping recordings of one programme the same output file
-
-**Opened 2026-11-18, from closing "Kodi 22 reads two finished recordings end to end at start" (`CLOSED_ITEMS.md`); seen
-on the lab's server (recorded under 0.33.0) and read in the `v0.34.1` source.** `_build_output_paths()`
-(`apps/channels/tasks.py`) renders a recording's path from the DVR templates, and avoids a clash only with an MKV that
-already exists and is not empty when the recording starts. The MKV is written by the remux at the end, so two
-recordings running at once whose templates render the same path both get it. Here it was one programme on two
-channels, started within 2 ms of each other, through the TV fallback template, whose file name is the start time. Both
-remuxes reported success, and left one file of tens of GB that ffmpeg reads with structural
-errors and two of each stream; both recordings list that one file. Not this addon's bug (it plays what the server
-serves), but one of the two recordings is lost outright, and Kodi 22 reads a third of the damaged file to make a
-thumbnail. Worth reporting to Dispatcharr: reserve the path when a recording starts (an empty placeholder would not be
-enough, since the check skips empty files), or add the recording id to a name that clashes with a running recording's.
 
 #### Dispatcharr 0.34 leaks two Redis connections per plugin action, so Server-side mode stops working after about 2,000 actions
 
