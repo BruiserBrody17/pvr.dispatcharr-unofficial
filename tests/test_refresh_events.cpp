@@ -1,4 +1,5 @@
 #include "RefreshEvents.h"
+#include "Staleness.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -130,11 +131,11 @@ TEST_CASE("ClassifyRefreshEvent ignores a failed or unrelated refresh and anythi
     CHECK(ClassifyRefreshEvent(bad) == RefreshEventKind::kNone);
 }
 
-TEST_CASE("ScheduleGuideRefetchForEvent schedules past the exported guide's own cache", "[RefreshEvents]")
+TEST_CASE("ScheduleGuideRefetchForEvent schedules a fetch a minute after the refresh", "[RefreshEvents]")
 {
   const auto now = std::chrono::steady_clock::time_point{} + std::chrono::hours(10);
-  CHECK(ScheduleGuideRefetchForEvent({}, now) == now + std::chrono::seconds(330));
-  CHECK(kGuideRefetchAfterRefreshEvent > std::chrono::seconds(300)); // Dispatcharr's own cache of the exported guide
+  // Not past Dispatcharr's 300 s cache of the exported guide: the refresh has already retired it.
+  CHECK(ScheduleGuideRefetchForEvent({}, now, {}) == now + std::chrono::seconds(60));
 }
 
 TEST_CASE("ScheduleGuideRefetchForEvent keeps a fetch that is already scheduled past this event's window",
@@ -142,26 +143,56 @@ TEST_CASE("ScheduleGuideRefetchForEvent keeps a fetch that is already scheduled 
 {
   const auto now = std::chrono::steady_clock::time_point{} + std::chrono::hours(10);
   // A renumbering's follow-up, due well after this event's own window: it picks this refresh up too.
-  const auto later = now + std::chrono::seconds(331);
-  CHECK(ScheduleGuideRefetchForEvent(later, now) == later);
-  CHECK(ScheduleGuideRefetchForEvent(now + std::chrono::seconds(330), now) == now + std::chrono::seconds(330));
+  // Pulled in, it would be served the server's cached guide with the old channel numbers.
+  const auto later = now + kGuideRefetchAfterRenumber;
+  CHECK(ScheduleGuideRefetchForEvent(later, now, {}) == later);
+  CHECK(ScheduleGuideRefetchForEvent(now + std::chrono::seconds(61), now, {}) == now + std::chrono::seconds(61));
+  CHECK(ScheduleGuideRefetchForEvent(now + std::chrono::seconds(60), now, {}) == now + std::chrono::seconds(60));
   // Once the fetch has run (and cleared the schedule) the next event schedules afresh.
-  CHECK(ScheduleGuideRefetchForEvent({}, now + std::chrono::seconds(400)) == now + std::chrono::seconds(730));
+  CHECK(ScheduleGuideRefetchForEvent({}, now + std::chrono::seconds(400), {}) == now + std::chrono::seconds(460));
 }
 
-TEST_CASE("ScheduleGuideRefetchForEvent moves a fetch that would land inside this event's cache window",
+TEST_CASE("ScheduleGuideRefetchForEvent moves a fetch that would run before this event's window ends",
           "[RefreshEvents]")
 {
   const auto now = std::chrono::steady_clock::time_point{} + std::chrono::hours(10);
-  const auto due = now + std::chrono::seconds(330);
-  // A fetch due in 100 s, 30 s, now, or already overdue (running) would be served the old guide: it moves out.
-  CHECK(ScheduleGuideRefetchForEvent(now + std::chrono::seconds(100), now) == due);
-  CHECK(ScheduleGuideRefetchForEvent(now + std::chrono::seconds(329), now) == due);
-  CHECK(ScheduleGuideRefetchForEvent(now, now) == due);
-  CHECK(ScheduleGuideRefetchForEvent(now - std::chrono::seconds(20), now) == due);
+  const auto due = now + std::chrono::seconds(60);
+  // A fetch due sooner, now, or already overdue (running, perhaps on the guide from before this refresh) moves out.
+  CHECK(ScheduleGuideRefetchForEvent(now + std::chrono::seconds(30), now, {}) == due);
+  CHECK(ScheduleGuideRefetchForEvent(now + std::chrono::seconds(59), now, {}) == due);
+  CHECK(ScheduleGuideRefetchForEvent(now, now, {}) == due);
+  CHECK(ScheduleGuideRefetchForEvent(now - std::chrono::seconds(20), now, {}) == due);
   // A second source finishing a few seconds after the first moves it by those few seconds, not by a whole window.
   const auto first = now + kGuideRefetchAfterRefreshEvent;
-  CHECK(ScheduleGuideRefetchForEvent(first, now + std::chrono::seconds(5)) == first + std::chrono::seconds(5));
+  CHECK(ScheduleGuideRefetchForEvent(first, now + std::chrono::seconds(5), {}) == first + std::chrono::seconds(5));
+}
+
+TEST_CASE("ScheduleGuideRefetchForEvent keeps event fetches five minutes from the last load", "[RefreshEvents]")
+{
+  const auto now = std::chrono::steady_clock::time_point{} + std::chrono::hours(10);
+  using std::chrono::seconds;
+  CHECK(ScheduleGuideRefetchForEvent({}, now, now - seconds(100)) == now + seconds(200));
+  CHECK(ScheduleGuideRefetchForEvent({}, now, now) == now + seconds(300)); // never later than the 330 s it used to be
+  // Where the two windows meet, and a load long ago: the event's own minute decides.
+  CHECK(ScheduleGuideRefetchForEvent({}, now, now - seconds(240)) == now + seconds(60));
+  CHECK(ScheduleGuideRefetchForEvent({}, now, now - seconds(239)) == now + seconds(61));
+  CHECK(ScheduleGuideRefetchForEvent({}, now, now - std::chrono::hours(3)) == now + seconds(60));
+}
+
+TEST_CASE("ScheduleGuideRefetchForEvent serves sources finishing minutes apart with two loads", "[RefreshEvents]")
+{
+  using std::chrono::seconds;
+  const auto start = std::chrono::steady_clock::time_point{} + std::chrono::hours(10);
+  // Four sources, two minutes apart; the first one's fetch is loaded 80 s after its event.
+  const auto first = ScheduleGuideRefetchForEvent({}, start, start - std::chrono::hours(4));
+  CHECK(first == start + seconds(60));
+  const auto loaded = start + seconds(80);
+  auto due = ScheduleGuideRefetchForEvent({}, start + seconds(120), loaded);
+  CHECK(due == start + seconds(380));
+  due = ScheduleGuideRefetchForEvent(due, start + seconds(240), loaded);
+  CHECK(due == start + seconds(380));
+  due = ScheduleGuideRefetchForEvent(due, start + seconds(360), loaded);
+  CHECK(due == start + seconds(420)); // a minute after the last source, so it carries that one too
 }
 
 TEST_CASE("ClassifyRefreshEvent needs a finished progress of 100 to call a guide parsed", "[RefreshEvents]")

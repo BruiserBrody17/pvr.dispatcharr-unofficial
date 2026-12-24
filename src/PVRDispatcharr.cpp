@@ -2238,10 +2238,9 @@ void PVRDispatcharr::HandleRefreshEvent(dispatcharr::RefreshEventKind kind)
     std::lock_guard<std::mutex> lock(m_dataMutex);
     if (kind == dispatcharr::RefreshEventKind::kGuideParsed)
     {
-      // Not at once: Dispatcharr's own cache of the exported guide outlives the refresh, and an earlier fetch would
-      // download the old guide again (the same follow-up a channel renumbering schedules). The background thread
-      // runs it when due and, while one is pending, checks every minute.
-      m_epgRefetchDueAt = dispatcharr::ScheduleGuideRefetchForEvent(m_epgRefetchDueAt, now);
+      // Not at once: several sources often finish close together, and each fetch downloads the whole guide. The
+      // background thread runs it when due and, while one is pending, checks every minute.
+      m_epgRefetchDueAt = dispatcharr::ScheduleGuideRefetchForEvent(m_epgRefetchDueAt, now, m_epgLoadedAt);
     }
     else
     {
@@ -3202,8 +3201,8 @@ bool PVRDispatcharr::EnsureEpgLoaded()
     {
       m_epgRefetchDueAt = {};
       kodi::Log(ADDON_LOG_INFO,
-                "pvr.dispatcharr-unofficial: guide fetched again after a channel renumbering, past the server's "
-                "guide cache window");
+                "pvr.dispatcharr-unofficial: guide fetched again after a channel renumbering or a guide refresh on "
+                "the server");
     }
   }
   fetchLock.unlock();
@@ -3897,10 +3896,9 @@ try
   // low severity -- found via a project-wide review, not reproduced
   // live).
   std::string keyBefore = m_client.GetApiKey();
-  // startTime/ptsStart both zero: no meaningful wall-clock "show start" for
-  // a growing buffer/recording the way a scheduled EPG programme would
-  // have, so pts values here are purely self-relative rather than
-  // UTC-anchored -- see kodi-dev-kit's own PVRStreamTimes doc comments.
+  // ptsStart is zero, so the pts values here are purely self-relative
+  // rather than UTC-anchored -- see kodi-dev-kit's own PVRStreamTimes doc
+  // comments. What startTime has to be differs between the two branches.
   // ptsEnd is in microseconds and grows on every call as the growing
   // source's own manifest gets refreshed -- that growth, reported live, is
   // what gives real pause/rewind/live-follow instead of the
@@ -3941,12 +3939,11 @@ try
   }
   if (m_client.IsInProgressRecordingStreamOpen())
   {
-    // Same root cause/mechanism as the live-timeshift branch above (see its
-    // comment and GetInProgressRecordingStreamStartTime()'s), fixed the same
-    // way -- a real, non-zero startTime here. Simpler than the live case:
-    // the recording's own actual start time, not something computed from a
-    // cold-start trim, since a recording always plays from true byte 0.
-    times.SetStartTime(m_client.GetInProgressRecordingStreamStartTime());
+    // Start time 0, unlike the live branch above: VideoPlayer saves a resume point only when it is 0 (VideoPlayer.cpp,
+    // OnExit() and the item change in HandleMessages()), so the recording's real start left an in-progress recording
+    // without one. The seek bar problem a 0 causes (LiveTimeshiftStreamTimes::startTime) is CPVRGUITimesInfo's, which
+    // resets itself unless a channel is playing.
+    times.SetStartTime(0);
     times.SetPTSStart(0);
     times.SetPTSBegin(0);
     times.SetPTSEnd(m_client.GetInProgressRecordingStreamDurationMs() * 1000);
@@ -4111,9 +4108,10 @@ try
     {
       tag.SetGenreDescription(dispatcharr::JoinCategories(entry.categories, EPG_STRING_TOKEN_SEPARATOR));
 
-      int genreType = EPG_GENRE_USE_STRING;
-      dispatcharr::MapCategoriesToGenreType(entry.categories, genreType);
-      tag.SetGenreType(genreType);
+      static_assert(dispatcharr::kEpgGenreUseString == EPG_GENRE_USE_STRING);
+      const dispatcharr::EpgGenre genre = dispatcharr::GenreForCategories(entry.categories);
+      tag.SetGenreType(genre.type);
+      tag.SetGenreSubType(genre.subType);
     }
 
     // >= 0, not > 0: season 0 (a "specials" episode) is a real,
@@ -4972,8 +4970,7 @@ try
             "hlsDirStillPresent=%d",
             recording.GetRecordingId().c_str(), id, rec.isInProgress ? 1 : 0, rec.hlsDirStillPresent ? 1 : 0);
   bool finishedPlaylistGone = false;
-  bool opened = useGrowingBuffer ? m_client.OpenInProgressRecordingStream(id, recording.GetRecordingTime(), error,
-                                                                          &finishedPlaylistGone)
+  bool opened = useGrowingBuffer ? m_client.OpenInProgressRecordingStream(id, error, &finishedPlaylistGone)
                                  : m_client.OpenRecordingStream(id, error);
   // A leftover `_hls_dir` sent a finished recording down the HLS path (see
   // InProgressColdStartStep::kFinishedPlaylistGone); whatever is left of it is the finished file.

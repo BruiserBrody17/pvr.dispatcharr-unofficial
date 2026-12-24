@@ -136,7 +136,9 @@ what TVHeadend's own `pvr.hts` shows for the same kind of source:
   genre-based colour coding instead of every programme showing as "Other /
   Unknown" -- confirmed live: `["Series", "Sports non-event", ...]` now
   resolves to `Genre: Sports` in Kodi's own EPG info panel, not the
-  generic fallback.
+  generic fallback. Since 2026-12-24 the sub-type is `EPG_GENRE_USE_STRING`
+  when a type was mapped (`GenreForCategories()`), so the panel shows the
+  programme's own categories while the type still colours the grid.
 - `<credits>` sub-elements (confirmed live: `producer`/`actor` populated
   by this source; `director`/`writer`/`adapter`/`presenter`/`guest`/
   `commentator`/`composer`/`editor` also parsed for robustness even
@@ -581,18 +583,19 @@ refreshed on the server was noticed at the next `epg_refresh_hours` window (4 h 
 channel, or do not say (a channel sync that changed nothing, the usual scheduled refresh, costs nothing). Everything else, a
 failure included, is ignored. The two reactions:
 
-- A parsed guide schedules one more guide fetch **330 s later** through the schedule a channel renumbering already uses
-  (`m_epgRefetchDueAt`). The 330 s was chosen to clear Dispatcharr's 300 s cache of the exported guide, on the belief that a
-  refresh does not invalidate it; Dispatcharr 0.34.1's source (and its changelog since 0.29.0) shows the refresh retires that
-  cache before it sends this event, so the wait is longer than it needs to be (`OPEN_ITEMS.md`, "The guide is fetched again 330 s
-  after a server EPG refresh, though the server's cache is already cleared"). A second source finishing meanwhile keeps the
-  pending time, so at most one guide fetch starts per window however many events arrive. A manual channel renumbering does not
-  clear the cache, so its follow-up fetch keeps the full window.
+- A parsed guide schedules one more guide fetch **60 s later** through the schedule a channel renumbering already uses
+  (`m_epgRefetchDueAt`). The wait only gathers sources that finish close together: Dispatcharr retires its 300 s cache
+  of the exported guide before it sends this event (read in the 0.33.0, 0.34.1 and 0.35.0 sources, confirmed live on
+  0.35.0). It was 330 s until 2026-12-24, on the belief that a refresh did not (`CLOSED_ITEMS.md`, "The guide is fetched
+  again 330 s after a server EPG refresh, though the server's cache is already cleared"). A second source finishing
+  meanwhile moves the pending fetch to a minute after its own event, unless it is already due later. No event's fetch
+  runs within 300 s of the last guide load (`kGuideRefetchMinSpacing`), since each load has Kodi import every channel. A
+  manual channel renumbering does not clear the cache, so its follow-up fetch keeps the full 330 s.
 - A channel-changing M3U refresh ages the channel list to just-stale (never to the "never loaded" sentinel) and wakes the
   background thread, which fetches it: the lineup-change gate then decides whether Kodi is told, and a renumbering found by
   that fetch schedules its own guide refetch.
 
-Confirmed live (a real Kodi on the Linux test VM against the lab): a source finishing parsing was logged at once, the guide was downloaded again 392 s later (330 s plus the background thread's one-minute check while a fetch is pending), and an M3U refresh finishing had the channel list fetched 11 s later, which found a lineup change and resynced Kodi.
+Confirmed live (a real Kodi on the Linux test VM against the lab): a source finishing parsing was logged at once, the guide was downloaded again 392 s later (the wait was 330 s then, plus the background thread's one-minute check while a fetch is pending; 78 s with today's 60 s wait, 2026-12-24), and an M3U refresh finishing had the channel list fetched 11 s later, which found a lineup change and resynced Kodi.
 
 The glue harness's fake Dispatcharr speaks a minimal realtime socket (`/__ctl?ws_push=`), and `refresh_events` checks the M3U
 half end to end (a refresh that changed nothing causes no fetch, one that created channels causes one within seconds).

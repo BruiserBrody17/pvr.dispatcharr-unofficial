@@ -116,6 +116,16 @@ bool MapCategoriesToGenreType(const std::vector<std::string>& categories, int& g
   return false;
 }
 
+EpgGenre GenreForCategories(const std::vector<std::string>& categories)
+{
+  EpgGenre genre;
+  if (MapCategoriesToGenreType(categories, genre.type))
+    genre.subType = kEpgGenreUseString;
+  else
+    genre.type = kEpgGenreUseString;
+  return genre;
+}
+
 uint32_t ComputeBroadcastId(int channelUid, time_t startTime)
 {
   const uint32_t hash = static_cast<uint32_t>(channelUid) * 2654435761u + static_cast<uint32_t>(startTime);

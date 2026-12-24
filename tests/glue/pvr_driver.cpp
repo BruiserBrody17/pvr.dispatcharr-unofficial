@@ -765,6 +765,15 @@ int main(int argc, char** argv)
         FAIL("channel %u has no guide entries", ch.iUniqueId);
       if (dup)
         FAIL("channel %u lists %d guide entries with a duplicate id", ch.iUniqueId, dup);
+      // Every programme of the fake is in the category "News": the type colours Kodi's grid, the sub-type makes Kodi
+      // show the category text rather than its own name for the type.
+      for (auto& t : e.epg)
+        if (t.iGenreType != EPG_EVENT_CONTENTMASK_NEWSCURRENTAFFAIRS || t.iGenreSubType != EPG_GENRE_USE_STRING)
+        {
+          FAIL("channel %u: a guide entry has genre type 0x%x, sub-type 0x%x", ch.iUniqueId, (unsigned)t.iGenreType,
+               (unsigned)t.iGenreSubType);
+          break;
+        }
       // The icon and credits the fake gives by the title's last digit (fake_dispatcharr.py's xmltv()) reach Kodi, and
       // only on those programmes: EpgEntry keeps them in a side struct allocated only when one is set.
       {
@@ -1394,7 +1403,7 @@ int main(int argc, char** argv)
   {
     // The realtime socket tells the addon an M3U refresh finished: one that changed channels makes it fetch the channel
     // list again within moments; one that changed none (the usual scheduled refresh) costs nothing. (The EPG case
-    // schedules a fetch 330 s out, which is unit-tested but too slow for this harness.)
+    // schedules a fetch a minute out, which is unit-tested but too slow for this harness.)
     auto stat = [&](const char* key) -> long
     {
       const std::string all = http("/__stats");
@@ -2327,6 +2336,40 @@ int main(int argc, char** argv)
     ctl("edl_delay_ms=0");
     if (slow != 1)
       FAIL("an EDL answered after %ld ms gave %zu entries, expected the one break", slowMs, slow);
+  }
+  else if (what == "stream_times")
+  {
+    // One callback answers for both kinds of growing stream on Kodi 21, and Kodi needs opposite start times from them:
+    // a live buffer's must be real (0 breaks the seek bar), a recording's must be 0 (Kodi saves no resume point for a
+    // stream that reports another one).
+    Collected all;
+    for (int i = 0; i < 100 && all.channels.empty(); i++)
+    {
+      sleep_ms(100);
+      A()->GetChannels(I(), (PVR_HANDLE)&all, false);
+    }
+    PVR_STREAM_TIMES live{}, rec{};
+    if (all.channels.empty() || !A()->OpenLiveStream(I(), &all.channels[0]))
+      FAIL("the live stream did not open");
+    else
+    {
+      if (A()->GetStreamTimes(I(), &live) != PVR_ERROR_NO_ERROR || live.startTime == 0 || live.ptsEnd <= 0)
+        FAIL("live stream times: start %lld, ptsEnd %lld", (long long)live.startTime, (long long)live.ptsEnd);
+      A()->CloseLiveStream(I());
+    }
+    ctl("ip_reset=20");
+    PVR_RECORDING r{};
+    abi::setf(r.strRecordingId, "%d", 7);
+    r.recordingTime = time(nullptr) - 600;
+    abi::RecordedStream st;
+    if (!abi::OpenRecorded(I(), &r, st))
+      FAIL("the in-progress recording did not open");
+    else
+    {
+      if (abi::RecordedStreamTimes(I(), st, rec) != PVR_ERROR_NO_ERROR || rec.startTime != 0 || rec.ptsEnd <= 0)
+        FAIL("in-progress stream times: start %lld, ptsEnd %lld", (long long)rec.startTime, (long long)rec.ptsEnd);
+      abi::CloseRecorded(I(), st);
+    }
   }
   else if (what == "finished_hls_gone")
   {

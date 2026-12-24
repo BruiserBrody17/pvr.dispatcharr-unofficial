@@ -33,21 +33,28 @@ RefreshEventKind ClassifyRefreshEvent(const std::string& message);
 // The same for a message already parsed (ClassifyRealtimeUpdateMessage(), RealtimeUpdateParser.h).
 RefreshEventKind ClassifyRefreshEvent(const nlohmann::json& parsed);
 
-// How long after a finished EPG refresh the guide is fetched again. Chosen as past Dispatcharr's own 300 s cache of the
-// exported guide, on the belief that a refresh does not invalidate it. Dispatcharr 0.34.1's source shows it does (and
-// has since 0.29.0): parse_programs_for_source() calls invalidate_epg_chunk_cache() before it sends the final
-// "parsing_programs" success event this reacts to (apps/epg/tasks.py), so a fetch soon after would already be fresh.
-// The window still coalesces several sources finishing together; shortening it is docs/OPEN_ITEMS.md's "The guide is
-// fetched again 330 s after a server EPG refresh, though the server's cache is already cleared". A manual renumbering's
-// follow-up fetch (Staleness.h) does need the full window: that does not invalidate the cache.
-constexpr std::chrono::seconds kGuideRefetchAfterRefreshEvent{330};
+// How long after a finished EPG refresh the guide is fetched again. Only to gather sources that finish close together
+// into one download of the whole guide: Dispatcharr retires its 300 s cache of the exported guide before it sends the
+// final "parsing_programs" success event this reacts to (parse_programs_for_source() calls
+// invalidate_epg_chunk_cache(), apps/epg/tasks.py; read in 0.33.0, 0.34.1 and 0.35.0, in its changelog since 0.29.0).
+// It was 330 s on the belief that it did not. 60 s because the background thread looks once a minute while a fetch is
+// pending. A manual renumbering's follow-up fetch (Staleness.h) does need the full window: that does not retire the
+// cache.
+constexpr std::chrono::seconds kGuideRefetchAfterRefreshEvent{60};
+
+// The least time between a guide load and the next one a refresh event causes. Every load makes Kodi import every
+// channel's guide again, which takes a slow device many minutes, so sources finishing a few minutes apart share one.
+// With this an event's fetch still never waits longer than the 330 s it used to.
+constexpr std::chrono::seconds kGuideRefetchMinSpacing{300};
 
 // When the follow-up guide fetch for an event seen at `now` should run, given the one already scheduled
-// (`currentDueAt`, the zero time_point when none is). A fetch already scheduled for a time that is itself past this
-// event's own window keeps it: it will pick up this refresh too, and each fetch clears the schedule, so one guide
-// fetch serves every source that finishes inside the window. One scheduled sooner moves out to this event's window,
-// since fetching earlier would be served Dispatcharr's cached copy of the old guide and clear the schedule.
+// (`currentDueAt`, the zero time_point when none is) and when the guide was last loaded (`lastLoadedAt`, zero for
+// never): the event's window, or kGuideRefetchMinSpacing after that load if later. A fetch already scheduled for a time
+// that is itself past this event's own window keeps it: it will pick up this refresh too, and each fetch clears the
+// schedule, so one guide fetch serves every source that finishes inside the window. One scheduled sooner moves out to
+// this event's window, so the sources finishing together share it.
 std::chrono::steady_clock::time_point ScheduleGuideRefetchForEvent(std::chrono::steady_clock::time_point currentDueAt,
-                                                                   std::chrono::steady_clock::time_point now);
+                                                                   std::chrono::steady_clock::time_point now,
+                                                                   std::chrono::steady_clock::time_point lastLoadedAt);
 
 } // namespace dispatcharr

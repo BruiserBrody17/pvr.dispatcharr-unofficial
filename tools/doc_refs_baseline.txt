@@ -36,12 +36,14 @@ docs/CLOSED_ITEMS.md|function|FindLatestPendingTitleForChannel
 docs/CLOSED_ITEMS.md|function|FormatChannelNumberKey
 docs/CLOSED_ITEMS.md|function|GetAddonProperties
 docs/CLOSED_ITEMS.md|function|GetClientCapabilities
+docs/CLOSED_ITEMS.md|function|GetContentRanges
 docs/CLOSED_ITEMS.md|function|GetLiveTimeshiftStreamBeginMs
 docs/CLOSED_ITEMS.md|function|GetLiveTimeshiftStreamDurationMs
 docs/CLOSED_ITEMS.md|function|GetLiveTimeshiftStreamWallClockAnchor
 docs/CLOSED_ITEMS.md|function|GetLocalizedServerString
 docs/CLOSED_ITEMS.md|function|GetLocalizedString
 docs/CLOSED_ITEMS.md|function|GetRecordedStreamTimes
+docs/CLOSED_ITEMS.md|function|GetRecordingTime
 docs/CLOSED_ITEMS.md|function|GetText
 docs/CLOSED_ITEMS.md|function|GetTimezoneBias
 docs/CLOSED_ITEMS.md|function|IsApiKeyValidFor
@@ -141,8 +143,6 @@ docs/OPEN_ITEMS.md|function|CreateChannelEpg
 docs/OPEN_ITEMS.md|function|Deinit
 docs/OPEN_ITEMS.md|function|Destroy
 docs/OPEN_ITEMS.md|function|GetClient
-docs/OPEN_ITEMS.md|function|GetContentRanges
-docs/OPEN_ITEMS.md|function|GetRecordedStreamTimes
 docs/OPEN_ITEMS.md|function|GetResumePoint
 docs/OPEN_ITEMS.md|function|GetWindow
 docs/OPEN_ITEMS.md|function|IsWindowActive
@@ -152,6 +152,7 @@ docs/OPEN_ITEMS.md|function|SettingsWritesBlocked
 docs/OPEN_ITEMS.md|function|StopClient
 docs/OPEN_ITEMS.md|function|UpdateEPG
 docs/OPEN_ITEMS.md|function|WaitForUpdateFinish
+docs/OPEN_ITEMS.md|function|_dispatch_late_mapped_epg_parses
 docs/OPEN_ITEMS.md|function|_dvr_capture_url
 docs/OPEN_ITEMS.md|function|_ghost_timeout_for_client
 docs/OPEN_ITEMS.md|function|_resolve_recording_storage_path
@@ -235,6 +236,7 @@ docs/TIMESHIFT.md|function|CheckDependencies
 docs/TIMESHIFT.md|function|CloseFile
 docs/TIMESHIFT.md|function|ClosePVRStream
 docs/TIMESHIFT.md|function|GetBlockSize
+docs/TIMESHIFT.md|function|GetInProgressRecordingStreamStartTime
 docs/TIMESHIFT.md|function|GetTimes
 docs/TIMESHIFT.md|function|Install
 docs/TIMESHIFT.md|function|InstallFromZip

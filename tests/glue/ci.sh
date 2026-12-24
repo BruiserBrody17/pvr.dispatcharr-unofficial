@@ -145,6 +145,7 @@ run "PVR: refresh skips the recordings with no rule due" BIN=pvr_harness T=60 --
 run "PVR: refresh reads the recordings for a rule due" BIN=pvr_harness T=60 -- refresh_fetches 0 due
 run "PVR: M3U refresh event"       BIN=pvr_harness T=60 -- refresh_events
 run "PVR: server offset vs table"   BIN=pvr_harness T=60 -- offset_cross_check
+run "PVR: start time of a live stream and a recording" BIN=pvr_harness T=60 -- stream_times
 run "PVR: finished recording, playlist gone" BIN=pvr_harness T=60 -- finished_hls_gone
 run "PVR: URLs handed to Kodi with verification off" BIN=pvr_harness T=60 -- tls_urls
 run "PVR: unlisted server zone, first start" BIN=pvr_harness T=60 -- zone_unlisted 0 unset
