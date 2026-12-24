@@ -10,7 +10,12 @@ Versions before `0.2.0` aren't itemized here -- that was this project's
 initial scaffold and buildout, before it had any tagged releases to
 compare against.
 
-## [Unreleased] -- addon
+## [0.14.9] - 2026-12-24
+
+For Kodi 22 only, and still built against Kodi 22.0 RC1, so it is a pre-release like `0.14.8`; it also runs on Kodi
+22.0 RC2. Kodi 21 users want `0.13.9` (tag `0.13.9-Omega`), which has the same changes. It bundles `timeshift_buffer`
+`0.8.23` (below), which needs redeploying to Dispatcharr followed by a Dispatcharr restart, and an unchanged
+`recording_edl` `0.2.6`. It carries the same eight downloads as `0.14.8`.
 
 ### Fixed
 
@@ -28,7 +33,7 @@ compare against.
 - After fetching the guide, the addon has Kodi update only the channels whose guide changed, and all of them about
   every 12 hours. It used to be every channel after every fetch, which kept slow devices busy for nothing.
 
-## `timeshift_buffer` [0.8.23] - Unreleased
+## `timeshift_buffer` [0.8.23] - 2026-12-24
 
 Plugin only. **Requires redeploying the updated plugin to Dispatcharr, then restarting Dispatcharr.** Works with every
 addon release.
