@@ -652,3 +652,21 @@ TEST_CASE("a timestamp one tick after the clock's epoch is a real one, not the n
   CHECK(IsRetryDue(zero, soonAfter, std::chrono::hours(12)));
   CHECK_FALSE(ShouldThrottleRefresh(false, zero, soonAfter, std::chrono::hours(12)));
 }
+
+TEST_CASE("ShouldTellAllGuides is due at first, after twelve hours, and before a gap of more than a day", "[Staleness]")
+{
+  using std::chrono::hours;
+  using std::chrono::minutes;
+  const auto told = std::chrono::steady_clock::time_point{} + hours(1000);
+
+  CHECK(ShouldTellAllGuides({}, told, hours(4)));
+  CHECK_FALSE(ShouldTellAllGuides(told, told + minutes(1), hours(4)));
+  CHECK_FALSE(ShouldTellAllGuides(told, told + hours(12) - minutes(1), hours(4)));
+  CHECK(ShouldTellAllGuides(told, told + hours(12), hours(4)));
+
+  // The next ordinary load would come about a day or more after the last full round.
+  CHECK_FALSE(ShouldTellAllGuides(told, told + hours(11), hours(11)));
+  CHECK_FALSE(ShouldTellAllGuides(told, told + hours(3) - minutes(1), hours(20)));
+  CHECK(ShouldTellAllGuides(told, told + hours(3), hours(20)));
+  CHECK(ShouldTellAllGuides(told, told + minutes(5), hours(24)));
+}

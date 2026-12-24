@@ -2313,25 +2313,7 @@ void PVRDispatcharr::StartChannelEpgRefreshThread()
                       kodi::Log(ADDON_LOG_DEBUG,
                                 "pvr.dispatcharr-unofficial: background thread refreshed channels/groups");
                   }
-                  if (EnsureEpgLoaded())
-                  {
-                    if (m_debugLogging)
-                      kodi::Log(ADDON_LOG_DEBUG, "pvr.dispatcharr-unofficial: background thread refreshed EPG");
-                    // No bulk/whole-guide equivalent exists in Kodi's PVR API --
-                    // TriggerEpgUpdate() is per-channel only (confirmed in
-                    // kodi-dev-kit's PVR.h). Channel/EPG refreshes are already coarse
-                    // (hours, not minutes), so iterating every known channel here
-                    // isn't a hot path.
-                    std::vector<int> channelUids;
-                    {
-                      std::lock_guard<std::mutex> lock(m_dataMutex);
-                      channelUids.reserve(m_channels.size());
-                      for (const auto& ch : m_channels)
-                        channelUids.push_back(ch.id);
-                    }
-                    for (int uid : channelUids)
-                      TriggerEpgUpdate(static_cast<unsigned int>(uid));
-                  }
+                  RefreshGuide();
 
                   // See dispatcharr::ShouldUseShortChannelEpgRefreshWait()'s own
                   // comment (Staleness.h): a fixed 10-minute wait regardless of
@@ -2373,6 +2355,54 @@ void PVRDispatcharr::StartChannelEpgRefreshThread()
     kodi::Log(ADDON_LOG_ERROR, "pvr.dispatcharr-unofficial: could not start the ChannelEpgRefresh thread: %s",
               e.what());
   }
+}
+
+void PVRDispatcharr::RefreshGuide()
+{
+  const auto allToldAt = std::exchange(m_allGuidesToldAt, {});
+  dispatcharr::GuideMap heldBefore;
+  if (EnsureEpgLoaded(heldBefore))
+    TellKodiOfChangedGuides(heldBefore, allToldAt);
+  else
+    m_allGuidesToldAt = allToldAt;
+}
+
+void PVRDispatcharr::TellKodiOfChangedGuides(const dispatcharr::GuideMap& heldBefore,
+                                             std::chrono::steady_clock::time_point allToldAt)
+{
+  const auto startedAt = std::chrono::steady_clock::now();
+  const bool slept = m_tellAllGuides.exchange(false);
+  const bool tellAll =
+      slept || dispatcharr::ShouldTellAllGuides(allToldAt, startedAt, std::chrono::hours(m_epgRefreshHours));
+
+  std::vector<std::pair<int, std::string>> keys;
+  {
+    std::lock_guard<std::mutex> lock(m_dataMutex);
+    keys = dispatcharr::GuideKeysInLineupOrder(m_channels, m_ambiguousChannelNumbers);
+  }
+  const time_t now = time(nullptr);
+  std::size_t told = 0;
+  for (const auto& [uid, key] : keys)
+  {
+    {
+      // Taken per channel: every channel switch and guide call waits on this mutex, and comparing a whole large guide
+      // takes tens of milliseconds. A renumbering that clears the guide meanwhile only makes the rest look changed.
+      std::lock_guard<std::mutex> lock(m_dataMutex);
+      if (!tellAll && !m_guideAsksOwed.count(uid) &&
+          !dispatcharr::ShouldTellChannelGuide(uid, key, m_guideKeysTold, heldBefore, m_epgByChannelNumber, now))
+        continue;
+      m_guideAsksOwed.insert(uid); // before the trigger, which Kodi may act on at once
+    }
+    TriggerEpgUpdate(static_cast<unsigned int>(uid));
+    ++told;
+  }
+  m_guideKeysTold = std::unordered_map<int, std::string>(keys.begin(), keys.end());
+  m_allGuidesToldAt = tellAll ? startedAt : allToldAt;
+  if (m_debugLogging)
+    kodi::Log(
+        ADDON_LOG_DEBUG,
+        "pvr.dispatcharr-unofficial: background thread refreshed EPG; asked Kodi to update %zu of %zu channel(s)%s",
+        told, keys.size(), tellAll ? " (all are due)" : "");
 }
 
 void PVRDispatcharr::RequestGuideFetchIfWanted()
@@ -2851,6 +2881,7 @@ try
     m_epgLastFailedAt = {};
     m_epgDurableFailureCount = 0;
   }
+  m_tellAllGuides = true;
   m_client.InvalidateAccessToken();
   // Kodi 22 blocks the client's calls between OnSystemSleep() and this call, and drops a connection report made in
   // that window (ConnectionReportLatch::RequestResend()). Kodi 21 does not block them there, so this changes nothing.
@@ -3110,8 +3141,9 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
   return true;
 }
 
-bool PVRDispatcharr::EnsureEpgLoaded()
+bool PVRDispatcharr::EnsureEpgLoaded(dispatcharr::GuideMap& heldBefore)
 {
+  heldBefore.clear();
   auto now = std::chrono::steady_clock::now();
   // The gate (stale or a refetch due, and the failure backoff run out -- see
   // m_channelsLastFailedAt's own comment for the per-channel-hammering fix the
@@ -3133,8 +3165,9 @@ bool PVRDispatcharr::EnsureEpgLoaded()
 
   // See m_epgFetchMutex's own comment: a second caller that found the guide
   // stale at the same moment waits here, then finds the first one's result,
-  // and returns true (a load newer than this call's own `now` exists) so its
-  // per-channel TriggerEpgUpdate() pass still runs. Only the background thread
+  // and returns true (a load newer than this call's own `now` exists) with
+  // `heldBefore` empty, so its TellKodiOfChangedGuides() still runs and counts
+  // every channel with a guide as changed. Only the background thread
   // calls this since 2026-10-03, so in practice nobody waits here; kept as the
   // guard it is, should a second caller ever be added.
   std::unique_lock<std::mutex> fetchLock(m_epgFetchMutex);
@@ -3360,8 +3393,8 @@ bool PVRDispatcharr::EnsureEpgLoaded()
     }
     epgNeverLoadedBefore = dispatcharr::HasNeverLoadedSuccessfully(m_epgLoadedAt);
     summary = dispatcharr::SummariseGuideLoad(parsed, m_channels, m_ambiguousChannelNumbers);
-    // swap, not move-assign: the previous guide is destroyed below, outside m_dataMutex, which every channel switch
-    // and guide call also takes (freeing it took 12 ms at 80,000 entries and 312 ms at 1.5 million).
+    // swap, not move-assign: the previous guide goes to the caller, which destroys it outside m_dataMutex, which every
+    // channel switch and guide call also takes (freeing it took 12 ms at 80,000 entries and 312 ms at 1.5 million).
     m_epgByChannelNumber.swap(parsed);
     m_epgLoadedAt = std::chrono::steady_clock::now();
     m_epgLastFailedAt = {};
@@ -3375,7 +3408,7 @@ bool PVRDispatcharr::EnsureEpgLoaded()
     }
   }
   fetchLock.unlock();
-  parsed = {};
+  heldBefore = std::move(parsed);
   kodi::Log(summary.LooksWrong() ? ADDON_LOG_WARNING : ADDON_LOG_INFO,
             "pvr.dispatcharr-unofficial: guide loaded: %zu programme(s) under %zu channel id(s); %zu of %zu channel(s) "
             "have a guide, %zu left out for sharing a channel number",
@@ -4208,8 +4241,15 @@ try
   // Confirmed against a live instance: Dispatcharr's XMLTV export keys
   // <channel id="..."> by channel_number, not tvg_id (see XmlTvParser.h).
   auto it = m_epgByChannelNumber.find(channelNumberKey);
+  // Kodi has come for the channel only once it has the answer: one that throws below, or the empty ones above for a
+  // channel that is missing or shares its number just now, leave it owed (m_guideAsksOwed).
+  const bool settlesAsk = dispatcharr::IsWholeGuideAsk(start, end);
   if (it == m_epgByChannelNumber.end())
+  {
+    if (settlesAsk)
+      m_guideAsksOwed.erase(channelUid);
     return PVR_ERROR_NO_ERROR;
+  }
 
   for (const auto& entry : it->second)
   {
@@ -4287,6 +4327,8 @@ try
 
     results.Add(tag);
   }
+  if (settlesAsk)
+    m_guideAsksOwed.erase(channelUid);
   return PVR_ERROR_NO_ERROR;
 }
 catch (...)

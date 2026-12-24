@@ -374,4 +374,22 @@ inline bool IsFetchStillCurrent(uint64_t generationAtStart, uint64_t generationN
   return generationAtStart == generationNow;
 }
 
+// Whether a guide load that finished at `now` should have Kodi import every channel's guide again, not only the changed
+// ones. Kodi drops programmes past its future window (epg.futuredaystodisplay, from one day) and picks them up later in
+// its own pass, but that can be set as rare as every 48 hours (epg.epgupdate); a full round is then what keeps the far
+// end of an unchanged guide filled. Normally twelve hours apart. Only a guide load can start one, so it comes early
+// when the next ordinary load would leave a day between rounds, the shortest window; 23 hours, because that load can be
+// some minutes late (the background thread looks every ten, and the fetch takes time). Zero `lastToldAllAt`: never.
+constexpr std::chrono::hours kTellAllGuidesAfter{12};
+constexpr std::chrono::hours kTellAllGuidesAtLatest{23};
+inline bool ShouldTellAllGuides(std::chrono::steady_clock::time_point lastToldAllAt,
+                                std::chrono::steady_clock::time_point now,
+                                std::chrono::steady_clock::duration guideRefreshInterval)
+{
+  if (lastToldAllAt.time_since_epoch().count() == 0)
+    return true;
+  const auto since = now - lastToldAllAt;
+  return since >= kTellAllGuidesAfter || since + guideRefreshInterval >= kTellAllGuidesAtLatest;
+}
+
 } // namespace dispatcharr

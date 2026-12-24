@@ -211,7 +211,10 @@ cache stale and actually refreshes it, it also calls
 (once per known channel -- confirmed against kodi-dev-kit's `PVR.h` that
 there's no bulk/whole-guide trigger) so Kodi picks up the change promptly
 rather than waiting out its own separate `epg.epgupdate` polling interval
-mentioned above.
+mentioned above. Since 2026-12-24 `TriggerEpgUpdate()` goes only to the channels whose guide the load changed, and to
+all of them at the first load, after a wake and about every 12 hours; a channel Kodi has not come for since it was last
+told is told again (`TellKodiOfChangedGuides()`; `CLOSED_ITEMS.md`, "Every guide load makes
+Kodi re-import every channel's guide, changed or not").
 
 **Changed 2026-10-03: Kodi's own threads no longer call `EnsureEpgLoaded()`
 at all.** `GetEPGForChannel()` calls `RequestGuideFetchIfWanted()` instead,
@@ -589,7 +592,7 @@ failure included, is ignored. The two reactions:
   0.35.0). It was 330 s until 2026-12-24, on the belief that a refresh did not (`CLOSED_ITEMS.md`, "The guide is fetched
   again 330 s after a server EPG refresh, though the server's cache is already cleared"). A second source finishing
   meanwhile moves the pending fetch to a minute after its own event, unless it is already due later. No event's fetch
-  runs within 300 s of the last guide load (`kGuideRefetchMinSpacing`), since each load has Kodi import every channel. A
+  runs within 300 s of the last guide load (`kGuideRefetchMinSpacing`), since each load downloads the whole guide and has Kodi import what it changed. A
   manual channel renumbering does not clear the cache, so its follow-up fetch keeps the full 330 s.
 - A channel-changing M3U refresh ages the channel list to just-stale (never to the "never loaded" sentinel) and wakes the
   background thread, which fetches it: the lineup-change gate then decides whether Kodi is told, and a renumbering found by

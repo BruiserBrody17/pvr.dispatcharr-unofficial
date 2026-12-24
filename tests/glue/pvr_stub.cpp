@@ -307,8 +307,12 @@ static void t_member(void*, const PVR_HANDLE h, const PVR_CHANNEL_GROUP_MEMBER* 
   r->members.push_back(*c);
   r->members.back().strGroupName = r->Own(r->members.back().strGroupName);
 }
+// While set, taking a guide entry throws, as an answer that runs out of memory halfway does.
+std::atomic<bool> g_throwInEpgTransfer{false};
 static void t_epg(void*, const PVR_HANDLE h, const EPG_TAG* c)
 {
+  if (g_throwInEpgTransfer)
+    throw std::bad_alloc();
   auto* r = (Collected*)h;
   std::lock_guard<std::mutex> g(r->mu);
   r->epg.push_back(*c);
@@ -373,9 +377,14 @@ static void t_trigger(void*)
 {
   g_triggerCount++;
 }
-static void t_trigger_epg(void*, unsigned int)
+// The channels the addon asked Kodi to import the guide of again, in order.
+std::mutex g_epgTriggerMu;
+std::vector<unsigned int> g_epgTriggers;
+static void t_trigger_epg(void*, unsigned int channelUid)
 {
   g_triggerCount++;
+  std::lock_guard<std::mutex> lock(g_epgTriggerMu);
+  g_epgTriggers.push_back(channelUid);
 }
 // Every ConnectionStateChange the addon made, in order, for the connection_state scenario.
 std::mutex g_connMu;

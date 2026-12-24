@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**87 open, 557 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**87 open, 558 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -26,7 +26,7 @@ confirmed. The open ones came from:
 - Fifteen from the 2026-12-17 security sweep (five read-only reviews by attack surface against Dispatcharr 0.34.1's
   source, each finding checked against the code): nine with a known fix, three in `tools/` and two on the build and CI
   (the addon's hardening flags, the Windows runner's guard), and one sweep note (`.gitignore`).
-- Thirteen from the 2026-12-17 performance sweep (five read-only reviews by area against Dispatcharr 0.34.1's
+- Twelve from the 2026-12-17 performance sweep (five read-only reviews by area against Dispatcharr 0.34.1's
   source, each proposal checked against the code), all under Refactoring and optimization; two need a design
   decision first (the guide-fetch skip, the shorter ffmpeg probe).
 - Nine from the 2026-12-18 human-facing documentation sweep (five read-only reviews by doc area): the restructures
@@ -52,6 +52,7 @@ confirmed. The open ones came from:
 - Three from the 2026-12-23 `timeshift_buffer` 0.8.23 work: a buffer in an earlier storage path on a modular install, a
   symbolic link the scrub cannot remove, and Dispatcharr 0.35.0 answering a plugin's delete with a 500.
 - One from the 2026-12-24 review of the shorter guide refetch: channels mapped while a guide source refreshes.
+- One from the 2026-12-24 live check of the changed-channels guide update: Kodi discarding the first round at its start.
 
 Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
 in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
@@ -59,15 +60,15 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 6 |
-| Open: Fix known, not yet done | 25 |
+| Open: Fix known, not yet done | 26 |
 | Open: Architectural / concurrency | 3 |
 | Open: Design decision needed | 2 |
 | Open: Release, CI and manual testing | 8 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 21 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
-| Open: Refactoring and optimization | 14 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 498 |
+| Open: Refactoring and optimization | 13 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 499 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -497,6 +498,18 @@ functions; unit-testable.** The orphan scrub takes a link named with a channel U
 a tombstone. `shutil.rmtree()` refuses a link, so the tombstone stays and every later pass logs a traceback for it. What
 the link points to is not touched. Nothing in the plugin makes such links. Fix: unlink a tombstone that is itself a link,
 in `_remove_tree()` and `_scrub_tombstones()`.
+
+#### Kodi discards the guide updates asked for before its PVR manager has started
+
+**Opened 2026-12-24, from the live check of the changed-channels guide update (Kodi 22.0 RC2); LOW; latency; confirmed
+live; older than that change.** The background thread loads the guide as soon as the instance exists. When that finishes
+before Kodi's PVR manager starts (`CPVRManager::Process()` first calls `UnloadComponents()`, which empties the queue of
+update requests), every `TriggerEpgUpdate()` of that round is lost. With a guide database from an earlier run Kodi then
+shows that older guide until its own pass (`epg.epgupdate`, 2 hours by default) or the addon's next load, which tells it
+of every channel again (`m_guideAsksOwed`). Seen with a small guide that loaded 18 ms before the manager; a large guide
+usually loads after it. Fix: tell the owed channels again once Kodi has come for anything the manager asks for only
+after that point, or on the background thread's next cycle, whichever is simpler to prove; check that a slow device
+still in its first round is not told twice.
 
 ### Architectural / concurrency
 
@@ -1201,24 +1214,6 @@ some periodic fetch must stay; re-pointing a channel at other EPG data moves no 
 moves on a failed refresh (an extra fetch only); whether a non-admin account may read the sources list is unchecked.
 Found by reading the code and 0.34.1's source, nothing measured. The staleness decision is pure (`Staleness.h`); the
 sources check is live-only.
-
-#### Every guide load makes Kodi re-import every channel's guide, changed or not
-
-**Opened 2026-12-17, from the 2026-12-17 performance sweep; MEDIUM payoff, MEDIUM risk; pure compare unit-testable,
-trigger loop live/glue.** After any successful `EnsureEpgLoaded()` the refresh thread calls `TriggerEpgUpdate()` for
-every channel. Read in Kodi 22's source: each becomes a forced update, a full `GetEPGForChannel()` for that channel and
-an `UpdateEntries()` pass that reads the channel's stored tags from SQLite and scans them once per new tag. This comes
-on top of Kodi's own `epg.epgupdate` pass, so at defaults the whole lineup is re-imported up to 18 times a day instead
-of 12, and far more with a short `epg_refresh_hours`; `docs/BUILDING.md` already records an old Android device still in
-its first all-channels round after 28 minutes. Proposal: after the swap the old guide belongs to the worker, so compare
-each channel's old and new entries (under `m_dataMutex` one channel at a time) and trigger only channels whose guide
-changed, are new, or changed guide key or ambiguity, always on the first load, with a maximum-silence fallback like
-`kChannelSyncMaxSilenceHours`. The compare must drop old entries that merely aged out (the server filters on end time
-against now minus the past days, so every list's head moves on every fetch) and then require equality on every field
-`GetEPGForChannel()` emits. Measured (x86): 12.8 ms for 200,000 entries, 53 ms for 800,000, off Kodi's threads. Tests:
-Catch2 table for the compare (aged-out head, new tail entry, changed title, new past entries with catch-up on, empty to
-non-empty), a glue scenario counting triggers over two identical loads and one with a single channel changed, and a live
-check that an edited programme still shows promptly.
 
 #### The bundled pugixml is built without its compact mode
 

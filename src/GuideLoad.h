@@ -9,6 +9,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace dispatcharr
@@ -38,6 +39,89 @@ inline bool ShouldKeepHeldGuide(const GuideMap& held, const GuideMap& fetched, t
                        return std::any_of(channel.second.begin(), channel.second.end(),
                                           [now](const EpgEntry& entry) { return entry.endTime > now; });
                      });
+}
+
+// Every field GetEPGForChannel() hands to Kodi, and the few it holds back (a <date> without an episode). The bindings
+// name every member on purpose: a field added to either struct fails to compile here until it is compared too.
+inline bool IsSameProgramme(const EpgEntry& a, const EpgEntry& b)
+{
+  const auto& [title, subtitle, description, firstAired, categories, extras, startTime, endTime, year, seasonNumber,
+               episodeNumber, isNew, isPremiere, isLive] = a;
+  if (startTime != b.startTime || endTime != b.endTime || year != b.year || seasonNumber != b.seasonNumber ||
+      episodeNumber != b.episodeNumber || isNew != b.isNew || isPremiere != b.isPremiere || isLive != b.isLive ||
+      title != b.title || subtitle != b.subtitle || description != b.description || firstAired != b.firstAired ||
+      categories != b.categories)
+    return false;
+  const EpgEntryExtras* mine = extras.Get();
+  const EpgEntryExtras* theirs = b.extras.Get();
+  if (!mine || !theirs)
+    return mine == theirs; // Set() keeps nothing for all-empty extras, so none and some always differ
+  const auto& [iconPath, cast, director, writer] = *mine;
+  return iconPath == theirs->iconPath && cast == theirs->cast && director == theirs->director &&
+         writer == theirs->writer;
+}
+
+// Whether Kodi would learn anything from asking for this channel's guide again. Programmes that were held and are gone
+// do not count once they have ended: the server's export drops them as they age out, so every list loses its head on
+// every fetch, and Kodi keeps what it was given (it merges an answer into its own tags and never deletes for an entry
+// that is missing). Everything else does count, in order, so a wrong "changed" costs one needless import, and
+// "unchanged" means that each fetched programme was matched to a held one. That Kodi really took the held ones is not
+// decided here: it can lose a request to update a channel, which IsWholeGuideAsk() is for.
+inline bool HasChannelGuideChanged(const std::vector<EpgEntry>& held, const std::vector<EpgEntry>& fetched, time_t now)
+{
+  auto old = held.begin();
+  for (const EpgEntry& entry : fetched)
+  {
+    while (old != held.end() && old->endTime <= now && !IsSameProgramme(*old, entry))
+      ++old;
+    if (old == held.end() || !IsSameProgramme(*old, entry))
+      return true;
+    ++old;
+  }
+  return std::any_of(old, held.end(), [now](const EpgEntry& entry) { return entry.endTime > now; });
+}
+
+// The guide key each channel (by id) is answered from, empty for one refused a guide (a shared number, or none usable).
+// In lineup order, which is the order Kodi is told in: a slow device takes minutes over a full round, so the channels
+// at the top of the list should come first.
+inline std::vector<std::pair<int, std::string>>
+GuideKeysInLineupOrder(const std::vector<Channel>& channels, const std::unordered_set<std::string>& sharedNumbers)
+{
+  std::vector<std::pair<int, std::string>> keys;
+  keys.reserve(channels.size());
+  for (const auto& channel : channels)
+  {
+    std::string key = ChannelGuideKey(channel);
+    if (sharedNumbers.count(key))
+      key.clear();
+    keys.emplace_back(channel.id, std::move(key));
+  }
+  return keys;
+}
+
+// Whether Kodi is to be told of channel `id` after a guide load. `keysBefore` is what GuideKeysInLineupOrder() said at
+// the previous load: a channel that is new since then, or answered from another key (its number stopped being shared),
+// is told whatever the guide says, because Kodi may never have been given that key's programmes for it.
+inline bool ShouldTellChannelGuide(int id, const std::string& key,
+                                   const std::unordered_map<int, std::string>& keysBefore, const GuideMap& heldBefore,
+                                   const GuideMap& guide, time_t now)
+{
+  const auto before = keysBefore.find(id);
+  if (before == keysBefore.end() || before->second != key)
+    return true;
+  static const std::vector<EpgEntry> kNone;
+  const auto old = heldBefore.find(key);
+  const auto current = guide.find(key);
+  return HasChannelGuideChanged(old == heldBefore.end() ? kNone : old->second,
+                                current == guide.end() ? kNone : current->second, now);
+}
+
+// Whether a GetEPGForChannel() call is Kodi updating the channel, as opposed to looking up one programme it is missing
+// (CPVREpg::GetTagBetween(), over about that programme's length). An update spans the past days plus the future days to
+// show, and the latter are at least one.
+inline bool IsWholeGuideAsk(time_t start, time_t end)
+{
+  return end - start >= 24 * 60 * 60;
 }
 
 // What one guide load amounted to, for the log: "the guide is empty but channels play" has several causes that look

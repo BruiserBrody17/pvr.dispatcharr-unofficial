@@ -164,6 +164,7 @@ run "PVR: held settings wait for Kodi after a missed save" BIN=pvr_harness T=60 
 run "PVR: held API key leaves a key the user entered" BIN=pvr_harness T=60 -- held_writes 0 typed
 run "PVR: held API key leaves a key Kodi stored first" BIN=pvr_harness T=60 -- held_writes 0 stored_typed
 run "PVR: M3U refresh event"       BIN=pvr_harness T=60 -- refresh_events
+run "PVR: guide loads tell Kodi of changed channels only" BIN=pvr_harness T=60 -- guide_triggers
 run "PVR: server offset vs table"   BIN=pvr_harness T=60 -- offset_cross_check
 run "PVR: URLs handed to Kodi with verification off" BIN=pvr_harness T=60 -- tls_urls
 run "PVR: unlisted server zone, first start" BIN=pvr_harness T=60 -- zone_unlisted 0 unset

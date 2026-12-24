@@ -25,6 +25,8 @@ extern std::function<void()> g_afterSet;
 extern std::atomic<bool> g_dropSetSetting;
 extern std::atomic<long> g_setCount, g_notifyCount, g_triggerCount;
 extern std::string g_userPath;
+extern std::mutex g_epgTriggerMu;
+extern std::vector<unsigned int> g_epgTriggers;
 
 // Notifications (under g_notifyMu) and connection-state reports (under g_connMu).
 extern std::mutex g_notifyMu;
@@ -43,3 +45,4 @@ extern std::atomic<bool> g_logGateHit, g_logGateOpen;
 extern std::atomic<int> g_logWatchCount;
 extern std::atomic<const char*> g_throwOnSetting;
 extern std::atomic<bool> g_throwInRecordingTransfer;
+extern std::atomic<bool> g_throwInEpgTransfer;

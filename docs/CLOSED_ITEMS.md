@@ -6,6 +6,58 @@
 
 ### Fixed
 
+#### Every guide load makes Kodi re-import every channel's guide, changed or not
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; MEDIUM payoff, MEDIUM risk; pure compare unit-testable,
+trigger loop live/glue.** After any successful `EnsureEpgLoaded()` the refresh thread calls `TriggerEpgUpdate()` for
+every channel. Read in Kodi 22's source: each becomes a forced update, a full `GetEPGForChannel()` for that channel and
+an `UpdateEntries()` pass that reads the channel's stored tags from SQLite and scans them once per new tag. This comes
+on top of Kodi's own `epg.epgupdate` pass, so at defaults the whole lineup is re-imported up to 18 times a day instead
+of 12, and far more with a short `epg_refresh_hours`; `docs/BUILDING.md` already records an old Android device still in
+its first all-channels round after 28 minutes. Proposal: after the swap the old guide belongs to the worker, so compare
+each channel's old and new entries (under `m_dataMutex` one channel at a time) and trigger only channels whose guide
+changed, are new, or changed guide key or ambiguity, always on the first load, with a maximum-silence fallback like
+`kChannelSyncMaxSilenceHours`. The compare must drop old entries that merely aged out (the server filters on end time
+against now minus the past days, so every list's head moves on every fetch) and then require equality on every field
+`GetEPGForChannel()` emits. Measured (x86): 12.8 ms for 200,000 entries, 53 ms for 800,000, off Kodi's threads. Tests:
+Catch2 table for the compare (aged-out head, new tail entry, changed title, new past entries with catch-up on, empty to
+non-empty), a glue scenario counting triggers over two identical loads and one with a single channel changed, and a live
+check that an edited programme still shows promptly.
+
+**Fixed 2026-12-24 (unreleased):** after a load, Kodi is told only of the channels whose guide differs from the one it
+replaced, in lineup order (`TellKodiOfChangedGuides()`; the comparison is `HasChannelGuideChanged()` and
+`ShouldTellChannelGuide()` in `GuideLoad.h`). A programme that was held and is gone does not count once it has ended;
+anything else does. A channel that is new since the last load, or whose number has stopped being shared, is told whatever
+the guide says, and a renumbering leaves nothing to compare with, so every channel with a guide is told. Kodi merges an
+answer by start time, never deletes for an entry that is missing and ignores an empty answer (read in its source), so an
+unchanged guide has nothing to give it. Three cases still tell more than the changed channels; an independent review of
+the first version found them, by reading Kodi 21's and 22's sources:
+
+- **Kodi loses a request.** A full pass (`UpdateEPG(false)`) ends with `m_bUpdatePending = false` for a channel that was
+  not due, without importing it, which a pass held back by "don't update while playing TV" runs into; restarting the PVR
+  manager empties the request queue. The old round after every load repeated them all by accident. Now a channel stays
+  owed (`m_guideAsksOwed`) until Kodi has been given its whole window (`IsWholeGuideAsk()`), and is told again after the
+  next load.
+- **Kodi's window moves on.** Programmes past `epg.futuredaystodisplay` (from one day) are dropped and normally come with
+  Kodi's own pass, but `epg.epgupdate` can be 48 hours. So all channels are told about every 12 hours, sooner when the next
+  ordinary load would leave about a day between two rounds (`ShouldTellAllGuides()`).
+- **The device slept.** Those hours are on a clock that stands still meanwhile, and Kodi 22 drops a trigger sent while it
+  suspends, so the first load after a wake tells all.
+
+Left as it is: Kodi can keep the older version of a programme it has not saved yet when an edit arrives
+(`CPVREpgTagsContainer::UpdateEntries()`, `try_emplace`); its next pass or the next full round brings the edit. Tests:
+`tests/test_guide_load.cpp`, `tests/test_staleness.cpp`, and the glue harness's `guide_triggers`.
+
+**Checked live 2026-12-24** on Kodi 22.0 RC2 (Linux) against the harness's fake Dispatcharr, reloading the guide through
+realtime refresh events: all 7 channels were told at the first load, none after a load of the same guide, and one after
+an edit to one channel's programme, which Kodi's guide then showed. A lost round was seen too, on a Kodi start with its
+guide database already filled: the guide had loaded 18 ms before Kodi's PVR manager started, and Kodi asked for none of
+the 7 channels it had been told of. The next load, of the same guide, told all 7 again, Kodi came for them within two
+seconds, and the load after that told none.
+
+On a real Dispatcharr 0.35.0, two exports fetched well beyond its cache's lifetime differed only in programmes that had
+ended, and no channel counted as changed. Not checked live: Kodi 21, and a device that sleeps.
+
 #### The guide parse keeps the whole XML tree alive while it builds the guide map
 
 **Opened 2026-12-17, from the 2026-12-17 performance sweep; MEDIUM payoff, LOW risk; unit-testable (`XmlTvParser`).**
