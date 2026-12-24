@@ -56,7 +56,8 @@ the 7 channels it had been told of. The next load, of the same guide, told all 7
 seconds, and the load after that told none.
 
 On a real Dispatcharr 0.35.0, two exports fetched well beyond its cache's lifetime differed only in programmes that had
-ended, and no channel counted as changed. Not checked live: Kodi 21, and a device that sleeps.
+ended, and no channel counted as changed. The port was checked the same day on Kodi 21, with the same results, the lost
+round included. Not checked live: a device that sleeps.
 
 #### The guide parse keeps the whole XML tree alive while it builds the guide map
 
