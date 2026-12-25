@@ -6,6 +6,41 @@
 
 ### Fixed
 
+#### A live cold start polls for the first segment every 500 ms
+
+**Opened 2026-12-17, from the 2026-12-17 performance sweep; MEDIUM-LOW payoff, LOW-MEDIUM risk; pure delay helper
+unit-testable, the gain live-only.** After `start_buffer`, `OpenLiveTimeshiftStream()` calls `RefreshLiveManifest()` up
+to 30 or 60 times, sleeping `kColdStartSleepMs` (500 ms) between tries, so it notices the first segment 0-500 ms late,
+about 250 ms on every channel switch that starts a new buffer (`docs/TIMESHIFT.md` records six "not ready" polls on a
+live cold start). Proposal: when the plugin's file-server route answered "not ready" (0.8.19+), sleep 100 ms, optionally
+keeping 500 ms for the first segment length; keep 500 ms when the try went to the `get_live_manifest` action (a Celery
+task, and 0.34's per-action connection leak); make the give-up purely wall-clock (`ColdStartWallClockBudgetMs` exists).
+About 15-20 small polls instead of six; a warm route poll measured 0.92 ms on loopback. The in-progress recording cold
+start uses the same constant but its tries can run segment HEAD probes; leave it. Tests: a pure delay helper and the
+time-based give-up in `RequestTimeout.h`, a glue scenario counting route polls.
+
+**Fixed 2026-12-24 (addon).** While the manifest route answers "not ready" the open looks every 100 ms
+(`LiveColdStartSleepMs()`, `RequestTimeout.h`), for the first 10 s of the wait; after that, and whenever the
+`get_live_manifest` action answered or nothing did, every 500 ms as before. The give-up is not purely wall-clock as
+proposed: it counts the time slept (`IsColdStartAllowanceUsed()`), which with 500 ms sleeps is the old count of tries
+exactly, so a slow channel still gets about 30 s and a server that does not answer 15 s, both under the wall-clock
+budgets as before. The in-progress recording loop is unchanged. Confirmed in the glue harness: a first segment 6 s late now
+costs over 25 route polls instead of 13, and one 25 s late is still waited for, with the action polled no more often
+than before (every half second; a route that fails now and then on a slow channel is met more often, so the action's
+total can rise, never past the count without a route). The gain is about 0.2 s on average, worked out
+and then measured (below). The start it shortens takes about 2 s on a real server
+(`docs/TIMESHIFT.md`, "Cold starts on Dispatcharr 0.35.1").
+
+**Confirmed live 2026-12-25 (Kodi 22.0 RC2 on Linux, Dispatcharr 0.35.1, `timeshift_buffer` 0.8.23; the released 0.14.9
+as the control).** A relay beside Kodi asked the manifest route every 20 ms, so it knew when the first segment was
+listed; Kodi's own poll saw it 31 ms later on average with the change (five opens, at most 89 ms) and 224 ms later
+without it (six opens, 93 to 485 ms). The whole open, from `start_buffer`'s answer to Kodi's "Opened channel stream",
+had a median of 2.69 s against 3.04 s on Channel A and 1.95 s against 2.03 s on Channel E, but starts vary by more than
+the gain. With the first segment held back for 20 s the open waited it out in 114 polls, none on the action. Kodi and a
+second client starting together, on one cold channel and on two, all got their stream. No `Packet corrupt` and no
+size-mismatch line in any open. Not checked live: a refused file-server port and a plugin older than 0.8.19 (both in the
+glue harness).
+
 #### Dispatcharr gives two overlapping recordings of one programme the same output file
 
 **Opened 2026-11-18, from closing "Kodi 22 reads two finished recordings end to end at start" (`CLOSED_ITEMS.md`); seen
@@ -13323,6 +13358,40 @@ Correction 2026-12-18 (the test-effectiveness sweep): "each verdict rule" above 
 **Fixed 2026-10-06 (the last known gap).** The scope the entry set when it was parked was followed: the real event sequence was captured first (a passive listener on the lab's realtime socket, then an EPG source and an M3U account refreshed on demand, the same thing their scheduler does on its own interval), `docs/EPG.md`'s new section records both, `ClassifyRefreshEvent()` (`RefreshEvents.h`) is the pure decision, and the reactions reuse existing machinery. A finished EPG refresh (`parsing_programs`, progress 100, status success; the earlier `parsing_channels` success is a step, not the end) schedules one guide fetch 330 s later through `m_epgRefetchDueAt`, past Dispatcharr's own 300 s cache of the exported guide, with several sources coalesced into the pending fetch; a finished M3U refresh whose channel auto-sync created, updated or deleted a channel (the counts are in the same final event) ages the channel list to just-stale and wakes the background thread. A refresh that changed nothing, a failed one and every progress event cost nothing. The "cost to watch" in the entry (a guide fetch is large) is bounded by construction: at most one fetch per 330 s window. Unit tests use the real event shapes with the numbers replaced (every mutant of the classifier and the schedule fails one), and the glue harness gained a minimal WebSocket in its fake server and `refresh_events` (it fails when the wiring is removed). `docs/MANUAL_TESTING.md` has the check a person runs. **Confirmed live the same day** (a real Kodi on the Linux test VM, realtime updates on, through a plain TCP forwarder so the WebSocket passes): an EPG refresh of the lab's XMLTV source finished on the server, the addon logged it at once, and the guide was downloaded again 392 s after the event (the 330 s schedule plus the background thread's one-minute check while a fetch is pending), against the 4-hour window it replaces; an M3U refresh was logged and the channel list was fetched 11 s later, finding a lineup change and resyncing Kodi.
 
 ### Closed without a change (refuted, explained or harmless)
+
+#### Dispatcharr 0.35.0 changes how a live channel starts and where a new client joins
+
+**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (Dispatcharr look-ahead, `dev` 90 commits past v0.34.1);
+MEDIUM; behaviour shift; re-time on the release candidate.** On `dev` (a3bd42c0, 8efad618, c63bcf38, edb06808):
+`experimental_ingest_buffer` defaults to on, a cold channel is promoted after at least 2 s of stream time (up to 3 s of
+waiting for 6 s) instead of after 4 chunks, low-bitrate channels publish on a 6 s cap, every new client's first bytes
+are trimmed to a video keyframe with PAT/PMT and SPS/PPS prepended (`resolve_join_position`,
+`prepare_first_join_chunk`), and `new_client_behind_seconds` goes from 5 to 6. Installs that saved their proxy settings
+keep their stored values. The live proxy views, status codes, `Retry-After` and the `live:channel:*:metadata` fields are
+unchanged, so nothing breaks; a provider with no opening burst should start a few seconds slower, radio faster, and the
+mid-GOP join failures the plugin works around may go away server-side. When it ships: re-run the cold-start timings
+(first play, twenty cold starts, `start_buffer` to first segment) with the setting on and off, and move
+`timeshift_buffer`'s "5 by default" comment and `_DEFAULT_NEW_CLIENT_BEHIND_SECONDS` fallback to 6.
+**Shipped in 0.35.0 (2026-12-21; checked against the `v0.35.0` tag's source, not yet live):** all four commits are in
+it, the setting was renamed before release to `advanced_stream_analysis` ("Advanced stream analysis", Settings → Proxy;
+`apps/proxy/config.py` defaults it to true), and `new_client_behind_seconds` defaults to 6 for fresh installs only.
+The `live:channel:{uuid}:metadata` hash still carries `stream_id` and `stream_switch_time`, which the plugin's
+stream-switch detection reads; 0.35.0 only adds keys. The re-timing is now due, and should note which value the lab
+server's saved proxy settings hold.
+**Playback checked live on 0.35.0 (2026-12-22; the lab server, Kodi 22.0 RC2 and 21.3 on Windows, `timeshift_buffer`
+0.8.21):** three channels on Kodi 22 and two on Kodi 21 played in Off mode, two on each in Local mode, and three and two
+in Server-side mode; every Local and Server-side play also survived a 12 s pause and a 10 s seek back, with no `Packet
+corrupt` line. Picture was moving about 2.5 to 3.3 s after the open in Off mode, 1.7 to 2.9 s in Local and 2.3 to 4.4 s
+in Server-side. A recording in progress and finished recordings played, paused and sought on both. Still due: the
+timings with the stream analysis switch on and off and the twenty cold starts. The plugin's comment and
+its `_DEFAULT_NEW_CLIENT_BEHIND_SECONDS` fallback moved to 6 on 2026-12-22 (`timeshift_buffer` 0.8.22).
+
+**Closed 2026-12-24: re-timed on 0.35.1, no change needed.** Forty cold starts, all successful, twenty with the
+stream analysis on and twenty with it off. From `start_buffer`'s reply to the first
+listed segment, medians of ten: 2.35 s on Channel A and 1.86 s on Channel E with the analysis on, 2.35 s and 1.73 s with
+it off, so the switch makes no difference a viewer would see. Whether mid-GOP joins still need the plugin's fallback
+was not looked at. The full table and method are in `docs/TIMESHIFT.md`, "Cold starts on Dispatcharr 0.35.1". Not measured: a
+provider with no opening burst, and radio.
 
 #### The file server's access token travels in the query string
 

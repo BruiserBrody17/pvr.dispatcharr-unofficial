@@ -2382,12 +2382,21 @@ static void live_start_retryable(DispatcharrClient& cl)
 static void live_late_start(DispatcharrClient& cl)
 {
   ctl("manifest_not_ready_ms=25000");
+  const long actions = live_manifest_requests(), routes = stat_count("GET /tsbuf/manifest");
   std::string err;
   const long t0 = ms();
   const bool ok = cl.OpenLiveTimeshiftStream("uuid", err);
   const long took = ms() - t0;
-  INFO("late start ok=%d in %ld ms err=%s", ok, took, err.c_str());
   ctl("manifest_not_ready_ms=0");
+  const long dActions = live_manifest_requests() - actions, dRoutes = stat_count("GET /tsbuf/manifest") - routes;
+  INFO("late start ok=%d in %ld ms, %ld route poll(s), %ld action poll(s) err=%s", ok, took, dRoutes, dActions,
+       err.c_str());
+  // The action is asked every half second at most, and the route ten times a second for the first ten seconds only
+  // (LiveColdStartSleepMs()): 51 and about 131 at the very most in 25 s.
+  if (dActions > 55)
+    FAIL("the cold start polled the action %ld time(s) in 25 s", dActions);
+  if (dRoutes > 140)
+    FAIL("the cold start polled the route %ld time(s) in 25 s", dRoutes);
   if (!ok)
     FAIL("a channel that took 25 s to produce its first segment could not be opened: %s", err.c_str());
   else
@@ -2424,11 +2433,49 @@ static void live_route_cold_start(DispatcharrClient& cl)
     FAIL("the open returned after %ld ms, before the fake's first segment could exist", took);
   if (dActions != 0)
     FAIL("the cold start polled the action %ld time(s) although start_buffer named the route", dActions);
-  if (dRoutes < 8)
+  // Ten polls a second (LiveColdStartSleepMs()); 13 in all at the ordinary half second.
+  if (dRoutes < 25)
     FAIL("the cold start polled the route only %ld time(s) in about 6 s", dRoutes);
   std::vector<uint8_t> buf(1 << 16);
   if (cl.ReadLiveTimeshiftStream(buf.data(), (unsigned)buf.size()) <= 0)
     FAIL("nothing could be read after the cold start");
+  cl.CloseLiveTimeshiftStream();
+}
+
+// The manifest route fails 2 s into a cold start whose first segment comes after 8 s: the action answers from there on,
+// and it must be asked at the ordinary half second, not at the route's ten times a second (LiveColdStartSleepMs()).
+static void live_route_lost_cold_start(DispatcharrClient& cl)
+{
+  ctl("manifest_route=1");
+  ctl("manifest_not_ready_ms=8000");
+  const long actions = live_manifest_requests(), routes = stat_count("GET /tsbuf/manifest");
+  std::thread fault(
+      []
+      {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+        ctl("route_status=503");
+      });
+  std::string err;
+  const long t0 = ms();
+  const bool ok = cl.OpenLiveTimeshiftStream("uuid", err);
+  const long took = ms() - t0;
+  fault.join();
+  const long dActions = live_manifest_requests() - actions, dRoutes = stat_count("GET /tsbuf/manifest") - routes;
+  ctl("manifest_not_ready_ms=0");
+  ctl("route_status=0");
+  INFO("route lost during a cold start: ok=%d in %ld ms, %ld route poll(s), %ld action poll(s)", ok, took, dRoutes,
+       dActions);
+  if (!ok)
+  {
+    FAIL("the open failed: %s", err.c_str());
+    return;
+  }
+  if (dRoutes < 8)
+    FAIL("only %ld route poll(s) in the 2 s before the fault", dRoutes);
+  if (dActions < 4)
+    FAIL("only %ld action poll(s) after the route was lost: the scenario did not reach the fallback", dActions);
+  if (dActions > 15)
+    FAIL("the action was polled %ld times in about 6 s, not every half second", dActions);
   cl.CloseLiveTimeshiftStream();
 }
 
@@ -3112,6 +3159,8 @@ int main(int argc, char** argv)
       live_manifest_route_etag(*cl);
     else if (what == "live_route_cold_start")
       live_route_cold_start(*cl);
+    else if (what == "live_route_lost_cold_start")
+      live_route_lost_cold_start(*cl);
     else if (what == "live_slow_open")
       live_slow_open(*cl);
     else if (what == "live_late_start")

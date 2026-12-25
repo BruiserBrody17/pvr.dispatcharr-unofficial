@@ -10,6 +10,13 @@ Versions before `0.2.0` aren't itemized here -- that was this project's
 initial scaffold and buildout, before it had any tagged releases to
 compare against.
 
+## [Unreleased] -- addon
+
+### Changed
+
+- With **Live TV pause/rewind** on Server-side, a channel starts about 0.2 seconds sooner on average. This
+  needs `timeshift_buffer` `0.8.19` or later on the server.
+
 ## [0.13.9] - 2026-12-24
 
 For Kodi 21; Kodi 22 users want `0.14.9` (tag `0.14.9-Piers`), which has the same changes. It bundles `timeshift_buffer`

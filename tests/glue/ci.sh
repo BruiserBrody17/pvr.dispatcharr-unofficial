@@ -89,6 +89,7 @@ run "live (buffer dies behind the tail, manifest route, 0.34 error replies)" TMO
 run "live (paused viewer whose buffer was replaced, manifest route, 0.34 error replies)" TMO=30 T=120 EXPECT_STATS="GET /tsbuf/manifest>=1|plugin error as 0.34>=1" CTL="manifest_route=1&plugin_v034_errors=1" -- live_paused_replaced
 run "live (paused through a busy task pool, manifest route)" TMO=30 T=120 EXPECT_STATS="GET /tsbuf/manifest>=1" CTL="manifest_route=1" -- live_paused_queue_stall
 run "live (first segment after 6 s, manifest route)" TMO=30 T=120 -- live_route_cold_start
+run "live (first segment after 8 s, manifest route lost after 2 s)" TMO=30 T=120 -- live_route_lost_cold_start
 run "live (first segment after 25 s, manifest route)" TMO=30 T=120 EXPECT_STATS="GET /tsbuf/manifest>=1" CTL="manifest_route=1" -- live_late_start
 run "live (file server unreachable, manifest route)" TMO=30 T=120 CTL="manifest_route=1" -- live_fileserver_unreachable
 # 2 s segments, as by default: most polls bring the same manifest back, which is not parsed again.
