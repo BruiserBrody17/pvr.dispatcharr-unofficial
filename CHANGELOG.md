@@ -10,7 +10,12 @@ Versions before `0.2.0` aren't itemized here -- that was this project's
 initial scaffold and buildout, before it had any tagged releases to
 compare against.
 
-## [Unreleased]
+## [0.14.11] - 2026-12-25
+
+For Kodi 22 only, and still built against Kodi 22.0 RC1, so it is a pre-release like `0.14.10`; it also runs on Kodi
+22.0 RC2. Kodi 21 users want `0.13.11` (tag `0.13.11-Omega`), which has the same changes. It bundles `timeshift_buffer`
+`0.8.25` (below), which needs redeploying to Dispatcharr followed by a Dispatcharr restart, and an unchanged
+`recording_edl` `0.2.6`. It carries the same eight downloads as `0.14.10`.
 
 ### Fixed
 
@@ -20,8 +25,10 @@ compare against.
   taken as it is.
 - After a Kodi start, the TV guide no longer stays on its old version for up to two hours when the new one loaded very
   quickly.
+- A recording padding you change while Dispatcharr can't save it is now retried over about half an hour. If Dispatcharr
+  went down just after refreshing its guide, the addon gave up after a few minutes and dropped the change.
 
-## `timeshift_buffer` [0.8.25] - Unreleased
+## `timeshift_buffer` [0.8.25] - 2026-12-25
 
 Plugin only. **Requires redeploying the updated plugin to Dispatcharr, then restarting Dispatcharr.** Works with every
 addon release.
