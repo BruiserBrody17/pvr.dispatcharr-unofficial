@@ -101,7 +101,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`40dc08f`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`a38e22c`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -387,6 +387,8 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `73848e2` | `e82b6d4` (`git cherry-pick -x`, without `[skip ci]`; the counts by hand) | The guide's XML is freed as it is read, for about 30% less memory at the peak. `src/` and `tests/` are the same on both. |
 | `554f67f` | `f4751ac` (`git cherry-pick -x`; the counts by hand, and `Omega`'s own live check added) | Kodi is told only of the channels whose guide changed. `src/` and `tests/` are the same on both. Checked live on Kodi 21. |
 | `40dc08f` | `2fbf614` (the same edits, the counts being `Omega`'s own) | Two recordings sharing one file: closed, fixed in Dispatcharr 0.35.1. Docs only. |
+| `c93b7df` | `f5f6f4c` (`git cherry-pick -x`, without `[skip ci]`; `CHANGELOG.md` and `OPEN_ITEMS.md`'s counts by hand; fast-forwarded) | The first segment of a live channel looked for every 100 ms. `src/` applied as it was. |
+| `a38e22c` | `74dc30c` (`git cherry-pick -x`; `CHANGELOG.md` and `OPEN_ITEMS.md`'s counts by hand, and `Omega`'s own live check added) | `timeshift_buffer` 0.8.24, a first video packet with no timestamp. The plugin is the same on both. Both ports checked live on Kodi 21. |
 
 ## Dependencies that differ by Kodi release
 
