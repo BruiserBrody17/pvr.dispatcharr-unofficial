@@ -4,6 +4,7 @@
 #include "XmlTvParser.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <ctime>
 #include <string>
@@ -122,6 +123,37 @@ inline bool ShouldTellChannelGuide(int id, const std::string& key,
 inline bool IsWholeGuideAsk(time_t start, time_t end)
 {
   return end - start >= 24 * 60 * 60;
+}
+
+// How long Kodi must have been quiet before the updates it discarded at its start are asked for again.
+constexpr std::chrono::seconds kGuideRepeatQuiet{10};
+
+// How long after it came for channels Kodi is given to finish loading, should the sign that it has never come.
+constexpr std::chrono::minutes kGuideRepeatMaxLoad{5};
+
+// When those updates may be asked for again. Kodi's own first pass imports the channels that are due, for minutes on a
+// slow device, and each one it comes for needs no repeat, so the wait starts over with every channel it takes. The pass
+// begins only once Kodi has loaded channels, timers and recordings (`kodiLoadedAt`, zero until then), which can itself
+// take longer than the quiet period.
+inline std::chrono::steady_clock::time_point GuideRepeatDueAt(std::chrono::steady_clock::time_point kodiCameAt,
+                                                              std::chrono::steady_clock::time_point kodiLoadedAt,
+                                                              std::chrono::steady_clock::time_point lastWholeAskAt)
+{
+  if (kodiLoadedAt == std::chrono::steady_clock::time_point{})
+    return std::max(kodiCameAt + kGuideRepeatMaxLoad, lastWholeAskAt + kGuideRepeatQuiet);
+  return std::max({kodiCameAt, kodiLoadedAt, lastWholeAskAt}) + kGuideRepeatQuiet;
+}
+
+// The channels to ask for again, in lineup order (see GuideKeysInLineupOrder()): those whose request was discarded and
+// that Kodi has not come for since. One that has left the lineup is not asked for.
+inline std::vector<int> GuideAsksToRepeat(const std::vector<Channel>& channels,
+                                          const std::unordered_set<int>& discarded, const std::unordered_set<int>& owed)
+{
+  std::vector<int> ids;
+  for (const auto& channel : channels)
+    if (discarded.count(channel.id) && owed.count(channel.id))
+      ids.push_back(channel.id);
+  return ids;
 }
 
 // What one guide load amounted to, for the log: "the guide is empty but channels play" has several causes that look

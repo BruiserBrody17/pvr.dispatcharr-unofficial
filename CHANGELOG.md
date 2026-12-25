@@ -10,6 +10,17 @@ Versions before `0.2.0` aren't itemized here -- that was this project's
 initial scaffold and buildout, before it had any tagged releases to
 compare against.
 
+## [Unreleased]
+
+### Fixed
+
+- If Dispatcharr briefly answers with an empty channel or group list, for example while it is being restored, Kodi no
+  longer removes all your channels or groups along with their settings. The addon keeps what it has, asks again a minute
+  later and takes an empty list only if it is still empty then. A list that is empty right when Kodi starts is still
+  taken as it is.
+- After a Kodi start, the TV guide no longer stays on its old version for up to two hours when the new one loaded very
+  quickly.
+
 ## `timeshift_buffer` [0.8.25] - Unreleased
 
 Plugin only. **Requires redeploying the updated plugin to Dispatcharr, then restarting Dispatcharr.** Works with every

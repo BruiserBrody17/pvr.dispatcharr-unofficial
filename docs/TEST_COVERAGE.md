@@ -463,6 +463,10 @@ isn't lost until the next real change. Also see
 `recurring_rule_timezone` options list the same zones (drift between them
 already caused one real regression, 2026-09-09).
 
+2026-12-25: `ShouldKeepHeldLineup()`: an empty list in place of a full one is refused at first and for a minute after,
+then believed; with nothing held it is believed at once. The wiring is four `fault_probe` entries in `tests/glue/ci.sh`
+(`docs/CLOSED_ITEMS.md`, "A successful empty channel list wipes Kodi's channels").
+
 ### `ChannelNumber`
 
 `ChannelNumber` is `SplitChannelNumber()` and its accessors (three; the
@@ -863,6 +867,11 @@ before it ended is a change, checked for every field of `EpgEntry` one at a time
 new field does not compile until it is compared), and which of Kodi's calls count as it having come for a channel
 (`IsWholeGuideAsk()`). When all are told is `ShouldTellAllGuides()` (`tests/test_staleness.cpp`). The wiring is the glue harness's `guide_triggers`
 (`docs/CLOSED_ITEMS.md`, "Every guide load makes Kodi re-import every channel's guide, changed or not").
+
+2026-12-25: asking again for what Kodi discarded at its start: when (`GuideRepeatDueAt()`: 10 s after Kodi
+finished loading, or after the last channel it took; five minutes after it came for channels when that never shows) and for which channels (`GuideAsksToRepeat()`: discarded, still owed and
+still in the lineup, in its order). The wiring is the glue harness's `guide_before_manager` (`docs/CLOSED_ITEMS.md`, "Kodi
+discards the guide updates asked for before its PVR manager has started").
 
 ### `HostSetting`
 

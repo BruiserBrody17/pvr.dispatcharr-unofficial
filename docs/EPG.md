@@ -214,7 +214,9 @@ rather than waiting out its own separate `epg.epgupdate` polling interval
 mentioned above. Since 2026-12-24 `TriggerEpgUpdate()` goes only to the channels whose guide the load changed, and to
 all of them at the first load, after a wake and about every 12 hours; a channel Kodi has not come for since it was last
 told is told again (`TellKodiOfChangedGuides()`; `CLOSED_ITEMS.md`, "Every guide load makes
-Kodi re-import every channel's guide, changed or not").
+Kodi re-import every channel's guide, changed or not"). Since 2026-12-25 what Kodi discarded at its own start is asked for
+again without waiting for the next load (`RepeatDiscardedGuideAsks()`; `CLOSED_ITEMS.md`, "Kodi discards the guide updates
+asked for before its PVR manager has started").
 
 **Changed 2026-10-03: Kodi's own threads no longer call `EnsureEpgLoaded()`
 at all.** `GetEPGForChannel()` calls `RequestGuideFetchIfWanted()` instead,

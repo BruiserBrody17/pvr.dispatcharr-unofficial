@@ -263,3 +263,36 @@ TEST_CASE("IsWholeGuideAsk tells Kodi's update of a channel from its lookup of o
   CHECK_FALSE(IsWholeGuideAsk(kNow, kNow + 86399));
   CHECK_FALSE(IsWholeGuideAsk(kNow, kNow + 1800));
 }
+
+TEST_CASE("GuideRepeatDueAt waits for quiet once Kodi has loaded and after each channel it takes", "[GuideLoad]")
+{
+  using Clock = std::chrono::steady_clock;
+  const Clock::time_point came{std::chrono::hours(5)};
+  const auto loaded = came + std::chrono::seconds(40);
+  CHECK(GuideRepeatDueAt(came, loaded, {}) == loaded + kGuideRepeatQuiet);
+  // Taken before Kodi's manager started, so it says nothing about its first pass.
+  CHECK(GuideRepeatDueAt(came, loaded, came - std::chrono::seconds(1)) == loaded + kGuideRepeatQuiet);
+  const auto last = loaded + std::chrono::minutes(3);
+  CHECK(GuideRepeatDueAt(came, loaded, last) == last + kGuideRepeatQuiet);
+  // Something else asked for the amounts before Kodi came for the channels.
+  CHECK(GuideRepeatDueAt(came, came - std::chrono::seconds(30), {}) == came + kGuideRepeatQuiet);
+}
+
+TEST_CASE("GuideRepeatDueAt gives Kodi a bounded time to finish loading", "[GuideLoad]")
+{
+  using Clock = std::chrono::steady_clock;
+  const Clock::time_point came{std::chrono::hours(5)};
+  CHECK(GuideRepeatDueAt(came, {}, {}) == came + kGuideRepeatMaxLoad);
+  CHECK(GuideRepeatDueAt(came, {}, came + std::chrono::seconds(20)) == came + kGuideRepeatMaxLoad);
+  const auto last = came + kGuideRepeatMaxLoad;
+  CHECK(GuideRepeatDueAt(came, {}, last) == last + kGuideRepeatQuiet);
+}
+
+TEST_CASE("GuideAsksToRepeat names the discarded channels Kodi has not come for, in lineup order", "[GuideLoad]")
+{
+  const std::vector<Channel> channels = {MakeChannel(30, 1), MakeChannel(10, 2), MakeChannel(20, 3),
+                                         MakeChannel(40, 4)};
+  // 20 has been taken since, 40 was asked for only after the start, 99 has left the lineup.
+  CHECK(GuideAsksToRepeat(channels, {10, 20, 30, 99}, {10, 30, 40, 99}) == std::vector<int>{30, 10});
+  CHECK(GuideAsksToRepeat(channels, {}, {10, 30}).empty());
+}

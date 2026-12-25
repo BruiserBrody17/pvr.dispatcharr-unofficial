@@ -667,6 +667,24 @@ private:
   // request for good in several ways (a full pass clears the mark of a channel that is not due without importing it,
   // and restarting its PVR manager empties the queue), so these are told again after the next load, changed or not.
   std::unordered_set<int> m_guideAsksOwed;
+  // The asks above that Kodi has certainly discarded: its PVR manager empties the queue of update requests when it
+  // starts (CPVREpgContainer::Unload()), and a guide that loads fast is there first. Without a repeat, Kodi showed the
+  // guide from its own database until its next pass, 2 hours by default. All guarded by m_dataMutex.
+  std::unordered_set<int> m_guideAsksDiscarded;
+  bool m_kodiCameForChannels = false;
+  std::chrono::steady_clock::time_point m_kodiCameForChannelsAt{};
+  std::chrono::steady_clock::time_point m_kodiFinishedLoadingAt{};
+  std::chrono::steady_clock::time_point m_lastWholeGuideAskAt{};
+  // Called first thing by GetChannels() and GetChannelGroups(), which nothing in Kodi calls before that emptying.
+  void NoteKodiCameForChannels();
+  // Called first thing by the *Amount() methods; see m_kodiAskedForBackendProperties. Kodi starts its guide thread
+  // right after the one that makes those calls.
+  void NoteKodiAskedForBackendProperties();
+  // Has the background thread run a cycle now and choose its wait afresh. Not with m_dataMutex held.
+  void WakeChannelEpgRefreshThread();
+  // Background thread only: asks again for the discarded ones once Kodi has gone quiet
+  // (dispatcharr::GuideRepeatDueAt()).
+  void RepeatDiscardedGuideAsks();
   // Same staleness-cache shape as the pair above, but a much shorter TTL
   // (kRecordingsAndTimersCacheTtlSeconds, not channel_refresh_hours-scale)
   // -- recordings/timers can change the instant the user acts, unlike
@@ -921,6 +939,10 @@ private:
   // left alone for a short while. Recordings and timer rules have their
   // own, much shorter one (kRecordingsAndTimersFailureRetrySeconds).
   std::chrono::steady_clock::time_point m_channelsLastFailedAt{};
+  // When an empty channel or group list first came in place of one with something in it, zero otherwise; see
+  // dispatcharr::ShouldKeepHeldLineup(). Guarded by m_dataMutex.
+  std::chrono::steady_clock::time_point m_channelsFirstEmptyAt{};
+  std::chrono::steady_clock::time_point m_groupsFirstEmptyAt{};
   std::chrono::steady_clock::time_point m_epgLastFailedAt{};
   // Consecutive /output/epg failures that were a durable rejection (a 4xx,
   // chiefly the Network Access 403) rather than an outage -- see
