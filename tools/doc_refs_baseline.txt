@@ -54,6 +54,7 @@ docs/CLOSED_ITEMS.md|function|ProvidesStreamForMetaDataExtraction
 docs/CLOSED_ITEMS.md|function|SetConnectionState
 docs/CLOSED_ITEMS.md|function|SetFirstDayFromLocalTime
 docs/CLOSED_ITEMS.md|function|SwitchToChannel
+docs/CLOSED_ITEMS.md|function|UnloadComponents
 docs/CLOSED_ITEMS.md|function|UnmaskPayload
 docs/CLOSED_ITEMS.md|function|_add_and_verify_timer
 docs/CLOSED_ITEMS.md|function|_addon_contents
@@ -143,7 +144,6 @@ docs/OPEN_ITEMS.md|function|Destroy
 docs/OPEN_ITEMS.md|function|GetClient
 docs/OPEN_ITEMS.md|function|GetWindow
 docs/OPEN_ITEMS.md|function|OnPreInstall
-docs/OPEN_ITEMS.md|function|UnloadComponents
 docs/OPEN_ITEMS.md|function|UpdateEPG
 docs/OPEN_ITEMS.md|function|WaitForUpdateFinish
 docs/OPEN_ITEMS.md|function|_dispatch_late_mapped_epg_parses

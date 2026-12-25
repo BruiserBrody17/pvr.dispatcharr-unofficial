@@ -166,6 +166,7 @@ run "PVR: held API key leaves a key the user entered" BIN=pvr_harness T=60 -- he
 run "PVR: held API key leaves a key Kodi stored first" BIN=pvr_harness T=60 -- held_writes 0 stored_typed
 run "PVR: M3U refresh event"       BIN=pvr_harness T=60 -- refresh_events
 run "PVR: guide loads tell Kodi of changed channels only" BIN=pvr_harness T=60 -- guide_triggers
+run "PVR: a guide loaded before Kodi's PVR manager is asked for again" BIN=pvr_harness T=90 -- guide_before_manager
 run "PVR: server offset vs table"   BIN=pvr_harness T=60 -- offset_cross_check
 run "PVR: URLs handed to Kodi with verification off" BIN=pvr_harness T=60 -- tls_urls
 run "PVR: unlisted server zone, first start" BIN=pvr_harness T=60 -- zone_unlisted 0 unset
@@ -217,6 +218,10 @@ run "PVR catch-up: session created" BIN=pvr_harness T=60 FP_EXPECT_CATCHUP=ok --
 run "PVR catch-up: an HTML page for the session" BIN=pvr_harness T=60 FP_EXPECT_CATCHUP=fail -- fault_probe 0 catchup "f_catchup=200html"
 run "PVR catch-up: session request never answered" BIN=pvr_harness T=90 TMO=30 FP_EXPECT_CATCHUP=fail FP_EXPECT_MAX_MS=9000 -- fault_probe 0 catchup "f_catchup=hang"
 run "PVR faults: an empty guide does not replace a full one" BIN=pvr_harness T=90 FP_EXPECT_KEEP=1 -- fault_probe 0 lists "f_epg=emptytv"
+run "PVR faults: one empty channel list does not replace a full one" BIN=pvr_harness T=90 FP_PRE=add FP_EXPECT_KEEP=1 -- fault_probe 0 lists "f_channels=empty"
+run "PVR faults: one empty group list does not replace a full one" BIN=pvr_harness T=90 FP_EXPECT_KEEP=1 -- fault_probe 0 lists "f_groups=empty"
+run_long "PVR faults: an outage between two empty group lists starts the wait again" BIN=pvr_harness T=150 FP_EXPECT_KEEP=1 -- fault_probe 0 lists,set:f_channels=s502html,lists,set:f_channels=off,sleep50000,lists "f_groups=empty"
+run_long "PVR faults: a channel list still empty a minute later is believed" BIN=pvr_harness T=150 FP_EXPECT_CHANNELS=0 FP_EXPECT_MAX="GET /api/channels/channels/=2" -- fault_probe 0 lists,sleep60000,relist "f_channels=empty"
 run "PVR faults: a failing recordings list is not asked for on every call" BIN=pvr_harness T=90 FP_EXPECT_KEEP=1 FP_EXPECT_MAX="GET /api/channels/recordings/=3" -- fault_probe 0 lists "f_recs=s502html"
 run "PVR faults: failing rule lists are not asked for on every call" BIN=pvr_harness T=90 FP_PRE=add FP_EXPECT_KEEP=1 FP_EXPECT_MAX="GET /api/channels/series-rules/=3;GET /api/channels/recurring-rules/=3" -- fault_probe 0 lists "f_series=s502html&f_recurring=s502html"
 run "PVR faults: a server that never answers is waited for once" BIN=pvr_harness T=90 TMO=12 FP_EXPECT_MAX="GET /api/channels/recordings/=1;GET /api/channels/series-rules/=0;GET /api/channels/recurring-rules/=0" -- fault_probe 0 lists "f_recs=hang&f_series=hang&f_recurring=hang"

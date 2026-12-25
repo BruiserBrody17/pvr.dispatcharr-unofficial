@@ -2272,6 +2272,7 @@ void PVRDispatcharr::StartChannelEpgRefreshThread()
               "channel and guide refresh", m_stopChannelEpgRefreshThread,
               [this]()
               {
+                bool wokenForRepeatOnly = false;
                 while (true)
                 {
                   // Retried here once per cycle for as long as it hasn't
@@ -2296,7 +2297,10 @@ void PVRDispatcharr::StartChannelEpgRefreshThread()
                   //
                   // Done in RunSettingsSyncs(), with the other retried syncs, and not while the instance's settings
                   // writes are held (m_settingsWritesHeld): releasing them runs it straight away.
-                  if (!m_settingsWritesHeld)
+                  //
+                  // Nor on a cycle that is only there for RepeatDiscardedGuideAsks(): those come seconds apart, and a
+                  // sync that keeps failing would use up its tries in one go.
+                  if (!m_settingsWritesHeld && !wokenForRepeatOnly)
                     RunSettingsSyncs();
 
                   // Checked (and, if stale, fetched) immediately on every wake,
@@ -2314,6 +2318,7 @@ void PVRDispatcharr::StartChannelEpgRefreshThread()
                                 "pvr.dispatcharr-unofficial: background thread refreshed channels/groups");
                   }
                   RefreshGuide();
+                  RepeatDiscardedGuideAsks();
 
                   // See dispatcharr::ShouldUseShortChannelEpgRefreshWait()'s own
                   // comment (Staleness.h): a fixed 10-minute wait regardless of
@@ -2324,7 +2329,7 @@ void PVRDispatcharr::StartChannelEpgRefreshThread()
                   // otherwise allow a retry within a minute. Read under
                   // m_dataMutex -- same data-race reasoning as
                   // EnsureChannelsLoaded()'s own top-of-function comment.
-                  int waitMinutes = kChannelEpgRefreshCheckMinutes;
+                  std::chrono::steady_clock::duration wait = std::chrono::minutes(kChannelEpgRefreshCheckMinutes);
                   {
                     std::lock_guard<std::mutex> dataLock(m_dataMutex);
                     // A guide fetch scheduled by a channel renumbering is due in minutes, not hours. So is the next
@@ -2333,16 +2338,36 @@ void PVRDispatcharr::StartChannelEpgRefreshThread()
                     // account got its access back.
                     if (dispatcharr::ShouldUseShortChannelEpgRefreshWait(m_channelsLoadedAt, m_epgLoadedAt) ||
                         dispatcharr::IsGuideRefetchPending(m_epgRefetchDueAt) || m_channelListRefused)
-                      waitMinutes = kChannelEpgFailureRetryMinutes;
+                      wait = std::chrono::minutes(kChannelEpgFailureRetryMinutes);
+                    // Until a due time, not for a fixed while: a thread woken for something else in between would
+                    // start the wait over. Never under a second, so one that is overdue (its request failed) cannot
+                    // spin.
+                    const auto now = std::chrono::steady_clock::now();
+                    auto waitUntil = [&wait, now](std::chrono::steady_clock::time_point dueAt)
+                    {
+                      const std::chrono::steady_clock::duration left = dueAt - now;
+                      wait = std::clamp<std::chrono::steady_clock::duration>(left, std::chrono::seconds(1), wait);
+                    };
+                    // The second look at an empty channel or group list, once its retry gate opens.
+                    if (m_channelsFirstEmptyAt != std::chrono::steady_clock::time_point{})
+                      waitUntil(m_channelsLastFailedAt + std::chrono::minutes(kChannelEpgFailureRetryMinutes));
+                    if (m_groupsFirstEmptyAt != std::chrono::steady_clock::time_point{})
+                      waitUntil(m_groupsLastFailedAt + std::chrono::minutes(kChannelEpgFailureRetryMinutes));
+                    const auto ordinaryWait = wait;
+                    if (!m_guideAsksDiscarded.empty())
+                      waitUntil(dispatcharr::GuideRepeatDueAt(m_kodiCameForChannelsAt, m_kodiFinishedLoadingAt,
+                                                              m_lastWholeGuideAskAt));
+                    wokenForRepeatOnly = wait < ordinaryWait;
                   }
                   std::unique_lock<std::mutex> lock(m_channelEpgRefreshMutex);
                   // Also woken by RequestGuideFetchIfWanted(): a Kodi callback that found the
                   // guide stale, which this thread fetches on its behalf.
-                  m_channelEpgRefreshCv.wait_for(
-                      lock, std::chrono::minutes(waitMinutes),
+                  const bool requested = m_channelEpgRefreshCv.wait_for(
+                      lock, wait,
                       [this]() { return m_stopChannelEpgRefreshThread.load() || m_channelEpgRefreshRequested.load(); });
                   if (m_stopChannelEpgRefreshThread)
                     break;
+                  wokenForRepeatOnly = wokenForRepeatOnly && !requested;
                   // Cleared before the next cycle's work, so a request made during that work
                   // still earns one more pass (a cheap one when nothing is left to do).
                   m_channelEpgRefreshRequested = false;
@@ -2392,6 +2417,7 @@ void PVRDispatcharr::TellKodiOfChangedGuides(const dispatcharr::GuideMap& heldBe
           !dispatcharr::ShouldTellChannelGuide(uid, key, m_guideKeysTold, heldBefore, m_epgByChannelNumber, now))
         continue;
       m_guideAsksOwed.insert(uid); // before the trigger, which Kodi may act on at once
+      m_guideAsksDiscarded.erase(uid);
     }
     TriggerEpgUpdate(static_cast<unsigned int>(uid));
     ++told;
@@ -2405,6 +2431,68 @@ void PVRDispatcharr::TellKodiOfChangedGuides(const dispatcharr::GuideMap& heldBe
         told, keys.size(), tellAll ? " (all are due)" : "");
 }
 
+void PVRDispatcharr::NoteKodiCameForChannels()
+{
+  {
+    std::lock_guard<std::mutex> lock(m_dataMutex);
+    if (std::exchange(m_kodiCameForChannels, true))
+      return;
+    // An ask made between Kodi's emptying of the queue and this call counts as discarded too: a second import of that
+    // channel at worst. One made from here on is safe, also while a round is under way.
+    m_guideAsksDiscarded = m_guideAsksOwed;
+    m_kodiCameForChannelsAt = std::chrono::steady_clock::now();
+    if (m_guideAsksDiscarded.empty())
+      return;
+  }
+  WakeChannelEpgRefreshThread();
+}
+
+void PVRDispatcharr::NoteKodiAskedForBackendProperties()
+{
+  if (m_kodiAskedForBackendProperties.exchange(true))
+    return;
+  {
+    std::lock_guard<std::mutex> lock(m_dataMutex);
+    m_kodiFinishedLoadingAt = std::chrono::steady_clock::now();
+    if (m_guideAsksDiscarded.empty())
+      return;
+  }
+  WakeChannelEpgRefreshThread();
+}
+
+void PVRDispatcharr::WakeChannelEpgRefreshThread()
+{
+  {
+    // Under the mutex the thread's wait predicate is checked under, so the wake-up cannot be lost between that check
+    // and the thread going to sleep.
+    std::lock_guard<std::mutex> lock(m_channelEpgRefreshMutex);
+    m_channelEpgRefreshRequested = true;
+  }
+  m_channelEpgRefreshCv.notify_all();
+}
+
+void PVRDispatcharr::RepeatDiscardedGuideAsks()
+{
+  std::vector<int> uids;
+  {
+    std::lock_guard<std::mutex> lock(m_dataMutex);
+    if (m_guideAsksDiscarded.empty() ||
+        std::chrono::steady_clock::now() <
+            dispatcharr::GuideRepeatDueAt(m_kodiCameForChannelsAt, m_kodiFinishedLoadingAt, m_lastWholeGuideAskAt))
+      return;
+    // Still owed until Kodi comes for them, so one lost again is told after the next load like any other.
+    uids = dispatcharr::GuideAsksToRepeat(m_channels, m_guideAsksDiscarded, m_guideAsksOwed);
+    m_guideAsksDiscarded.clear();
+  }
+  for (int uid : uids)
+    TriggerEpgUpdate(static_cast<unsigned int>(uid));
+  if (!uids.empty())
+    kodi::Log(ADDON_LOG_DEBUG,
+              "pvr.dispatcharr-unofficial: the guide loaded before Kodi's PVR manager started; asked Kodi again to "
+              "update %zu channel(s)",
+              uids.size());
+}
+
 void PVRDispatcharr::RequestGuideFetchIfWanted()
 {
   {
@@ -2415,13 +2503,7 @@ void PVRDispatcharr::RequestGuideFetchIfWanted()
                                               std::chrono::minutes(kChannelEpgFailureRetryMinutes)))
       return;
   }
-  {
-    // Under the mutex the thread's wait predicate is checked under, so the wake-up
-    // cannot be lost between that check and the thread going to sleep.
-    std::lock_guard<std::mutex> lock(m_channelEpgRefreshMutex);
-    m_channelEpgRefreshRequested = true;
-  }
-  m_channelEpgRefreshCv.notify_all();
+  WakeChannelEpgRefreshThread();
 }
 
 void PVRDispatcharr::HandleRefreshEvent(dispatcharr::RefreshEventKind kind)
@@ -2449,12 +2531,7 @@ void PVRDispatcharr::HandleRefreshEvent(dispatcharr::RefreshEventKind kind)
               kind == dispatcharr::RefreshEventKind::kGuideParsed ? "guide (EPG)" : "channel (M3U)",
               kind == dispatcharr::RefreshEventKind::kGuideParsed ? "fetching the guide again shortly"
                                                                   : "fetching the channel list again");
-  {
-    // Under the mutex the thread's wait predicate is checked under (see RequestGuideFetchIfWanted()).
-    std::lock_guard<std::mutex> lock(m_channelEpgRefreshMutex);
-    m_channelEpgRefreshRequested = true;
-  }
-  m_channelEpgRefreshCv.notify_all();
+  WakeChannelEpgRefreshThread();
 }
 
 void PVRDispatcharr::HandleRealtimeUpdateMessage(const std::string& message)
@@ -2970,10 +3047,53 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
     // not the fast-fail case it accidentally still worked for.
     std::lock_guard<std::mutex> lock(m_dataMutex);
     m_channelsLastFailedAt = std::chrono::steady_clock::now();
+    // A server that went away between two empty answers is still coming up: the second one starts the clock again.
+    m_channelsFirstEmptyAt = {};
+    m_groupsFirstEmptyAt = {};
     return false;
   }
 
   NoteChannelListReadable();
+
+  bool channelsRefused = false;
+  bool secondLookOwed = false;
+  {
+    std::lock_guard<std::mutex> lock(m_dataMutex);
+    const auto answeredAt = std::chrono::steady_clock::now();
+    if (dispatcharr::ShouldKeepHeldLineup(!m_channels.empty(), channels.empty(), m_channelsFirstEmptyAt, answeredAt))
+    {
+      if (m_channelsFirstEmptyAt == std::chrono::steady_clock::time_point{})
+      {
+        m_channelsFirstEmptyAt = answeredAt;
+        secondLookOwed = true;
+        kodi::Log(ADDON_LOG_WARNING,
+                  "pvr.dispatcharr-unofficial: Dispatcharr sent an empty channel list; keeping the %zu channel(s) "
+                  "already loaded and asking again in a minute",
+                  m_channels.size());
+      }
+      // Handled as a failed fetch, for its retry gate, and aged so that the retry comes even when this fetch was a
+      // forced one over a list that was not stale.
+      m_channelsLastFailedAt = answeredAt;
+      m_channelsLoadedAt =
+          dispatcharr::MarkStaleForWake(m_channelsLoadedAt, answeredAt, std::chrono::hours(m_channelRefreshHours));
+      // The groups were not asked for, so nothing says that an empty answer to them still stands.
+      m_groupsFirstEmptyAt = {};
+      channelsRefused = true;
+    }
+    else
+    {
+      if (m_channelsFirstEmptyAt != std::chrono::steady_clock::time_point{} && channels.empty())
+        kodi::Log(ADDON_LOG_WARNING,
+                  "pvr.dispatcharr-unofficial: Dispatcharr's channel list is still empty; taking it as it is");
+      m_channelsFirstEmptyAt = {};
+    }
+  }
+  // This may be one of Kodi's threads, with the background one in its long wait: wake it, so that it waits for the
+  // second look instead.
+  if (secondLookOwed)
+    WakeChannelEpgRefreshThread();
+  if (channelsRefused)
+    return false;
 
   // Groups are best-effort: a channel list is still useful without them.
   // A *failed* fetch must not wipe out the previously-known-good groups
@@ -2993,6 +3113,30 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
     kodi::Log(ADDON_LOG_ERROR, "pvr.dispatcharr-unofficial: failed to load channel groups: %s", groupsError.c_str());
     std::lock_guard<std::mutex> lock(m_dataMutex);
     groups = m_groups;
+    m_groupsFirstEmptyAt = {}; // as for the channels above
+  }
+  else
+  {
+    // Only beside a channel list that has something in it: with no channels, every group is filtered out below anyway.
+    std::lock_guard<std::mutex> lock(m_dataMutex);
+    const auto answeredAt = std::chrono::steady_clock::now();
+    if (dispatcharr::ShouldKeepHeldLineup(!m_groups.empty() && !channels.empty(), groups.empty(), m_groupsFirstEmptyAt,
+                                          answeredAt))
+    {
+      if (m_groupsFirstEmptyAt == std::chrono::steady_clock::time_point{})
+      {
+        m_groupsFirstEmptyAt = answeredAt;
+        secondLookOwed = true;
+        kodi::Log(ADDON_LOG_WARNING,
+                  "pvr.dispatcharr-unofficial: Dispatcharr sent an empty channel group list; keeping the %zu group(s) "
+                  "already loaded and asking again in a minute",
+                  m_groups.size());
+      }
+      groupsOk = false; // retried like a failed one
+      groups = m_groups;
+    }
+    else
+      m_groupsFirstEmptyAt = {};
   }
 
   // The filtering itself lives in dispatcharr::FilterChannelGroupsWithChannels()
@@ -3120,6 +3264,9 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
   // periodic refresh used to cost Kodi a full, pointless channel/group
   // resync each time.
   fetchLock.unlock();
+  // After the commit above, which stamps the groups' retry gate.
+  if (secondLookOwed)
+    WakeChannelEpgRefreshThread();
   // Once per change, not per lookup: without it nothing said why these channels have no guide.
   if (!newlySharedNumbers.empty())
     kodi::Log(
@@ -3721,7 +3868,7 @@ void PVRDispatcharr::SaveRecordingEpgLinksIfDirty()
 PVR_ERROR PVRDispatcharr::GetChannelGroupsAmount(int& amount)
 try
 {
-  m_kodiAskedForBackendProperties = true;
+  NoteKodiAskedForBackendProperties();
   EnsureChannelsLoaded();
   std::lock_guard<std::mutex> lock(m_dataMutex);
   // Real, confirmed bug found via a project-wide review (a 40th-pass
@@ -3746,6 +3893,7 @@ catch (...)
 PVR_ERROR PVRDispatcharr::GetChannelGroups(bool radio, kodi::addon::PVRChannelGroupsResultSet& results)
 try
 {
+  NoteKodiCameForChannels();
   EnsureChannelsLoaded();
   std::lock_guard<std::mutex> lock(m_dataMutex);
   // See GetChannelGroupsAmount()'s own comment above.
@@ -3814,7 +3962,7 @@ catch (...)
 PVR_ERROR PVRDispatcharr::GetChannelsAmount(int& amount)
 try
 {
-  m_kodiAskedForBackendProperties = true;
+  NoteKodiAskedForBackendProperties();
   EnsureChannelsLoaded();
   std::lock_guard<std::mutex> lock(m_dataMutex);
   // See GetChannelGroupsAmount()'s own comment above -- the channels-side
@@ -3833,6 +3981,7 @@ catch (...)
 PVR_ERROR PVRDispatcharr::GetChannels(bool radio, kodi::addon::PVRChannelsResultSet& results)
 try
 {
+  NoteKodiCameForChannels();
   EnsureChannelsLoaded();
   std::lock_guard<std::mutex> lock(m_dataMutex);
   // See GetChannelsAmount()'s own comment above.
@@ -4244,6 +4393,8 @@ try
   // Kodi has come for the channel only once it has the answer: one that throws below, or the empty ones above for a
   // channel that is missing or shares its number just now, leave it owed (m_guideAsksOwed).
   const bool settlesAsk = dispatcharr::IsWholeGuideAsk(start, end);
+  if (settlesAsk)
+    m_lastWholeGuideAskAt = std::chrono::steady_clock::now();
   if (it == m_epgByChannelNumber.end())
   {
     if (settlesAsk)
@@ -4523,7 +4674,7 @@ catch (...)
 PVR_ERROR PVRDispatcharr::GetRecordingsAmount(bool deleted, int& amount)
 try
 {
-  m_kodiAskedForBackendProperties = true;
+  NoteKodiAskedForBackendProperties();
   if (deleted)
   {
     amount = 0; // Dispatcharr recording trash/undelete not implemented here
@@ -5533,7 +5684,7 @@ void LogAmbiguousSeriesRuleIndex(const char* action)
 PVR_ERROR PVRDispatcharr::GetTimersAmount(int& amount)
 try
 {
-  m_kodiAskedForBackendProperties = true;
+  NoteKodiAskedForBackendProperties();
   EnsureRecordingsLoaded();
   EnsureTimerRulesLoaded();
   std::lock_guard<std::mutex> lock(m_dataMutex);

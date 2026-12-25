@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**80 open, 567 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**78 open, 569 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -38,10 +38,10 @@ confirmed. The open ones came from:
   design decision on recordings' channel names, a few known fixes, lifecycle notes, a Kodi limitation and the mutation
   pass's unfinished part. Its test gaps (on a test-only branch), stale comments and docs,
   and branch drift were fixed the same day; three open entries gained new facts.
-- Nine from the 2026-12-19 eight-part sweep (eight read-only reviews run one after another: fault injection
+- Eight from the 2026-12-19 eight-part sweep (eight read-only reviews run one after another: fault injection
   through the glue harness, a look ahead at Dispatcharr's `dev` branch, upgrades and saved state, logs against the
   troubleshooting guide, setting text against behaviour, resource buildup over long uptime, test-suite robustness and
-  a fuzz run): two to check live, one fix known (smaller logging fixes), one design decision, four on Dispatcharr's
+  a fuzz run): two to check live, one fix known (smaller logging fixes), four on Dispatcharr's
   next release (0.35.0, out 2026-12-21; the entries now say what shipped) and a CI fuzz smoke test. Nothing grew
   without bound and the fuzz run found no C++ defect. Its test gaps and its small fixes were fixed the same day, six
   more on 2026-12-22; four open entries gained new facts.
@@ -51,7 +51,6 @@ confirmed. The open ones came from:
 - Two from the 2026-12-23 `timeshift_buffer` 0.8.23 work: a symbolic link the scrub cannot remove, and Dispatcharr
   0.35.0 answering a plugin's delete with a 500.
 - One from the 2026-12-24 review of the shorter guide refetch: channels mapped while a guide source refreshes.
-- One from the 2026-12-24 live check of the changed-channels guide update: Kodi discarding the first round at its start.
 
 Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
 in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
@@ -59,15 +58,15 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 6 |
-| Open: Fix known, not yet done | 22 |
+| Open: Fix known, not yet done | 21 |
 | Open: Architectural / concurrency | 3 |
-| Open: Design decision needed | 2 |
+| Open: Design decision needed | 1 |
 | Open: Release, CI and manual testing | 8 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 19 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 12 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 507 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 509 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 50 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -451,18 +450,6 @@ a tombstone. `shutil.rmtree()` refuses a link, so the tombstone stays and every 
 the link points to is not touched. Nothing in the plugin makes such links. Fix: unlink a tombstone that is itself a link,
 in `_remove_tree()` and `_scrub_tombstones()`.
 
-#### Kodi discards the guide updates asked for before its PVR manager has started
-
-**Opened 2026-12-24, from the live check of the changed-channels guide update (Kodi 22.0 RC2); LOW; latency; confirmed
-live; older than that change.** The background thread loads the guide as soon as the instance exists. When that finishes
-before Kodi's PVR manager starts (`CPVRManager::Process()` first calls `UnloadComponents()`, which empties the queue of
-update requests), every `TriggerEpgUpdate()` of that round is lost. With a guide database from an earlier run Kodi then
-shows that older guide until its own pass (`epg.epgupdate`, 2 hours by default) or the addon's next load, which tells it
-of every channel again (`m_guideAsksOwed`). Seen with a small guide that loaded 18 ms before the manager; a large guide
-usually loads after it. Fix: tell the owed channels again once Kodi has come for anything the manager asks for only
-after that point, or on the background thread's next cycle, whichever is simpler to prove; check that a slow device
-still in its first round is not told twice.
-
 ### Architectural / concurrency
 
 #### A destroy waits about half a second for its abort to reach a request in flight
@@ -527,17 +514,6 @@ so the state is gone after Kodi restarts (`TROUBLESHOOTING.md` notes it since 20
 changes every path once, and again on a channel rename. The real fix for both is the play-count and last-position
 capabilities backed by an addon-side store keyed by recording id; decide whether that is worth it before setting the
 channel name.
-
-#### A successful empty channel list wipes Kodi's channels
-
-**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (fault injection); LOW; design decision; glue.**
-`EnsureChannelsLoaded()` commits any successful answer, so a 200 with `[]` where the addon held channels leaves 0
-channels and 0 groups, drops the guide and triggers the resync; Kodi then deletes every channel of the client and its
-per-channel settings. The same answer on groups removes every group, and on recordings empties the recordings and
-one-off timers. A server that really has no channels gives the same answer. Options: treat populated-to-empty as suspect
-once (keep the old list, refetch after the one-minute gate, accept the second empty answer), or record that an empty
-answer is trusted. Reproduced: `FP_EXPECT_KEEP=1 BIN=pvr_harness tests/glue/run.sh fault_probe 0 lists
-"f_channels=empty"`.
 
 ### Release, CI and manual testing
 

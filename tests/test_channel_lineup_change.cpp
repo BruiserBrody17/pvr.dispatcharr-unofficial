@@ -125,3 +125,22 @@ TEST_CASE("ShouldTriggerKodiChannelSync fires when it has never fired before", "
 {
   CHECK(ShouldTriggerKodiChannelSync(false, Clock::time_point{}, Clock::now(), std::chrono::hours(24)));
 }
+
+TEST_CASE("ShouldKeepHeldLineup refuses an empty answer until it has stood for a minute", "[ChannelLineupChange]")
+{
+  const Clock::time_point first{std::chrono::hours(5)};
+  // The first empty answer, then one too soon after it (a wake from sleep lifts the retry gate).
+  CHECK(ShouldKeepHeldLineup(true, true, {}, first));
+  CHECK(ShouldKeepHeldLineup(true, true, first, first + std::chrono::seconds(59)));
+  CHECK_FALSE(ShouldKeepHeldLineup(true, true, first, first + kEmptyLineupConfirmAfter));
+}
+
+TEST_CASE("ShouldKeepHeldLineup takes a list with something in it, and any answer when nothing is held",
+          "[ChannelLineupChange]")
+{
+  const Clock::time_point now{std::chrono::hours(5)};
+  CHECK_FALSE(ShouldKeepHeldLineup(true, false, {}, now));
+  CHECK_FALSE(ShouldKeepHeldLineup(true, false, now, now));
+  CHECK_FALSE(ShouldKeepHeldLineup(false, true, {}, now));
+  CHECK_FALSE(ShouldKeepHeldLineup(false, false, {}, now));
+}

@@ -487,7 +487,7 @@ int main(int argc, char** argv)
   }
   if (what == "timer_id_range")
     ctl("seed_huge_ids=1");
-  if (what == "guide_triggers")
+  if (what == "guide_triggers" || what == "guide_before_manager")
   {
     ctl("guide_now=" + std::to_string(time(nullptr)));
     set("debug_logging", "true");
@@ -1550,6 +1550,61 @@ int main(int argc, char** argv)
     ask(1, 1800);
     expect("after a wake", told(), all);
   }
+  else if (what == "guide_before_manager")
+  {
+    // The guide is loaded, and every channel asked for, before Kodi's PVR manager starts, which discards what was asked
+    // (CPVREpgContainer::Unload()). Its first GetChannels() is the sign of that; the channels its own first pass does
+    // not come for must then be asked for again, once, after it has gone quiet, and the ones it takes must not.
+    for (int i = 0; i < 150 && !g_logWatchCount; i++)
+      sleep_ms(100);
+    auto told = []
+    {
+      std::lock_guard<std::mutex> lock(g_epgTriggerMu);
+      return std::exchange(g_epgTriggers, {});
+    };
+    auto pass = [&](unsigned int uid)
+    {
+      Collected c;
+      const time_t now = time(nullptr);
+      A()->GetEPGForChannel(I(), (PVR_HANDLE)&c, uid, now, now + 86400);
+    };
+    const size_t first = told().size();
+    if (first != 7)
+      FAIL("the premise: %zu channels asked for before the manager started, expected 7", first);
+    Collected c;
+    A()->GetChannels(I(), (PVR_HANDLE)&c, false);
+    // Kodi still loads timers and recordings: however long that takes, its first pass has not begun.
+    sleep_ms(12000);
+    if (const size_t early = told().size())
+      FAIL("%zu channels asked for again before Kodi had finished loading", early);
+    int amount = 0;
+    A()->GetChannelsAmount(I(), &amount); // its GUI info thread, started right before the guide's
+    pass(1);
+    sleep_ms(6000);
+    pass(2);
+    const long quietFrom = ms();
+    // Ten seconds of quiet from the pass's last channel, not from GetChannels(), and the thread looks once a second.
+    std::vector<unsigned int> again;
+    while (again.empty() && ms() - quietFrom < 20000)
+    {
+      sleep_ms(50);
+      again = told();
+    }
+    const long took = ms() - quietFrom;
+    sleep_ms(300);
+    for (unsigned int uid : told())
+      again.push_back(uid);
+    INFO("%zu channel(s) asked for again after %ld ms", again.size(), took);
+    if (again != std::vector<unsigned int>{3, 4, 5, 6, 7})
+      FAIL("%zu channels asked for again, expected 3 to 7 in order", again.size());
+    if (took < 9900 || took > 13000)
+      FAIL("asked again after %ld ms of quiet, expected about 10 s", took);
+    // A later channel update is no manager start.
+    A()->GetChannels(I(), (PVR_HANDLE)&c, false);
+    sleep_ms(12500);
+    if (const size_t more = told().size())
+      FAIL("%zu channels asked for a third time", more);
+  }
   else if (what == "offset_cross_check")
   {
     // The server's zone is a fixed UTC+9 in the table; the occurrence the fake server materialized for a 19:30 rule
@@ -2085,6 +2140,7 @@ int main(int argc, char** argv)
     //            rec      rename, then delete, a recording     pad  a padding change pushed to the server
     //            clear    the fault lifted, a wake, 2.5 s (what comes back by itself)
     //            lift     the fault lifted and nothing else
+    //            set:<knob>=<v>  another knob set on the fake
     //   fault  set on the fake after the baseline; a fault from the start is run.sh's CTL instead.
     const std::string ops = argc > 4 ? argv[4] : "lists";
     const std::string fault = argc > 5 ? argv[5] : "";
@@ -2392,12 +2448,21 @@ int main(int argc, char** argv)
       }
       else if (op.rfind("sleep", 0) == 0)
       {
-        const long triggersBefore = g_triggerCount;
+        // Not the requests to import one channel's guide: how many of those fall in here depends on whether the guide
+        // loaded before the first GetChannels() (RepeatDiscardedGuideAsks()).
+        auto listTriggers = []
+        {
+          std::lock_guard<std::mutex> lock(g_epgTriggerMu);
+          return g_triggerCount - (long)g_epgTriggers.size();
+        };
+        const long triggersBefore = listTriggers();
         sleep_ms(atoi(op.c_str() + 5));
-        sleepTriggers += g_triggerCount - triggersBefore;
+        sleepTriggers += listTriggers() - triggersBefore;
       }
       else if (op == "relist")
         last = lists("relist");
+      else if (op.rfind("set:", 0) == 0)
+        ctl(op.substr(4));
     }
     {
       std::lock_guard<std::mutex> lock(g_notifyMu);
@@ -2419,6 +2484,10 @@ int main(int argc, char** argv)
         FAIL("the timer or recording lists changed under the fault: %zu/%zu timers, %zu/%zu recordings", last.timers,
              before.timers, last.recs, before.recs);
     }
+    // FP_EXPECT_CHANNELS=<n>: how many channels Kodi has in the last lists.
+    if (const char* want = getenv("FP_EXPECT_CHANNELS"))
+      if (last.channels != (size_t)atoi(want))
+        FAIL("%zu channels in the last lists, expected %s", last.channels, want);
     // FP_EXPECT_IDS=1: no channel or recording reached Kodi with an id the addon could not read.
     if (getenv("FP_EXPECT_IDS") && zeroIds)
       FAIL("%d channel or recording entries were handed to Kodi with id 0 (or a channel id past INT_MAX)", zeroIds);

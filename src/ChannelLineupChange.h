@@ -56,6 +56,23 @@ inline bool HasChannelLineupChanged(const std::vector<Channel>& oldChannels, con
   return false;
 }
 
+// How long an empty answer must have stood before it replaces a list that had something in it.
+constexpr std::chrono::seconds kEmptyLineupConfirmAfter{60};
+
+// Whether a successful but empty channel (or group) list is refused in favour of the one held. Kodi deletes every
+// channel missing from an answer it is given, with that channel's own settings, and a server that is restoring or
+// rebuilding its lineup can answer the same `[]` as one that really has no channels. So the first empty answer after a
+// list with something in it only starts the clock, and one that still stands kEmptyLineupConfirmAfter later is
+// believed. `firstEmptyAt` is the zero time_point when the last answer was not empty. Nothing held is nothing to
+// protect: a server without channels is believed at once.
+inline bool ShouldKeepHeldLineup(bool holdsSome, bool answerIsEmpty, std::chrono::steady_clock::time_point firstEmptyAt,
+                                 std::chrono::steady_clock::time_point now)
+{
+  if (!holdsSome || !answerIsEmpty)
+    return false;
+  return firstEmptyAt == std::chrono::steady_clock::time_point{} || now - firstEmptyAt < kEmptyLineupConfirmAfter;
+}
+
 // The full "should EnsureChannelsLoaded() poke Kodi" decision: a real
 // lineup change always does; an unchanged one only does if it's been
 // longer than `maxSilence` since the last poke (a zero/never-fired

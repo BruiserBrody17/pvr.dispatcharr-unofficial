@@ -6,6 +6,74 @@
 
 ### Fixed
 
+#### A successful empty channel list wipes Kodi's channels
+
+**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (fault injection); LOW; design decision; glue.**
+`EnsureChannelsLoaded()` commits any successful answer, so a 200 with `[]` where the addon held channels leaves 0
+channels and 0 groups, drops the guide and triggers the resync; Kodi then deletes every channel of the client and its
+per-channel settings. The same answer on groups removes every group, and on recordings empties the recordings and
+one-off timers. A server that really has no channels gives the same answer. Options: treat populated-to-empty as suspect
+once (keep the old list, refetch after the one-minute gate, accept the second empty answer), or record that an empty
+answer is trusted. Reproduced: `FP_EXPECT_KEEP=1 BIN=pvr_harness tests/glue/run.sh fault_probe 0 lists
+"f_channels=empty"`.
+
+**Fixed 2026-12-25 (unreleased):** the first option. An empty channel list in place of one with something in it is
+refused, logged once and asked for again a minute later; one that is still empty then is believed
+(`ShouldKeepHeldLineup()`). A failed fetch in between starts the minute again, since a server that went away is still
+coming up. An empty group list beside a list of channels is treated the same way; it removed every group. The guide fetch
+waits for the channel list, as after any failed one. The background thread is woken when the minute starts, because one
+of Kodi's own threads may have got the answer, and waits for the due time rather than a fixed minute: in the first live
+run an event that woke it in between made the second look come after 78 s. Left as they are:
+
+- **The first load after a Kodi start.** The addon holds nothing yet to compare with, and Kodi does not tell it what is
+  in its database, so an empty list right then is still believed.
+- **Recordings.** An empty list is what deleting the last recording gives, and a wrong one is corrected at the next
+  refresh, within about five minutes.
+- **A list that stays empty for longer than a minute.** It is believed, and without realtime updates the next look is
+  the next guide or channel refresh, hours later, as before. How long a real restore answers `[]`, rather than an error,
+  was not measured.
+
+Tests: `tests/test_channel_lineup_change.cpp` and four `fault_probe` entries in the glue harness's `ci.sh` (one empty
+channel list, the same for groups, an outage between two empty group lists, and a channel list that stays empty for a
+minute). The first two fail on the code before the fix; the third failed on this fix's first version, which an
+independent review found not to restart the groups' minute.
+
+**Checked live 2026-12-25** on Kodi 22.0 RC2 (Linux) against the harness's fake Dispatcharr, an M3U refresh event making
+the addon read the list: with `0.14.10` one empty answer left Kodi with 0 of 6 TV channels and only its own group; with
+the fix it kept all of them, asked again 60 s later and removed them only then, the answer still being empty. Not run on
+Kodi 21, nor against a real server being restored.
+
+#### Kodi discards the guide updates asked for before its PVR manager has started
+
+**Opened 2026-12-24, from the live check of the changed-channels guide update (Kodi 22.0 RC2); LOW; latency; confirmed
+live; older than that change.** The background thread loads the guide as soon as the instance exists. When that finishes
+before Kodi's PVR manager starts (`CPVRManager::Process()` first calls `UnloadComponents()`, which empties the queue of
+update requests), every `TriggerEpgUpdate()` of that round is lost. With a guide database from an earlier run Kodi then
+shows that older guide until its own pass (`epg.epgupdate`, 2 hours by default) or the addon's next load, which tells it
+of every channel again (`m_guideAsksOwed`). Seen with a small guide that loaded 18 ms before the manager; a large guide
+usually loads after it. Fix: tell the owed channels again once Kodi has come for anything the manager asks for only
+after that point, or on the background thread's next cycle, whichever is simpler to prove; check that a slow device
+still in its first round is not told twice.
+
+**Fixed 2026-12-25 (unreleased):** the channels asked for too early are asked for again. The sign that Kodi has emptied
+its queue is its first `GetChannels()` or `GetChannelGroups()` call: `CPVREpgContainer::Unload()` runs first in
+`CPVRManager::Process()`, and only the load after it makes those calls (read in Kodi 21's and 22's sources). What was owed
+at that moment is remembered (`m_guideAsksDiscarded`), and the background thread asks for whatever of it Kodi has not
+come for once Kodi has finished loading and has then taken no channel for 10 s (`GuideRepeatDueAt()`,
+`GuideAsksToRepeat()`), so that a slow device's first pass is not normally asked for a second time; one that stalls for
+longer than that inside the pass imports the rest twice. That Kodi has finished loading shows in its first `*Amount()`
+call, made by the thread it starts right before the guide's. That call alone would be too late a sign for what was
+discarded: a guide that loads while Kodi reads timers and recordings is asked for safely, and would have been repeated.
+Not covered: Kodi restarting its PVR manager later while this addon's instance lives on (another PVR addon enabled or
+disabled), which looks the same as an ordinary channel update; those channels stay owed and are told at the next load.
+Tests: `tests/test_guide_load.cpp` and the glue harness's `guide_before_manager`.
+
+**Checked live 2026-12-25** on Kodi 22.0 RC2 (Linux) against the harness's fake Dispatcharr, a programme on every channel
+edited between two starts of Kodi with its guide database filled: the guide loaded about 0.1 s before the PVR manager
+had started. With `0.14.10` no channel had the edited programme 100 s later; with the fix all channels were asked for
+again 15 s after the start (Kodi's first `*Amount()` call came about 5 s in) and showed it 2 s after that. Not run on
+Kodi 21 or on a slow device.
+
 #### A manifest that cannot be built logs a full traceback on every poll
 
 **Opened 2026-12-25, from the review of the faster first-segment poll; LOW; log volume; from reading; unit-testable.**
