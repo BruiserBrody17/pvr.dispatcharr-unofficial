@@ -101,7 +101,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`00ad4a9`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`8592bd3`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -391,6 +391,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `a38e22c` | `74dc30c` (`git cherry-pick -x`; `CHANGELOG.md` and `OPEN_ITEMS.md`'s counts by hand, and `Omega`'s own live check added) | `timeshift_buffer` 0.8.24, a first video packet with no timestamp. The plugin is the same on both. Both ports checked live on Kodi 21. |
 | `446df21`, `a3d1781` | not ported: `Piers` release line | `0.14.10` and its CoreELEC checksum; `Omega` has its own `0.13.10` (`9de9a83`, `81d2e1c`). |
 | `00ad4a9` | `a0b5b55` (`git cherry-pick -x`, without `[skip ci]`; `/__stats` in `fake_dispatcharr.py` by hand, `Omega`'s has no proxy counter; fast-forwarded) | The glue harness's fake server takes its own port, so two scenarios cannot share one. Tests only. |
+| `8592bd3` | `5ae3a2e` (`git cherry-pick -x`, without `[skip ci]`; `CHANGELOG.md` and `OPEN_ITEMS.md`'s counts by hand; fast-forwarded) | `timeshift_buffer` 0.8.25, five open items: a leaked buffer token, a storage path changed before a disable, the 429 message, the manifest failure log and a playlist gone before its read. The plugin and its tests are the same on both. |
 
 ## Dependencies that differ by Kodi release
 
