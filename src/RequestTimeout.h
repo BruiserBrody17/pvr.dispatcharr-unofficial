@@ -64,6 +64,33 @@ constexpr int ColdStartTryLimit(bool pluginAnsweredNotReady, int baseTries, int 
   return pluginAnsweredNotReady && extendedTries > baseTries ? extendedTries : baseTries;
 }
 
+// How long the live cold-start loop sleeps after a try that found no segment yet. The ordinary step finds the first
+// segment up to half a second after it is there, about a quarter on average, on every channel start; with the
+// plugin's manifest route answering (timeshift_buffer 0.8.19) a poll is one small request to its file server, so the
+// loop can afford to look more often. Not when the get_live_manifest action answered: each call is a task in
+// Dispatcharr's queue and leaks Redis connections on 0.34 (docs/OPEN_ITEMS.md). And only while a normal start is still
+// likely (about 2 s after start_buffer on a real server, docs/TIMESHIFT.md): a channel still not there after
+// kFastColdStartWindowMs gains nothing a viewer would notice from ten polls a second for the rest of the wait.
+// `waitedMs` is wall-clock time, not time slept, so a file server slow to answer does not get the fast polls for
+// longer.
+constexpr int kColdStartSleepMs = 500;
+constexpr int kFastColdStartSleepMs = 100;
+constexpr long kFastColdStartWindowMs = 10000;
+
+constexpr int LiveColdStartSleepMs(bool routeAnsweredNotReady, long waitedMs)
+{
+  return routeAnsweredNotReady && waitedMs < kFastColdStartWindowMs ? kFastColdStartSleepMs : kColdStartSleepMs;
+}
+
+// Whether the live cold-start loop's allowance (`tryLimit` tries of kColdStartSleepMs, ColdStartTryLimit()) is used up
+// after a failed try, given what it has slept so far and would sleep next. Counted in time slept, not in tries: a
+// count would let the shorter sleeps end the wait for a slow channel after a fifth of it. With every sleep at
+// kColdStartSleepMs this is the same decision as counting the tries.
+constexpr bool IsColdStartAllowanceUsed(long sleptMs, int nextSleepMs, int tryLimit)
+{
+  return sleptMs + nextSleepMs >= static_cast<long>(tryLimit) * kColdStartSleepMs;
+}
+
 // Whether an in-progress recording's manifest refresh is in steady state, where its requests get the short bound: it
 // already has segments AND is not the cold-start loop of an open. A reopened recording is seeded from the segment cache
 // and so already "has segments", but it is a cold start all the same: a slow server must get the configured timeout,

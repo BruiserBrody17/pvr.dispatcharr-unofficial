@@ -129,3 +129,41 @@ TEST_CASE("ColdStartTryLimit never shortens the base count", "[RequestTimeout]")
   CHECK(ColdStartTryLimit(true, 30, 30) == 30);
   CHECK(ColdStartTryLimit(true, 30, 10) == 30);
 }
+
+TEST_CASE("LiveColdStartSleepMs looks often only while the manifest route answers", "[RequestTimeout]")
+{
+  CHECK(LiveColdStartSleepMs(true, 0) == 100);
+  // The action, or no answer at all: every poll is a task in Dispatcharr's queue, so the step stays.
+  CHECK(LiveColdStartSleepMs(false, 0) == 500);
+}
+
+TEST_CASE("LiveColdStartSleepMs goes back to the ordinary step for a slow channel", "[RequestTimeout]")
+{
+  CHECK(LiveColdStartSleepMs(true, 9900) == 100);
+  CHECK(LiveColdStartSleepMs(true, 10000) == 500);
+  CHECK(LiveColdStartSleepMs(true, 25000) == 500);
+}
+
+TEST_CASE("IsColdStartAllowanceUsed is the try count when every sleep is the ordinary one", "[RequestTimeout]")
+{
+  for (int tryLimit : {30, 60})
+    for (int attempt = 0; attempt < 70; ++attempt)
+      CHECK(IsColdStartAllowanceUsed(attempt * 500L, 500, tryLimit) == (attempt + 1 >= tryLimit));
+}
+
+TEST_CASE("A slow channel is waited for as long with the short sleeps as without", "[RequestTimeout]")
+{
+  // The loop as OpenLiveTimeshiftStream() runs it, against a route that answers "not ready" throughout
+  // and at once, so the time waited is the time slept.
+  long sleptMs = 0;
+  int tries = 1;
+  for (; tries < 1000; ++tries)
+  {
+    const int sleepMs = LiveColdStartSleepMs(true, sleptMs);
+    if (IsColdStartAllowanceUsed(sleptMs, sleepMs, ColdStartTryLimit(true, 30, 60)))
+      break;
+    sleptMs += sleepMs;
+  }
+  CHECK(sleptMs == 29500); // 59 sleeps of 500 ms before
+  CHECK(tries == 140);     // 100 short sleeps, 39 ordinary ones
+}

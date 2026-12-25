@@ -3552,7 +3552,7 @@ Both recording paths keep their stall handling in tested decision functions (`Re
 | Open | Waits for | Gives up on |
 |---|---|---|
 | Live, `start_buffer` | Up to 20 tries 500 ms apart, only while the plugin answers "retryable" (a buffer mid-teardown) | Anything else at once |
-| Live, first manifest | Up to 30 tries 500 ms apart, any non-fatal failure retries, each request taking the full `timeout` (update 2026-11-29: with plugin 0.8.19 or later each try asks the file server's manifest route first, 3 s bound, and only the action it falls back to takes the full `timeout`; "The manifest from the file server (0.8.19)" below); also ends once 15 s plus one short bound (`ShortRequestTimeoutMs()`, 5 s by default) have passed (`ColdStartWallClockBudgetMs()`: 20 s, checked after each failed try, so a silent server ends the open after its first timed-out try, about 30 s). While the plugin itself keeps answering "live playlist not found" without `fatal` (its ffmpeg is alive, the channel is still starting) the limit is 60 tries, about 30 s (`ColdStartTryLimit()`); a try that got no answer from the plugin never earns the extension | A fatal answer from the plugin; on failure the viewer it registered is deregistered |
+| Live, first manifest | Up to 30 tries 500 ms apart (update 2026-12-24: every 100 ms for the first 10 s while the manifest route answers "not ready", the wait as long as before), any non-fatal failure retries, each request taking the full `timeout` (update 2026-11-29: with plugin 0.8.19 or later each try asks the file server's manifest route first, 3 s bound, and only the action it falls back to takes the full `timeout`; "The manifest from the file server (0.8.19)" below); also ends once 15 s plus one short bound (`ShortRequestTimeoutMs()`, 5 s by default) have passed (`ColdStartWallClockBudgetMs()`: 20 s, checked after each failed try, so a silent server ends the open after its first timed-out try, about 30 s). While the plugin itself keeps answering "live playlist not found" without `fatal` (its ffmpeg is alive, the channel is still starting) the limit is 60 tries, about 30 s (`ColdStartTryLimit()`); a try that got no answer from the plugin never earns the extension | A fatal answer from the plugin; on failure the viewer it registered is deregistered |
 | In-progress recording, first manifest | Up to 90 tries 500 ms apart, but only a 404 "playlist not created yet" retries; also ends once 45 s plus one short bound have passed (50 s at the default). Each try sizes the backlog's segments 16 at a time, each HEAD taking the full `timeout`, and starts no further batch after one with a failed probe or once that budget has passed (`ShouldProbeNextBatch()`). A try that starts just inside the budget can still overrun it by its lookup, its playlist and its first batch, each up to one `timeout` (about 90 s in all at the default when the server goes silent mid-open); what the open left unsized is sized by later refreshes, at most one short bound of batches each | Any other failure at once |
 | Completed recording | One one-byte ranged GET (two with an API-key refresh), 4 MB cap | The first failure |
 
@@ -4567,6 +4567,32 @@ Now three and two:
 What is left per request: the token check's GET, the heartbeat's EVAL and, for a poll, the HMGET of the channel's
 stream metadata. The sweep's further option, skipping a heartbeat write whose stamps are under a second old, was not
 taken: it changes when the reaper sees a viewer, which has a long incident history.
+
+## Cold starts on Dispatcharr 0.35.1 (measured 2026-12-24)
+
+`timeshift_buffer` 0.8.23 with `segment_seconds` at 3, Channel A and Channel E, one start at a time with nothing else
+playing, driven through the API with no Kodi: `start_buffer`, then the manifest route polled about every
+0.1 s until it lists a segment, then `stop_buffer`, waiting for the channel to be gone before the next start. The time runs from
+`start_buffer`'s reply, which leaves the client's network delay out. Ten starts per cell, none failed:
+
+| `start_buffer` reply to first listed segment | Advanced stream analysis on | off |
+| --- | --- | --- |
+| Channel A, median (range) | 2.35 s (2.14 to 2.59) | 2.35 s (2.30 to 2.78) |
+| Channel E, median (range) | 1.86 s (1.61 to 2.06) | 1.73 s (1.25 to 2.22) |
+
+- **Nearly all of it is Dispatcharr's own start.** A plain client asking the proxy for the cold channel got its first
+  byte after about 2.2 s (Channel A) and 1.8 s (Channel E; medians of three, analysis on, one network round trip taken
+  off). 12 to 20 s of video followed within a few seconds, so ffmpeg's input probe adds 0.2 s at most.
+- **The analysis switch makes no real difference.** The 0.13 s on Channel E is about the polling's own error, and the
+  proxy's first byte did not move either. The setting was put back afterwards.
+- Do not read this against the 3.0 to 4.5 s measured on 0.8.18: that was timed from sending `start_buffer`, by polling
+  the action.
+- What the addon can still shorten is how late it notices the segment: since the same day it looks every 100 ms
+  instead of 500 (`LiveColdStartSleepMs()`; `docs/CLOSED_ITEMS.md`, "A live cold start polls for the first segment every
+  500 ms").
+
+A third channel failed every start with ffmpeg's "Invalid data found when processing input": the proxy sent one
+188-byte packet and closed, so its feed was down.
 
 ## The plugin's moving parts
 

@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**86 open, 559 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**86 open, 561 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -25,7 +25,7 @@ confirmed. The open ones came from:
 - Fifteen from the 2026-12-17 security sweep (five read-only reviews by attack surface against Dispatcharr 0.34.1's
   source, each finding checked against the code): nine with a known fix, three in `tools/` and two on the build and CI
   (the addon's hardening flags, the Windows runner's guard), and one sweep note (`.gitignore`).
-- Twelve from the 2026-12-17 performance sweep (five read-only reviews by area against Dispatcharr 0.34.1's
+- Eleven from the 2026-12-17 performance sweep (five read-only reviews by area against Dispatcharr 0.34.1's
   source, each proposal checked against the code), all under Refactoring and optimization; two need a design
   decision first (the guide-fetch skip, the shorter ffmpeg probe).
 - Nine from the 2026-12-18 human-facing documentation sweep (five read-only reviews by doc area): the restructures
@@ -38,19 +38,21 @@ confirmed. The open ones came from:
   design decision on recordings' channel names, a few known fixes, lifecycle notes, a Kodi limitation and the mutation
   pass's unfinished part. Its test gaps (on a test-only branch), stale comments and docs,
   and branch drift were fixed the same day; three open entries gained new facts.
-- Ten from the 2026-12-19 eight-part sweep (eight read-only reviews run one after another: fault injection
+- Nine from the 2026-12-19 eight-part sweep (eight read-only reviews run one after another: fault injection
   through the glue harness, a look ahead at Dispatcharr's `dev` branch, upgrades and saved state, logs against the
   troubleshooting guide, setting text against behaviour, resource buildup over long uptime, test-suite robustness and
-  a fuzz run): two to check live, one fix known (smaller logging fixes), one design decision, five on Dispatcharr's
-  next release (0.35.0, out 2026-12-21; the five entries now say what shipped) and a CI fuzz smoke test. Nothing grew
+  a fuzz run): two to check live, one fix known (smaller logging fixes), one design decision, four on Dispatcharr's
+  next release (0.35.0, out 2026-12-21; the entries now say what shipped) and a CI fuzz smoke test. Nothing grew
   without bound and the fuzz run found no C++ defect. Its test gaps and its small fixes were fixed the same day, six
   more on 2026-12-22; four open entries gained new facts.
 - Two from the 2026-12-22 live checks (the certificate fix and playback on Dispatcharr 0.35.0): artwork addresses saved
   with certificate checking off, and the slow open of a long recording Dispatcharr could not convert. The 0.35.0
-  playback results are in the entries on how a live channel starts and on the catch-up proxy pool.
+  playback results are in the closed entry on how a live channel starts and the open one on the catch-up proxy pool.
 - Three from the 2026-12-23 `timeshift_buffer` 0.8.23 work: a buffer in an earlier storage path on a modular install, a
   symbolic link the scrub cannot remove, and Dispatcharr 0.35.0 answering a plugin's delete with a 500.
 - One from the 2026-12-24 review of the shorter guide refetch: channels mapped while a guide source refreshes.
+- One from the 2026-12-25 review of the faster first-segment poll: a traceback logged on every failed manifest poll.
+- One from the 2026-12-25 live check of the same change: opens whose buffer ends at once.
 - One from the 2026-12-24 live check of the changed-channels guide update: Kodi discarding the first round at its start.
 
 Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
@@ -58,17 +60,17 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 
 | Section | Entries |
 |---|---|
-| Open: Needs a live check | 6 |
-| Open: Fix known, not yet done | 26 |
+| Open: Needs a live check | 7 |
+| Open: Fix known, not yet done | 27 |
 | Open: Architectural / concurrency | 3 |
 | Open: Design decision needed | 2 |
 | Open: Release, CI and manual testing | 8 |
-| Open: Upstream (Dispatcharr) or documentation accuracy | 20 |
+| Open: Upstream (Dispatcharr) or documentation accuracy | 19 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
-| Open: Refactoring and optimization | 13 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 500 |
-| Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
+| Open: Refactoring and optimization | 12 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 501 |
+| Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 50 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
 ## Open
@@ -169,6 +171,18 @@ source meanwhile (`_dispatch_late_mapped_epg_parses()`, `apps/epg/tasks.py`, 0.3
 event, so if the addon's fetch, now 60 s after the event instead of 330 s, runs before they finish, those channels have
 no guide in Kodi until the next `epg_refresh_hours` load. Check live by mapping several channels during the refresh of a
 large source. If it happens: one more fetch some minutes after the last event.
+
+#### About one Server-side open in five ended at once, its ffmpeg already gone, in a run of quick reopens
+
+**Opened 2026-12-25, from the live check of the faster first-segment poll; cause not known; live-only.** Kodi 22.0 RC2,
+Dispatcharr 0.35.1, `timeshift_buffer` 0.8.23, two channels opened in turn with 1 to 5 s between a Stop and the next
+open: 5 of 26 opens on the released 0.14.9 and 5 of 21 on the build under test opened normally, then ended within 0.1 s
+with "the timeshift buffer's ffmpeg has exited and playback reached the end of what it recorded". The viewer sees the
+channel stop as it starts. So the buffer's input ended right after its first segment, and it is not that change. Twice
+two opens in a row failed on different channels, and a 4 s gap did not stop it. Forty starts through the API the day before
+looked only for the first segment, so they would not have shown it. Next: read the buffer's `ffmpeg.log` and Dispatcharr's
+own log for one such open, and repeat with a minute between opens, to tell a provider that refuses quick reconnects from
+a fault in the proxy or the plugin; then decide whether the addon should start the buffer once more when it ends this early.
 
 ### Fix known, not yet done
 
@@ -509,6 +523,15 @@ of every channel again (`m_guideAsksOwed`). Seen with a small guide that loaded 
 usually loads after it. Fix: tell the owed channels again once Kodi has come for anything the manager asks for only
 after that point, or on the background thread's next cycle, whichever is simpler to prove; check that a slow device
 still in its first round is not told twice.
+
+#### A manifest that cannot be built logs a full traceback on every poll
+
+**Opened 2026-12-25, from the review of the faster first-segment poll; LOW; log volume; from reading; unit-testable.**
+`_answer_live_manifest_poll()` answers any unexpected exception (a storage error such as EACCES or EIO, say) with a
+non-fatal error, which the addon takes as "not ready" and asks again, and logs a traceback each time, unthrottled. A cold
+start now asks every 100 ms for its first 10 s, so a broken storage folder writes about 100 tracebacks in that time
+where it wrote about 20. Fix: throttle the line as `_token_lookup_log_throttle` does for a failed token lookup. Plugin
+version bump.
 
 ### Architectural / concurrency
 
@@ -952,33 +975,6 @@ that whole call (`PVRClient.cpp`, both lines). Instruction-sized windows; Kodi s
 threads first. The addon's `Shutdown()` relies on Kodi's guarantee. Optional hardening: a shared lock at each entry
 point and an exclusive one in `Shutdown()` after `AbortInFlightRequests()`; otherwise only worth a Kodi report.
 
-#### Dispatcharr 0.35.0 changes how a live channel starts and where a new client joins
-
-**Opened 2026-12-19, from the 2026-12-19 eight-part sweep (Dispatcharr look-ahead, `dev` 90 commits past v0.34.1);
-MEDIUM; behaviour shift; re-time on the release candidate.** On `dev` (a3bd42c0, 8efad618, c63bcf38, edb06808):
-`experimental_ingest_buffer` defaults to on, a cold channel is promoted after at least 2 s of stream time (up to 3 s of
-waiting for 6 s) instead of after 4 chunks, low-bitrate channels publish on a 6 s cap, every new client's first bytes
-are trimmed to a video keyframe with PAT/PMT and SPS/PPS prepended (`resolve_join_position`,
-`prepare_first_join_chunk`), and `new_client_behind_seconds` goes from 5 to 6. Installs that saved their proxy settings
-keep their stored values. The live proxy views, status codes, `Retry-After` and the `live:channel:*:metadata` fields are
-unchanged, so nothing breaks; a provider with no opening burst should start a few seconds slower, radio faster, and the
-mid-GOP join failures the plugin works around may go away server-side. When it ships: re-run the cold-start timings
-(first play, twenty cold starts, `start_buffer` to first segment) with the setting on and off, and move
-`timeshift_buffer`'s "5 by default" comment and `_DEFAULT_NEW_CLIENT_BEHIND_SECONDS` fallback to 6.
-**Shipped in 0.35.0 (2026-12-21; checked against the `v0.35.0` tag's source, not yet live):** all four commits are in
-it, the setting was renamed before release to `advanced_stream_analysis` ("Advanced stream analysis", Settings → Proxy;
-`apps/proxy/config.py` defaults it to true), and `new_client_behind_seconds` defaults to 6 for fresh installs only.
-The `live:channel:{uuid}:metadata` hash still carries `stream_id` and `stream_switch_time`, which the plugin's
-stream-switch detection reads; 0.35.0 only adds keys. The re-timing is now due, and should note which value the lab
-server's saved proxy settings hold.
-**Playback checked live on 0.35.0 (2026-12-22; the lab server, Kodi 22.0 RC2 and 21.3 on Windows, `timeshift_buffer`
-0.8.21):** three channels on Kodi 22 and two on Kodi 21 played in Off mode, two on each in Local mode, and three and two
-in Server-side mode; every Local and Server-side play also survived a 12 s pause and a 10 s seek back, with no `Packet
-corrupt` line. Picture was moving about 2.5 to 3.3 s after the open in Off mode, 1.7 to 2.9 s in Local and 2.3 to 4.4 s
-in Server-side. A recording in progress and finished recordings played, paused and sought on both. Still due: the
-timings with the stream analysis switch on and off and the twenty cold starts. The plugin's comment and
-its `_DEFAULT_NEW_CLIENT_BEHIND_SECONDS` fallback moved to 6 on 2026-12-22 (`timeshift_buffer` 0.8.22).
-
 #### Dispatcharr 0.35.0 drops the guide's `xmltv_ns` episode number for season 0 or episode 0
 
 **Opened 2026-12-19, from the 2026-12-19 eight-part sweep (Dispatcharr look-ahead); LOW; behaviour shift; tests and
@@ -1185,6 +1181,13 @@ subtitle and teletext streams must still be found; the start-timing constants tu
 test for the flag, plus a decision test beside `_should_restart_without_audio_map()` if the retry is chosen; the
 real-ffmpeg mid-GOP tests need re-timing. Plugin version bump.
 
+**Measured on a real server 2026-12-24 (Dispatcharr 0.35.1, `timeshift_buffer` 0.8.23, two channels):
+almost nothing to gain there.** The first segment was listed 2.35 s and 1.86 s after `start_buffer`'s reply (medians
+of ten), and Dispatcharr's proxy alone took about 2.2 s and 1.8 s to send a cold channel's first byte (medians of
+three). It then sends 12 to 20 s of video in a burst, so the probe has its 5 s of stream time almost at once
+(`docs/TIMESHIFT.md`, "Cold starts on Dispatcharr 0.35.1"). The payoff is at most about 0.2 s on such a provider, not worth
+the risk above; it stays open for a provider that sends no burst, which was not measured.
+
 #### The periodic whole-guide fetch runs even when no EPG source was refreshed on the server
 
 **Opened 2026-12-17, from the 2026-12-17 performance sweep; potentially HIGH payoff, MEDIUM-HIGH risk; design decision
@@ -1230,19 +1233,6 @@ no gain. Because a missed term is a leak, (b) and (c) need differential tests ag
 encodings and cases, and a test that the fold table matches what `re.IGNORECASE` accepts over all code points; (a) needs
 pooled equals serial, in order, with a failing zip in the middle.
 
-#### A live cold start polls for the first segment every 500 ms
-
-**Opened 2026-12-17, from the 2026-12-17 performance sweep; MEDIUM-LOW payoff, LOW-MEDIUM risk; pure delay helper
-unit-testable, the gain live-only.** After `start_buffer`, `OpenLiveTimeshiftStream()` calls `RefreshLiveManifest()` up
-to 30 or 60 times, sleeping `kColdStartSleepMs` (500 ms) between tries, so it notices the first segment 0-500 ms late,
-about 250 ms on every channel switch that starts a new buffer (`docs/TIMESHIFT.md` records six "not ready" polls on a
-live cold start). Proposal: when the plugin's file-server route answered "not ready" (0.8.19+), sleep 100 ms, optionally
-keeping 500 ms for the first segment length; keep 500 ms when the try went to the `get_live_manifest` action (a Celery
-task, and 0.34's per-action connection leak); make the give-up purely wall-clock (`ColdStartWallClockBudgetMs` exists).
-About 15-20 small polls instead of six; a warm route poll measured 0.92 ms on loopback. The in-progress recording cold
-start uses the same constant but its tries can run segment HEAD probes; leave it. Tests: a pure delay helper and the
-time-based give-up in `RequestTimeout.h`, a glue scenario counting route polls.
-
 #### _stop_ffmpeg() always sleeps 200 ms before its first useful check
 
 **Opened 2026-12-17, from the 2026-12-17 performance sweep; LOW-MEDIUM payoff, LOW risk; unit-testable (the poll
@@ -1252,6 +1242,10 @@ four runs of four. About 140 ms on every Stop, channel switch, reaper teardown a
 Proposal: poll every 10-20 ms for the first 200 ms, then 100-200 ms up to the unchanged 2 s deadline (each check is one
 `/proc/<pid>/stat` read), with the schedule as a pure generator and a table test; the existing tests stub
 `_is_process_alive()` and `time.sleep()`. ffmpeg 9 not measured. Plugin version bump.
+
+**From the 2026-12-24 cold-start timings:** 34 of 40 `stop_buffer` calls to a real server (0.35.1) took 0.78 to 0.80 s,
+three 0.98 or 0.99 s and three 0.39 s, network included. Times that cluster like this suggest the wait for the action's result decides them, not ffmpeg, so
+the 140 ms may not reach a viewer. Find out what sets those steps before changing this.
 
 #### Independent list requests run one after another
 

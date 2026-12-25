@@ -1288,7 +1288,7 @@ server's token check does, so those runs take the real path: a route 403, the fa
 answering fatal (one call each), and the stream ending (2026-11-23; `docs/CLOSED_ITEMS.md`, the entry on the glue
 fake's manifest route answer).
 Since the fake's `start_buffer` names the route too, `live_manifest_route`'s open must poll no action, and
-`live_route_cold_start` (a first segment 6 s late) must make every "not ready" poll on the route (13 in the run, no
+`live_route_cold_start` (a first segment 6 s late) must make every "not ready" poll on the route (13 in the run then, no
 `get_live_manifest`), wait for the segment and read; with the addon's reading of `start_buffer`'s route switched off it
 failed with 13 action polls and none on the route. `live_late_start` and `live_fileserver_unreachable` also run with
 the route on: the unreachable port still fails the open at once and names the port. `live_paused_replaced` with the
@@ -1934,6 +1934,8 @@ when the zone setting changes). The glue harness wires the last two in CI: `refr
 2026-10-12: `ColdStartTryLimit()` (`RequestTimeout.h`, `tests/test_request_timeout.cpp`: the base count without a plugin answer, the extended one for a "not ready" answer, never below the base) lets the live cold-start loop wait up to about 30 s while the plugin keeps answering "live playlist not found" without `fatal`. The glue harness gained `live_late_start` (the fake's `manifest_not_ready_ms` knob; in CI's glue run): it fails on the pre-change code at 15.0 s with the reporter's symptom and passes at 25 s on the new code; `live_silent_open` is unchanged (a try with no plugin answer keeps the 15 s allowance and the 45 s budget).
 
 2026-10-13: `ColdStartWallClockBudgetMs()` now adds `ShortRequestTimeoutMs()` instead of a full timeout (`tests/test_request_timeout.cpp`: the budgets at the default, and at 30, 60, 90 and 180 s the budget is under the timeout, so a try that used the whole timeout is the last). The glue harness's silent-server scenario also runs at the 30 s timeout (`ci.sh`) with an assertion stated against a fixed 20 s rather than the budget function's own value, because the driver derived its budget from the function under test and so excused a mutant; with the old formula the scenario fails at 60.5 s, with the new one it passes at 30.0 s. Checked live (`docs/CLOSED_ITEMS.md`).
+
+2026-12-24: `LiveColdStartSleepMs()` and `IsColdStartAllowanceUsed()` (same files): 100 ms between tries only while the manifest route answers "not ready" and only for the first 10 s of the wait, 500 ms otherwise; the allowance is the old count of tries when every sleep is 500 ms, and a loop run through both sleeps 29.5 s, as before. In the glue harness `live_route_cold_start` now needs at least 25 route polls in 6 s (it fails with 13 when the short sleep is set to 500 ms), and `live_late_start` (first segment after 25 s) also caps the polls: at most 55 on the action and 140 on the route. `live_route_lost_cold_start` (the route answers 503 from 2 s on) holds the action to every half second; it fails when a lost route no longer clears `routeAnsweredBaseUrl`.
 
 From the 2026-12-18 test-effectiveness sweep: the case for the clock-change skip in `CrossCheckServerOffset()` was vacuous: its samples agreed
 with the table, so it passed with the skip removed. It now uses samples an hour off on each side of a change (just inside

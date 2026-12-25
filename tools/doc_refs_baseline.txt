@@ -114,6 +114,7 @@ docs/CLOSED_ITEMS.md|function|update_settings
 docs/CLOSED_ITEMS.md|possessive|Not expected to risk killing a real, actively-watched session, including a paused one|docs/TIMESHIFT.md
 docs/CLOSED_ITEMS.md|possessive|Scoped to times only|docs/RECORDINGS.md
 docs/CLOSED_ITEMS.md|possessive|wrong EPG copy|docs/RECORDINGS.md
+docs/CLOSED_ITEMS.md|setting|advanced_stream_analysis
 docs/CLOSED_ITEMS.md|setting|buffering_speed
 docs/CLOSED_ITEMS.md|setting|buffering_timeout
 docs/CLOSED_ITEMS.md|setting|channel_client_wait_period
@@ -126,6 +127,7 @@ docs/CLOSED_ITEMS.md|setting|m_lowspeedtime
 docs/CLOSED_ITEMS.md|setting|new_client_behind_seconds
 docs/CLOSED_ITEMS.md|setting|no_username
 docs/CLOSED_ITEMS.md|setting|permission_classes_by_action
+docs/CLOSED_ITEMS.md|setting|prepare_first_join_chunk
 docs/CLOSED_ITEMS.md|setting|redis_chunk_ttl
 docs/CLOSED_ITEMS.md|setting|system_settings
 docs/CLOSED_ITEMS.md|setting|timeshift_buffer
@@ -158,9 +160,6 @@ docs/OPEN_ITEMS.md|function|plain_http_urls
 docs/OPEN_ITEMS.md|function|plugin_members
 docs/OPEN_ITEMS.md|function|resolve_safe_local_data_path
 docs/OPEN_ITEMS.md|function|scan_member
-docs/OPEN_ITEMS.md|setting|advanced_stream_analysis
-docs/OPEN_ITEMS.md|setting|new_client_behind_seconds
-docs/OPEN_ITEMS.md|setting|prepare_first_join_chunk
 docs/PVR_HTS_COMPARISON.md|function|SendSubscribe
 docs/PVR_HTS_COMPARISON.md|function|SwitchToChannel
 docs/PVR_HTS_COMPARISON.md|function|profile_chain_work

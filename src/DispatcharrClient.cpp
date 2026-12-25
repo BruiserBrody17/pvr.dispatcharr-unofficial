@@ -3616,7 +3616,6 @@ bool DispatcharrClient::OpenInProgressRecordingStream(int recordingId, int64_t& 
   // on top of whatever real time the recording task itself takes to get
   // scheduled and its own ffmpeg connected before that timer even starts.
   constexpr int kColdStartMaxAttempts = 90;
-  constexpr int kColdStartSleepMs = 500;
   bool haveSegment = false;
   const auto coldStartBegan = std::chrono::steady_clock::now();
   const std::chrono::milliseconds coldStartBudget{
@@ -5116,14 +5115,14 @@ bool DispatcharrClient::OpenLiveTimeshiftStream(const std::string& channelUuid, 
   // 30 s in all, for a channel whose plugin keeps answering "not ready" (see ColdStartTryLimit()). timeshift_buffer's
   // _MAX_SEGMENT_SECONDS (20) is sized to close the first segment inside it: shorten this and lower that too.
   constexpr int kColdStartExtendedAttempts = 60;
-  constexpr int kColdStartSleepMs = 500;
   bool manifestReady = false;
   const auto coldStartBegan = std::chrono::steady_clock::now();
   const std::chrono::milliseconds coldStartBudget{
       ColdStartWallClockBudgetMs(kColdStartMaxAttempts, kColdStartSleepMs, m_config.timeoutSeconds)};
   const std::chrono::milliseconds coldStartExtendedBudget{
       ColdStartWallClockBudgetMs(kColdStartExtendedAttempts, kColdStartSleepMs, m_config.timeoutSeconds)};
-  for (int attempt = 0; attempt < kColdStartExtendedAttempts; ++attempt)
+  long sleptMs = 0;
+  for (int attempt = 0;; ++attempt)
   {
     bool fatal = false;
     bool pluginAnsweredNotReady = false;
@@ -5137,8 +5136,16 @@ bool DispatcharrClient::OpenLiveTimeshiftStream(const std::string& channelUuid, 
     const int tryLimit = ColdStartTryLimit(pluginAnsweredNotReady, kColdStartMaxAttempts, kColdStartExtendedAttempts);
     const auto waited =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - coldStartBegan);
+    bool routeAnsweredNotReady = false;
+    if (pluginAnsweredNotReady)
+    {
+      // Set by the refresh above when the manifest route answered it, cleared when the route failed and the action did.
+      std::lock_guard<std::mutex> stateLock(m_liveStateMutex);
+      routeAnsweredNotReady = !m_liveTimeshiftStream.routeAnsweredBaseUrl.empty();
+    }
+    const int sleepMs = LiveColdStartSleepMs(routeAnsweredNotReady, static_cast<long>(waited.count()));
+    const bool outOfTries = IsColdStartAllowanceUsed(sleptMs, sleepMs, tryLimit);
     // A server that stopped answering makes every try take the whole timeout: see ColdStartWallClockBudgetMs().
-    const bool outOfTries = attempt + 1 >= tryLimit;
     const bool outOfTime =
         !ShouldKeepRetryingTransientRead(waited, pluginAnsweredNotReady ? coldStartExtendedBudget : coldStartBudget);
     if (outOfTries || outOfTime)
@@ -5151,7 +5158,8 @@ bool DispatcharrClient::OpenLiveTimeshiftStream(const std::string& channelUuid, 
                 attempt + 1, static_cast<long long>(waited.count() / 1000), error.c_str());
       break;
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(kColdStartSleepMs));
+    std::this_thread::sleep_for(std::chrono::milliseconds(sleepMs));
+    sleptMs += sleepMs;
   }
   if (!manifestReady)
   {
