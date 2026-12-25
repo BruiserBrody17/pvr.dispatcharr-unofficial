@@ -166,6 +166,9 @@ _REDIS_LEADER_TTL = 30  # seconds; the reaper thread renews this while alive
 # disable commits only after stop() returns), which undid the stop for every worker. The TTL only bounds how long a
 # deleted plugin leaves the key behind: every live reaper reads it within a tick, and a key that expires stops nothing.
 _REDIS_STOP_TOKEN_KEY = _REDIS_PREFIX + "stop_token"
+# The storage paths of the buffers a stop() was about to end, a Redis set, for the workers that look for what it could
+# not reach (_record_stopped_storage_paths()). Same TTL as the token.
+_REDIS_STOPPED_PATHS_KEY = _REDIS_PREFIX + "stopped_storage_paths"
 # The settings the latest action ran with, for the file server's manifest route (_route_settings()). A day's TTL,
 # renewed by every action, so a removed plugin leaves nothing for long.
 _REDIS_SETTINGS_KEY = _REDIS_PREFIX + "settings"
@@ -843,12 +846,6 @@ def _viewer_id_from_query(query: dict):
     return viewer_id
 
 
-# Anyone holding a buffer's URL token can name any id on a read, where the heartbeat action, which can also add one,
-# needs a Dispatcharr login (2026-11-04 review). Reads refresh a listed viewer whatever the count, but add a new one
-# only below this many, so they cannot grow the state (re-serialised on every write) without bound.
-_MAX_VIEWERS_ADDED_BY_READS = 32
-
-
 def _apply_read_heartbeat(state: dict, now: float, viewer_id, supplied_token):
     """The state write for one served file-server request (_touch_heartbeat()), or None to write nothing.
 
@@ -856,13 +853,23 @@ def _apply_read_heartbeat(state: dict, now: float, viewer_id, supplied_token):
     through: the token is checked with one read and the write happens later (from that read, or a re-read when the
     compare-and-set refuses it), so another worker's teardown and start can land in between, and the read would
     otherwise register its viewer on the replacement (the same check the heartbeat
-    and get_live_manifest actions make inside their atomic update). Otherwise _apply_heartbeat() with the request's
-    viewer_id, except that an id not already listed is added only while fewer than _MAX_VIEWERS_ADDED_BY_READS are;
-    past that the read refreshes only the buffer-wide stamp."""
+    and get_live_manifest actions make inside their atomic update). Otherwise _apply_heartbeat(), with the request's
+    viewer_id only if the buffer knows it: listed, or registered by an action and pruned since (`known_viewers`).
+
+    A read needs only the buffer's URL token, where every action needs a Dispatcharr login. Until 0.8.25 a read could
+    add any id, so whoever held a leaked token could list a viewer of their own, and the last real viewer's stop then
+    left the buffer, and its provider connection, running for as long as they kept asking. An unknown id now refreshes
+    the buffer-wide stamp only, as a read that names nobody does."""
     if _is_stale_access_token(state, supplied_token):
         return None
-    viewers = state.get("viewers", [])
-    if viewer_id and viewer_id not in viewers and len(viewers) >= _MAX_VIEWERS_ADDED_BY_READS:
+    # A viewer that has just stopped is not known either, but goes through to _apply_heartbeat(), which ignores its
+    # straggling read altogether.
+    if (
+        viewer_id
+        and viewer_id not in state.get("viewers", [])
+        and viewer_id not in state.get("known_viewers", [])
+        and not _was_stopped_recently(state, viewer_id, now)
+    ):
         viewer_id = None
     return _apply_heartbeat(state, now, viewer_id)
 
@@ -3829,6 +3836,8 @@ class BufferFailedError(RuntimeError):
 
 # ffmpeg's HTTP input logs "HTTP error 403 Forbidden" and exits with "Server returned 403 Forbidden (access denied)".
 _FFMPEG_HTTP_403_RE = re.compile(r"\b403 Forbidden\b")
+# The same line for a 429 (seen on ffmpeg 6.1, whose exit line only says "Server returned 4XX Client Error").
+_FFMPEG_HTTP_429_RE = re.compile(r"\b429 Too Many Requests\b")
 # ffmpeg's TCP layer: "Connection to tcp://127.0.0.1:9191 failed: Connection refused" (seen live on a modular 0.34.1
 # install, _internal_base_url()), and "Failed to resolve hostname web: ..." for a name that does not resolve.
 _FFMPEG_CONNECT_FAILED_RE = re.compile(
@@ -3866,9 +3875,12 @@ def _buffer_failed_message(ffmpeg_log_lines) -> str:
     A 403 is named apart from the usual provider-limit hint: a Kodi device (or loopback) outside a narrowed Streams
     network-access list looked like a provider-side stream limit (2026-10-24 bug sweep; the module docstring's
     STREAMS note says which address is judged when). On a Redirect-profile channel ffmpeg follows the proxy's 302, so
-    the 403 can also be the provider's own, which the message has to leave open. So is a connection that failed
-    outright, which on a modular 0.34 install with the Internal base URL pointing at loopback read as the provider
-    limit too (_internal_base_url())."""
+    the 403 can also be the provider's own, which the message has to leave open. So is a 429, which is how the live
+    proxy refuses a Dispatcharr user already at its own stream limit (_stream_limit_response(),
+    apps/proxy/live_proxy/views.py; read in 0.34.1 and 0.35.1), except on a Redirect channel: its buffer connects
+    without the account's token (_ffmpeg_input_headers()), so there is no user to limit and the 429 is the provider's.
+    A connection that failed outright is named too: on a modular 0.34 install with the Internal base URL pointing at
+    loopback it read as the provider limit as well (_internal_base_url())."""
     connect_failed = next(
         (match for match in map(_FFMPEG_CONNECT_FAILED_RE.search, ffmpeg_log_lines) if match is not None), None
     )
@@ -3878,6 +3890,12 @@ def _buffer_failed_message(ffmpeg_log_lines) -> str:
             "must allow this Kodi device's address and loopback (127.0.0.1, or on a modular install the Celery "
             "container's address); for a channel whose stream profile is Redirect, the provider itself may have "
             "refused it"
+        )
+    elif any(_FFMPEG_HTTP_429_RE.search(line) for line in ffmpeg_log_lines):
+        cause = (
+            "the stream was refused with HTTP 429 -- the Dispatcharr user this Kodi signs in with is most likely at "
+            "its own stream limit, which is set on that user in Dispatcharr, not by the provider; for a channel whose "
+            "stream profile is Redirect, it was the provider that refused it"
         )
     elif connect_failed is not None:
         target = connect_failed.group("addr") or connect_failed.group("host")
@@ -4931,7 +4949,14 @@ def _get_live_manifest(state: dict, logger) -> dict:
             # over from before a stream switch first. Kept separate from
             # size resolution below so that step can tell which entry is
             # the newest one.
-            media_sequence, parsed = _listed_segments(channel_dir, _listed_limit(state))
+            try:
+                media_sequence, parsed = _listed_segments(channel_dir, _listed_limit(state))
+            except FileNotFoundError:
+                # The stat() race above, a moment later: a teardown moved the directory aside in between. Only a file
+                # that is gone: one that is there and cannot be read is a storage fault, which has to reach the log.
+                raise RuntimeError(
+                    "live playlist not found -- the buffer may not have produced any segments yet"
+                ) from None
 
             # What the last build found, by sequence: (filename, byte_size).
             old_by_sequence = (
@@ -5253,6 +5278,9 @@ def _detach_viewer(state: dict, viewer_id, now: float) -> dict:
     if viewer_id in viewers:
         viewers.remove(viewer_id)
         state.get("viewer_heartbeats", {}).pop(viewer_id, None)
+    if viewer_id in state.get("known_viewers", []):
+        # Or a read naming it could list it again once its stop mark has run out (_apply_read_heartbeat()).
+        state["known_viewers"].remove(viewer_id)
     _forget_viewer_kodi_version(state, viewer_id)
     _record_stopped_viewer(state, viewer_id, now)
     return state
@@ -5262,7 +5290,8 @@ def _apply_heartbeat(state: dict, now: float, viewer_id=None) -> dict:
     """Pure state-mutation core of every heartbeat-only write-back path
     (_touch_heartbeat/_heartbeat/_get_live_manifest_action's own
     liveness touch) -- mutates only last_heartbeat, plus, if viewer_id is
-    given, that viewer's own membership in `viewers` and its
+    given, that viewer's own membership in `viewers` and `known_viewers`
+    (which a prune leaves alone, _apply_read_heartbeat()) and its
     viewer_heartbeats entry, rather than touching anything else on
     `state`. Returns `state` (mutated in place) for convenient chaining.
 
@@ -5305,6 +5334,9 @@ def _apply_heartbeat(state: dict, now: float, viewer_id=None) -> dict:
         viewers = state.setdefault("viewers", [])
         if viewer_id not in viewers:
             viewers.append(viewer_id)
+        known = state.setdefault("known_viewers", [])
+        if viewer_id not in known:
+            known.append(viewer_id)
         state.setdefault("viewer_heartbeats", {})[viewer_id] = now
     return state
 
@@ -5367,6 +5399,24 @@ class _LogThrottle:
 # _create_http_server().
 _token_lookup_log_throttle = _LogThrottle()
 _bind_failure_log_throttle = _LogThrottle()
+
+# A manifest that cannot be built, by channel (_answer_live_manifest_poll()). One per channel, as the reaper's are: with
+# a shared one, only the first of several failing channels would ever be named.
+_manifest_failure_log_throttles = {}
+
+
+def _log_manifest_failure(channel_uuid, exc, logger) -> None:
+    """Logs a failed manifest build with its traceback, once per interval while the same failure repeats. The addon
+    takes the answer as "not ready" and asks again, ten times a second in a cold start's first seconds. Called while
+    `exc` is being handled."""
+    throttle = _manifest_failure_log_throttles.setdefault(channel_uuid, _LogThrottle())
+    log, suppressed = throttle.check((type(exc), getattr(exc, "errno", None)))
+    if log:
+        logger.exception(
+            "timeshift_buffer: manifest build failed for %s (%d similar failure(s) since the last report)",
+            channel_uuid,
+            suppressed,
+        )
 
 
 # ffmpeg's stdout and stderr go to <channel dir>/ffmpeg.log, opened in append mode and emptied only by a fresh
@@ -5617,6 +5667,31 @@ def _start_stop_sweep(settings_getter, logger, first_look_after=0) -> None:
     ).start()
 
 
+def _record_stopped_storage_paths(logger) -> None:
+    """stop()'s note of where its buffers write, before it deletes the states, the only other place that says so: a
+    buffer started before the Storage path setting was changed keeps its old path, and _sweep_after_stop() looked only
+    under the current one. Paths are added, not replaced: an earlier stop's sweep may still need its own."""
+    try:
+        paths = {state.get("storage_path") for state in _iter_buffer_states()}
+        paths = sorted(path for path in paths if isinstance(path, str) and path)
+        if paths:
+            client = _redis()
+            client.sadd(_REDIS_STOPPED_PATHS_KEY, *paths)
+            client.expire(_REDIS_STOPPED_PATHS_KEY, _REDIS_STOP_TOKEN_TTL)
+    except Exception:
+        logger.exception(
+            "timeshift_buffer: couldn't record the storage paths of the buffers being stopped; on a modular install "
+            "one started before Storage path was changed may keep running"
+        )
+
+
+def _stopped_storage_paths(settings_getter) -> list:
+    """Where _sweep_after_stop() looks: the current Storage path, then any other a stop recorded."""
+    current = _setting(settings_getter(), "storage_path")
+    recorded = {_decode_token(path) for path in _redis().smembers(_REDIS_STOPPED_PATHS_KEY)}
+    return [current, *sorted(recorded - {current})]
+
+
 def _sweep_after_stop(settings_getter, logger, first_look_after=0) -> None:
     """Ends the buffers a disable or delete could not. Dispatcharr calls stop() in the web process, and on a modular
     install (web and Celery in containers of their own) the ffmpegs run where actions do, in the Celery container:
@@ -5629,16 +5704,39 @@ def _sweep_after_stop(settings_getter, logger, first_look_after=0) -> None:
     deadline = time.monotonic() + _STOP_SWEEP_SECONDS
     given_up = set()
     errors = _LogThrottle()
+    path_errors = {}  # one each: a shared throttle takes two failing paths in turn for a new failure every time
     while True:
+        left = False
         try:
-            left = _end_untracked_buffers(_setting(settings_getter(), "storage_path"), given_up, logger)
+            storage_paths = _stopped_storage_paths(settings_getter)
         except Exception:
-            left = True
+            left, storage_paths = True, []
             if errors.check()[0]:
-                logger.exception("timeshift_buffer: couldn't look for buffers left running by the plugin's stop")
+                logger.exception("timeshift_buffer: couldn't tell where to look for buffers the plugin's stop left")
+        for storage_path in storage_paths:
+            # Each on its own: an old path that cannot be listed any more must not hide the others.
+            try:
+                left = _end_untracked_buffers(storage_path, given_up, logger) or left
+            except Exception:
+                left = True
+                if path_errors.setdefault(storage_path, _LogThrottle()).check()[0]:
+                    logger.exception("timeshift_buffer: couldn't look for buffers left running by the plugin's stop")
         if not left or time.monotonic() >= deadline:
             return
         time.sleep(_STOP_SWEEP_INTERVAL_SECONDS)
+
+
+def _state_is_of_another_directory(state: dict, entry: Path) -> bool:
+    """Whether a channel's state belongs to a buffer other than the one in `entry`: the channel was started again in a
+    new storage path after a stop left `entry`'s ffmpeg running in an old one. Compared as directories, not as text, and
+    by the ffmpeg too, since a wrong yes ends the buffer someone is watching: anything unclear is a no."""
+    owner = _read_owner_file(entry)
+    if owner is None or not state.get("pid") or owner["pid"] == state["pid"]:
+        return False
+    try:
+        return not os.path.samefile(_channel_dir(state["storage_path"], entry.name), entry)
+    except (KeyError, TypeError, ValueError, OSError):
+        return False
 
 
 def _end_untracked_buffers(storage_path: str, given_up: set, logger) -> bool:
@@ -5651,17 +5749,21 @@ def _end_untracked_buffers(storage_path: str, given_up: set, logger) -> bool:
     playing from it (found by the branch's review). Such a directory is the orphan scrub's, which goes by how long it
     has been idle.
 
+    State counts only for the directory it is about (_state_is_of_another_directory()): the channel someone watched is
+    the first to be opened again after a quick disable and re-enable, and that new buffer's state hid the old one.
+
     No minimum age, unlike that scrub: a start and a restart hold the channel's lock from before they create or take
     over the directory until its state is written, so under the lock no state means nobody's."""
     root = Path(storage_path)
     if not root.is_dir():
         return False
 
-    def tracked(name):
+    def tracked(entry):
         try:
-            return _get_buffer_state(name) is not None
+            state = _get_buffer_state(entry.name)
         except ValueError:
             return True  # unreadable, so unknown: left to its TTL, as the orphan scrub does
+        return state is not None and not _state_is_of_another_directory(state, entry)
 
     left = False
     with _deferred_removals(logger):
@@ -5674,13 +5776,13 @@ def _end_untracked_buffers(storage_path: str, given_up: set, logger) -> bool:
                 continue
             # Before the ffmpeg is looked for: a poll may be replacing one that exited, and stop() then deletes the
             # state under the new one.
-            if tracked(entry.name):
+            if tracked(entry):
                 left = True
                 continue
             if _live_owner(entry) is None:
                 continue
             with _start_lock(entry.name) as token:
-                if token is None or tracked(entry.name):
+                if token is None or tracked(entry):
                     left = True
                     continue
                 if _reap_untracked_ffmpeg(entry, logger) and _move_aside_and_remove(entry, logger):
@@ -5741,7 +5843,7 @@ def _adopt_stop_token(logger) -> None:
     (_sweep_after_stop()), so that starts here. A quick disable and re-enable always comes this way in the worker of the
     first action after it: Dispatcharr has re-imported the plugin, and _stop_orphaned_threads() ended the reaper that
     would have seen the token (seen live). A little later, not to take a channel's start lock from the very action that
-    is starting it, which stops that channel's leftover itself."""
+    is starting it, which stops that channel's leftover itself where both are in the same storage path."""
     global _adopted_stop_token
     try:
         token = _decode_token(_redis().get(_REDIS_STOP_TOKEN_KEY))
@@ -5888,7 +5990,7 @@ def _manifest_route_fields(channel_uuid: str) -> dict:
 
 class Plugin:
     name = "Timeshift Buffer"
-    version = "0.8.24"
+    version = "0.8.25"
     description = (
         "Server-side rolling live-TV buffer per channel, so clients can "
         "pause/rewind live playback without a local on-device buffer."
@@ -6172,6 +6274,8 @@ class Plugin:
         tearing_down = reason != "reload"
         try:
             if tearing_down:
+                # Before the token, which is what sends the other workers looking there.
+                _record_stopped_storage_paths(logger)
                 # First, so the other workers' reapers stop reaping and scrubbing while this one tears down.
                 _mark_plugin_stopped(reason, logger)
                 self._stop_all(logger)
@@ -6470,6 +6574,7 @@ class Plugin:
                 return {"status": "error", "message": str(exc)}
 
             state["viewers"] = [viewer_id] if viewer_id else []
+            state["known_viewers"] = list(state["viewers"])
             state["viewer_heartbeats"] = {viewer_id: _shared_now()} if viewer_id else {}
             _record_viewer_kodi_version(state, viewer_id, kodi_version)
             # Required by every request this buffer's own file server serves
@@ -6679,10 +6784,10 @@ class Plugin:
     ):
         """One manifest poll, the same answer whether it came as the get_live_manifest action or as a GET of the file
         server's manifest route (_BufferRequestHandler._serve_manifest(), _MANIFEST_ROUTE_NAME). `from_file_server`:
-        the route needs only the buffer's token, not a Dispatcharr login, so its poll registers a new viewer only as a
-        segment read does (_apply_read_heartbeat()'s cap). `settings_dict`: a dict, or a callable read only when a
-        setting is used (_settings_of()). `state`: the buffer's state as the route's token check just read it, used
-        instead of reading it again."""
+        the route needs only the buffer's token, not a Dispatcharr login, so its poll refreshes a viewer as a segment
+        read does and registers no new one (_apply_read_heartbeat()). `settings_dict`: a dict, or a callable read only
+        when a setting is used (_settings_of()). `state`: the buffer's state as the route's token check just read it,
+        used instead of reading it again."""
         # Real, confirmed bug this fixes (found live 2026-09-28, see
         # docs/OPEN_ITEMS.md): this call site used to only refresh the
         # buffer-wide last_heartbeat, never this specific viewer's own
@@ -6771,8 +6876,9 @@ class Plugin:
                 return {"status": "error", "message": _RESTARTED_WITHOUT_AUDIO_MAP_MESSAGE}
             return {"status": "error", "message": str(exc)}
         except Exception as exc:
-            logger.exception("timeshift_buffer: manifest build failed for %s", channel_uuid)
+            _log_manifest_failure(channel_uuid, exc, logger)
             return {"status": "error", "message": str(exc)}
+        _manifest_failure_log_throttles.pop(channel_uuid, None)  # it works again: the next failure is logged at once
 
         # Asking for the manifest is itself a sign this buffer is actively
         # being watched. The write-back must never store the copy read at

@@ -3911,7 +3911,7 @@ empty one or one over 128 characters;
 `_touch_heartbeat()` refreshes the named viewer's own stamp as well as the buffer-wide one, only the buffer-wide one
 for a request that names nobody, and does not add back a viewer stopped moments ago. `_apply_read_heartbeat()` writes
 nothing for a request whose token names a replaced buffer (also through `_touch_heartbeat()`), and adds a new viewer
-only below `_MAX_VIEWERS_ADDED_BY_READS` (32) while still refreshing listed ones. The sweep's scenario end to end:
+only below 32 while still refreshing listed ones (until 0.8.25, below). The sweep's scenario end to end:
 viewers A and B, five reaper ticks over 75 s, each applying the reaper's own prune write-back, in which only B's
 heartbeat action lands and A only reads segments, then B stops; A stays listed and the buffer is not torn down. The
 scenario, the stamp test and the replaced-token read fail on the previous plugin code (the scenario at its teardown
@@ -4285,6 +4285,17 @@ to its end on both argvs by the real ffmpeg. Each case runs the same stream with
 which must fail with "first pts and dts value must be set": a first version joined between keyframes, and that control
 passed. A second test buffers a healthy stream on both argvs and compares every video timestamp, counted from the first
 audio packet, with the source's: it fails without `-time_base:v`, which the first test cannot see.
+
+2026-12-25, 0.8.25 (`CLOSED_ITEMS.md`, its five 2026-12-25 plugin entries). A read or manifest-route poll lists a viewer an
+action registered, also after the reaper pruned it, but not an unknown one, nor a stopped one after its mark has run out;
+a token holder's read does not keep the buffer past the last real viewer's stop. The stop's sweep ends a buffer in a
+storage path only its state named, also when the channel already plays again in the new one, takes no live buffer for such a
+leftover (a symbolic link to its folder, a state with no path, with one that is gone or with the same ffmpeg), goes on past
+a path it cannot look in, logging each once, and the paths are in Redis before the token. A
+hundred failed manifest polls log one traceback; another channel, another fault or a success in between logs again. A
+playlist that vanishes before its read is "not found", one that may not be read is not. ffmpeg's 429 line gives the user's
+stream limit as the cause. All fail on 0.8.24 except those that pin what must not change: an unreadable playlist still
+raises, a stop goes on when the paths cannot be recorded, and a live buffer is left alone.
 
 ## Tools
 

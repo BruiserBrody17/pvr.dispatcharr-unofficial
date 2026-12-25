@@ -30,6 +30,7 @@ a real HTTP server/reaper thread has no place in a unit test).
 import importlib.util
 import contextlib
 import copy
+import errno
 import json
 import os
 import re
@@ -2892,6 +2893,19 @@ def test_urls_cut_to_host_keeps_only_scheme_and_host(line, logged):
     assert timeshift_buffer_plugin._urls_cut_to_host(line) == logged
 
 
+def test_buffer_failed_message_names_a_429_as_the_dispatcharr_users_own_limit():
+    # ffmpeg 6.1's lines for a 429, captured from a local server.
+    lines = [
+        "[http @ 0x1] HTTP error 429 Too Many Requests",
+        "[in#0 @ 0x2] Error opening input: Server returned 4XX Client Error, but not one of 40{0,1,3,4}",
+    ]
+    message = timeshift_buffer_plugin._buffer_failed_message(lines)
+    assert "HTTP 429" in message and "its own stream limit" in message and "Redirect" in message
+    assert "provider-side concurrent-stream limit" not in message
+    assert message.endswith("last ffmpeg.log lines: " + " | ".join(lines))
+    assert "HTTP 429" not in timeshift_buffer_plugin._buffer_failed_message(["frame=1429 Too Many Requestsly"])
+
+
 def test_buffer_failed_message_keeps_the_provider_hint_otherwise():
     lines = [f"line {i}" for i in range(8)] + ["Server returned 503 Service Unavailable"]
     message = timeshift_buffer_plugin._buffer_failed_message(lines)
@@ -3215,6 +3229,38 @@ def test_get_live_manifest_no_playlist_process_alive(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError) as exc_info:
         timeshift_buffer_plugin._get_live_manifest(state, _FakeLogger())
     assert not isinstance(exc_info.value, timeshift_buffer_plugin.BufferFailedError)
+
+
+def test_get_live_manifest_takes_a_playlist_that_vanishes_before_its_read_as_not_there(tmp_path, monkeypatch):
+    """A teardown moves the directory aside between the stat() and the read: the poll used to get the raw OSError, with
+    the server's storage path in it, and the log a traceback."""
+    channel_dir = tmp_path / _UUID
+    _write_playlist(channel_dir, media_sequence=0, segments=[("s0.ts", b"a" * 10, "2.0")])
+    real_listed = timeshift_buffer_plugin._listed_segments
+
+    def moved_aside_first(*args):
+        channel_dir.rename(tmp_path / "moved")
+        return real_listed(*args)
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_listed_segments", moved_aside_first)
+
+    with pytest.raises(RuntimeError, match="live playlist not found") as exc_info:
+        timeshift_buffer_plugin._get_live_manifest(_make_state(tmp_path), _FakeLogger())
+
+    assert str(tmp_path) not in str(exc_info.value)
+    assert not isinstance(exc_info.value, timeshift_buffer_plugin.BufferFailedError)
+
+
+def test_get_live_manifest_does_not_hide_a_playlist_it_may_not_read(tmp_path, monkeypatch):
+    _write_playlist(tmp_path / _UUID, media_sequence=0, segments=[("s0.ts", b"a" * 10, "2.0")])
+
+    def denied(*args):
+        raise PermissionError(errno.EACCES, "denied")
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_listed_segments", denied)
+
+    with pytest.raises(PermissionError):  # so the poll logs it (_log_manifest_failure())
+        timeshift_buffer_plugin._get_live_manifest(_make_state(tmp_path), _FakeLogger())
 
 
 def test_get_live_manifest_returns_the_frozen_manifest_flagged_ended_when_ffmpeg_died_after_producing_segments(
@@ -3920,7 +3966,7 @@ def test_run_start_buffer_starts_fresh_buffer(monkeypatch, tmp_path):
     assert result["status"] == "ok"
     assert result["already_running"] is False
     assert result["access_token"]
-    assert saved["viewers"] == ["v1"]
+    assert saved["viewers"] == ["v1"] and saved["known_viewers"] == ["v1"]
     assert "v1" in saved["viewer_heartbeats"]
 
 
@@ -4316,55 +4362,54 @@ def test_run_get_live_manifest_for_an_ended_buffer_serves_the_manifest_and_does_
     assert result["manifest_route_name"] == "manifest.json"
 
 
-def test_a_manifest_poll_through_the_file_server_adds_a_new_viewer_only_under_the_read_cap(monkeypatch):
-    """The manifest route needs only the buffer's token, so its poll registers viewers as a segment read does: a
-    listed one is refreshed, a new one is added only below _MAX_VIEWERS_ADDED_BY_READS. The action, which needs a
-    Dispatcharr login, adds one whatever the count."""
-    cap = timeshift_buffer_plugin._MAX_VIEWERS_ADDED_BY_READS
-    full = {
+def test_a_manifest_poll_through_the_file_server_adds_no_viewer_the_buffer_does_not_know(monkeypatch):
+    """The manifest route needs only the buffer's token, so its poll treats viewers as a segment read does: a listed or
+    known one is refreshed, an unknown one is not added. The action, which needs a Dispatcharr login, adds one."""
+    stored = {
         "access_token": "tok",
-        "viewers": [f"v{i}" for i in range(cap)],
-        "viewer_heartbeats": {f"v{i}": 1.0 for i in range(cap)},
+        "viewers": ["v1"],
+        "known_viewers": ["v1", "pruned"],
+        "viewer_heartbeats": {"v1": 1.0},
     }
     written = []
     monkeypatch.setattr(timeshift_buffer_plugin, "_shared_now", lambda: 1000.0)
     monkeypatch.setattr(
         timeshift_buffer_plugin,
         "_update_buffer_state",
-        lambda uuid, mutate, initial=None: written.append(mutate(dict(full))),
+        lambda uuid, mutate, initial=None: written.append(mutate(copy.deepcopy(stored))),
     )
     touch = timeshift_buffer_plugin.Plugin._touch_after_manifest_poll
 
     touch(_UUID, "tok", "new", from_file_server=True)
-    assert "new" not in written[-1]["viewers"]
-    touch(_UUID, "tok", "v3", from_file_server=True)
-    assert written[-1]["viewer_heartbeats"]["v3"] == 1000.0
-    touch(_UUID, "stale", "v3", from_file_server=True)
+    assert written[-1]["viewers"] == ["v1"] and written[-1]["last_heartbeat"] == 1000.0
+    touch(_UUID, "tok", "v1", from_file_server=True)
+    assert written[-1]["viewer_heartbeats"]["v1"] == 1000.0
+    touch(_UUID, "tok", "pruned", from_file_server=True)
+    assert written[-1]["viewers"] == ["v1", "pruned"]
+    touch(_UUID, "stale", "v1", from_file_server=True)
     assert written[-1] is None  # a replaced buffer's token writes nothing, as for the action
     touch(_UUID, "tok", "new")
-    assert "new" in written[-1]["viewers"]
+    assert written[-1]["viewers"] == ["v1", "new"]
 
 
-def test_a_manifest_route_poll_does_not_add_a_new_viewer_past_the_read_cap(monkeypatch):
-    """The whole poll, not just its write: from the file server, a full viewer list gets no new viewer, while the
-    action's poll adds one (the flag must reach _touch_after_manifest_poll() on the answered path)."""
-    cap = timeshift_buffer_plugin._MAX_VIEWERS_ADDED_BY_READS
-    full = {
+def test_a_manifest_route_poll_adds_no_viewer_but_the_actions_poll_does(monkeypatch):
+    """The whole poll, not just its write: the flag must reach _touch_after_manifest_poll() on the answered path."""
+    stored = {
         "channel_uuid": _UUID,
         "access_token": "tok",
         "http_port": 9192,
-        "viewers": [f"v{i}" for i in range(cap)],
-        "viewer_heartbeats": {f"v{i}": 1.0 for i in range(cap)},
+        "viewers": ["v1"],
+        "viewer_heartbeats": {"v1": 1.0},
     }
     manifest = {"media_sequence": 0, "segments": [], "total_bytes": 0, "total_duration_ms": 0, "ended": False}
     written = []
-    monkeypatch.setattr(timeshift_buffer_plugin, "_get_buffer_state", lambda uuid: dict(full))
+    monkeypatch.setattr(timeshift_buffer_plugin, "_get_buffer_state", lambda uuid: copy.deepcopy(stored))
     monkeypatch.setattr(timeshift_buffer_plugin, "_get_live_manifest", lambda state, logger: manifest)
     monkeypatch.setattr(timeshift_buffer_plugin, "_shared_now", lambda: 1000.0)
     monkeypatch.setattr(
         timeshift_buffer_plugin,
         "_update_buffer_state",
-        lambda uuid, mutate, initial=None: written.append(mutate(dict(full))),
+        lambda uuid, mutate, initial=None: written.append(mutate(copy.deepcopy(stored))),
     )
     monkeypatch.setattr(timeshift_buffer_plugin.Plugin, "_follow_stream_switch", staticmethod(lambda *a: None))
     poll = timeshift_buffer_plugin.Plugin._answer_live_manifest_poll
@@ -4433,6 +4478,42 @@ def test_run_get_live_manifest_plain_runtime_error_does_not_tear_down(monkeypatc
 
     assert result == {"status": "error", "message": "live playlist not found"}
     assert teardown_calls == []
+
+
+def test_a_manifest_failure_that_repeats_is_logged_once_per_channel_until_it_works_again(monkeypatch):
+    """A cold start asks ten times a second, and each failed poll used to log a traceback."""
+    monkeypatch.setattr(timeshift_buffer_plugin, "_manifest_failure_log_throttles", {})
+    monkeypatch.setattr(timeshift_buffer_plugin, "_get_buffer_state", lambda uuid: {"http_port": 9192})
+    monkeypatch.setattr(timeshift_buffer_plugin, "_update_buffer_state", lambda *a, **k: ("written", {}))
+    monkeypatch.setattr(timeshift_buffer_plugin.Plugin, "_follow_stream_switch", staticmethod(lambda *a: None))
+    manifest = {"media_sequence": 0, "segments": [], "total_bytes": 0, "total_duration_ms": 0, "ended": False}
+    failure = [PermissionError(errno.EACCES, "denied")]
+
+    def build(state, logger):
+        if failure[0] is not None:
+            raise failure[0]
+        return manifest
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_get_live_manifest", build)
+    logger = _FakeLogger()
+
+    def poll(uuid=_UUID):
+        return timeshift_buffer_plugin.Plugin._answer_live_manifest_poll(uuid, None, None, {}, logger)
+
+    answers = [poll() for _ in range(100)]
+    assert all(a["status"] == "error" and "fatal" not in a for a in answers)
+    assert len(logger.calls) == 1 and logger.calls[0][0] == "exception"
+    poll(_OTHER_UUID)
+    assert len(logger.calls) == 2 and _OTHER_UUID in logger.calls[1][1]  # another channel's is not swallowed
+    failure[0] = OSError(errno.EIO, "I/O error")
+    poll()
+    assert len(logger.calls) == 3 and "99 similar failure(s)" in logger.calls[2][1]  # nor another fault
+    failure[0] = None
+    assert poll()["status"] == "ok"
+    assert set(timeshift_buffer_plugin._manifest_failure_log_throttles) == {_OTHER_UUID}
+    failure[0] = OSError(errno.EIO, "I/O error")
+    poll()
+    assert len(logger.calls) == 4  # it had worked in between
 
 
 def test_run_get_live_manifest_success_message_and_heartbeat(monkeypatch, tmp_path):
@@ -4856,6 +4937,12 @@ class _FakeReaperRedisClient:
 
     def delete(self, key):
         self.store.pop(key, None)
+
+    def sadd(self, key, *members):
+        self.store.setdefault(key, set()).update(m.encode() for m in members)  # redis-py answers bytes
+
+    def smembers(self, key):
+        return set(self.store.get(key, ()))
 
 
 # ---------------------------------------------------------------------
@@ -5452,6 +5539,8 @@ class _StopSweepRig:
         self.now = 1000.0
         self.on_sleep = lambda: None
         self.logger = _FakeLogger()
+        self.redis = _FakeReaperRedisClient()
+        monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: self.redis)
         monkeypatch.setattr(timeshift_buffer_plugin, "_is_process_alive", lambda pid, ticks=None: pid in self.alive)
         monkeypatch.setattr(timeshift_buffer_plugin, "_stop_ffmpeg", self._stop)
         monkeypatch.setattr(timeshift_buffer_plugin.time, "monotonic", lambda: self.now)
@@ -5466,9 +5555,9 @@ class _StopSweepRig:
         if seconds:  # not the sleep of none before the first look, which would hide what that look sees
             self.on_sleep()
 
-    def buffer(self, name, pid, running=True, state=False):
-        entry = self.root / name
-        entry.mkdir()
+    def buffer(self, name, pid, running=True, state=False, root=None):
+        entry = (root or self.root) / name
+        entry.mkdir(parents=True)
         (entry / "seg_00000.ts").write_bytes(b"G" * 188)
         (entry / "ffmpeg.owner.json").write_text(json.dumps({"pid": pid, "pid_start_ticks": 7, "started_at": 1.0}))
         if running:
@@ -5616,6 +5705,150 @@ def test_the_sweep_leaves_a_buffer_whose_state_cannot_be_read(monkeypatch, tmp_p
     rig.sweep()
 
     assert rig.stopped == [] and entry.exists()
+
+
+def _stop_elsewhere(monkeypatch, states):
+    """stop() as the web container runs it: it finds these states and can end nothing."""
+    with monkeypatch.context() as patch:
+        patch.setattr(timeshift_buffer_plugin, "_reaper_stop_event", None)
+        patch.setattr(timeshift_buffer_plugin, "_iter_buffer_states", lambda: list(states))
+        patch.setattr(timeshift_buffer_plugin, "_teardown_buffer", lambda state, logger, **kw: None)
+        patch.setattr(timeshift_buffer_plugin, "_scrub_orphaned_dirs", lambda *a, **k: [])
+        patch.setattr(timeshift_buffer_plugin, "_stop_http_server", lambda logger: None)
+        timeshift_buffer_plugin.Plugin().stop({"logger": _FakeLogger(), "settings": {}, "reason": "disable"})
+
+
+def test_the_sweep_ends_a_buffer_in_a_storage_path_the_setting_no_longer_names(monkeypatch, tmp_path, start_locks):
+    """Started before Storage path was changed: only its state named the old path, and stop() deletes the state."""
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    old_root = tmp_path / "old"
+    old = rig.buffer(_UUID, 1111, root=old_root)
+    current = rig.buffer(_UUID_B, 2222)
+    _stop_elsewhere(
+        monkeypatch,
+        [
+            {"channel_uuid": _UUID, "storage_path": str(old_root)},
+            {"channel_uuid": _UUID_B, "storage_path": str(rig.root)},
+            {"channel_uuid": "odd", "storage_path": 7},
+            {"channel_uuid": "none"},
+        ],
+    )
+
+    rig.sweep()
+
+    assert sorted(rig.stopped) == [1111, 2222]
+    assert not old.exists() and not current.exists()
+    assert (
+        timeshift_buffer_plugin._REDIS_STOPPED_PATHS_KEY,
+        timeshift_buffer_plugin._REDIS_STOP_TOKEN_TTL,
+    ) in rig.redis.expire_calls
+
+
+def test_the_stopped_storage_paths_are_there_before_the_token_and_add_up(monkeypatch):
+    client = _FakeReaperRedisClient()
+    monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: client)
+    seen_with_token = []
+    real_set = client.set
+
+    def set_and_look(key, value, **kw):
+        if key == _STOP_KEY:
+            seen_with_token.append(client.smembers(timeshift_buffer_plugin._REDIS_STOPPED_PATHS_KEY))
+        return real_set(key, value, **kw)
+
+    client.set = set_and_look
+
+    _stop_elsewhere(monkeypatch, [{"channel_uuid": _UUID, "storage_path": "/a"}])
+    _stop_elsewhere(monkeypatch, [{"channel_uuid": _UUID, "storage_path": "/b"}])
+    _stop_elsewhere(monkeypatch, [])
+
+    assert seen_with_token[0] == {b"/a"}
+    assert seen_with_token[2] == {b"/a", b"/b"} and seen_with_token[-1] == {b"/a", b"/b"}
+
+
+def test_a_stop_goes_on_when_the_storage_paths_cannot_be_recorded(monkeypatch):
+    client = _FakeReaperRedisClient()
+    monkeypatch.setattr(timeshift_buffer_plugin, "_redis", lambda: client)
+
+    def refused(*a):
+        raise ConnectionError("redis blinked")
+
+    client.sadd = refused
+
+    _stop_elsewhere(monkeypatch, [{"channel_uuid": _UUID, "storage_path": "/a"}])
+
+    assert client.store[_STOP_KEY].startswith("disable:")
+
+
+def test_the_sweep_ends_an_old_paths_buffer_whose_channel_plays_again_in_the_new_path(
+    monkeypatch, tmp_path, start_locks
+):
+    """A quick disable and re-enable, and the channel reopened before the sweep looks (found by the branch's review)."""
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    old_root = tmp_path / "old"
+    old = rig.buffer(_UUID, 1111, root=old_root)
+    _stop_elsewhere(monkeypatch, [{"channel_uuid": _UUID, "storage_path": str(old_root)}])
+    new = rig.buffer(_UUID, 3333, state=True)
+    rig.store[_UUID]["storage_path"] = str(rig.root)
+
+    rig.sweep()
+
+    assert rig.stopped == [1111] and not old.exists()
+    assert rig.alive == {3333} and new.exists()
+
+
+@pytest.mark.parametrize("case", ["alias", "alias-other-pid", "no-path", "path-gone", "same-ffmpeg"])
+def test_the_sweep_takes_no_live_buffer_for_an_old_paths(monkeypatch, tmp_path, start_locks, case):
+    """The same folder under another spelling, or a state that does not say where: never a leftover."""
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    entry = rig.buffer(_UUID, 1111, state=True)
+    alias = tmp_path / "alias"
+    alias.symlink_to(rig.root)
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / _UUID).mkdir(parents=True)
+    if case != "no-path":
+        paths = {"path-gone": tmp_path / "gone", "same-ffmpeg": elsewhere}
+        rig.store[_UUID]["storage_path"] = str(paths.get(case, alias))
+    if case != "same-ffmpeg" and case != "alias":
+        rig.store[_UUID]["pid"] = 2222  # as just after a restart, say
+    rig.redis.sadd(timeshift_buffer_plugin._REDIS_STOPPED_PATHS_KEY, str(alias), f"{rig.root}/")
+
+    rig.sweep()
+
+    assert rig.stopped == [] and entry.exists()
+
+
+def test_two_storage_paths_that_cannot_be_looked_in_are_logged_once_each(monkeypatch, tmp_path, start_locks):
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    rig.redis.sadd(timeshift_buffer_plugin._REDIS_STOPPED_PATHS_KEY, "/a", "/b")
+
+    def denied(storage_path, given_up, logger):
+        raise PermissionError(errno.EACCES, "denied")
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_end_untracked_buffers", denied)
+
+    rig.sweep()
+
+    assert len([c for c in rig.logger.calls if c[0] == "exception"]) == 3  # the current path, /a and /b
+
+
+def test_the_sweep_goes_on_past_a_storage_path_it_cannot_look_in(monkeypatch, tmp_path, start_locks):
+    rig = _StopSweepRig(monkeypatch, tmp_path)
+    entry = rig.buffer(_UUID, 1111, root=tmp_path / "old")
+    rig.redis.sadd(timeshift_buffer_plugin._REDIS_STOPPED_PATHS_KEY, str(tmp_path / "old"))
+    real = timeshift_buffer_plugin._end_untracked_buffers
+
+    def current_is_unreadable(storage_path, given_up, logger):
+        if storage_path == str(rig.root):
+            raise PermissionError(errno.EACCES, "denied")
+        return real(storage_path, given_up, logger)
+
+    monkeypatch.setattr(timeshift_buffer_plugin, "_end_untracked_buffers", current_is_unreadable)
+
+    rig.sweep()
+
+    assert rig.stopped == [1111] and not entry.exists()
+    assert rig.now == 1000.0 + timeshift_buffer_plugin._STOP_SWEEP_SECONDS  # the other may still become readable
+    assert len([c for c in rig.logger.calls if c[0] == "exception"]) == 1
 
 
 _TOMBSTONE = f".{_UUID}.removing-0123abcd"
@@ -5893,7 +6126,8 @@ def test_an_action_racing_the_teardown_still_stops_once_stop_returns(monkeypatch
 
     def racing_action():
         scans.append(True)
-        if len(scans) == 1:  # the first scan; the second, after the last token, is not raced
+        # The first is for the storage paths, before any token; the third, after the last token, is not raced.
+        if len(scans) == 2:
             monkeypatch.setattr(timeshift_buffer_plugin, "_reaper_thread", None)
             timeshift_buffer_plugin.Plugin().run("no_such_action", {}, {"settings": {}, "logger": _FakeLogger()})
         return [{"channel_uuid": _UUID}]
@@ -10636,21 +10870,61 @@ def test_a_read_carrying_a_replaced_buffers_token_writes_nothing():
     old buffer's viewer registered (the check heartbeat and get_live_manifest make inside their atomic update)."""
     state = {"channel_uuid": _UUID, "access_token": "new", "viewers": ["B"], "viewer_heartbeats": {"B": 1.0}}
     assert timeshift_buffer_plugin._apply_read_heartbeat(state, 50.0, "A", "old") is None
-    assert timeshift_buffer_plugin._apply_read_heartbeat(state, 50.0, "A", "new")["viewers"] == ["B", "A"]
+    assert timeshift_buffer_plugin._apply_read_heartbeat(state, 50.0, "B", "new")["viewer_heartbeats"] == {"B": 50.0}
 
 
-def test_reads_add_new_viewers_only_below_the_cap_but_refresh_listed_ones_above_it():
-    cap = timeshift_buffer_plugin._MAX_VIEWERS_ADDED_BY_READS
-    listed = [f"v{i}" for i in range(cap)]
-    state = {"viewers": list(listed), "viewer_heartbeats": {v: 1.0 for v in listed}}
+def test_a_read_lists_only_a_viewer_an_action_registered():
+    state = {}
+    timeshift_buffer_plugin._attach_viewer(state, 10.0, "v1", None)
+    timeshift_buffer_plugin._apply_heartbeat(state, 11.0, "v2")  # the heartbeat and get_live_manifest actions
+    assert state["known_viewers"] == ["v1", "v2"]
+    timeshift_buffer_plugin._drop_stale_viewers(state, {"v2": 11.0})  # the reaper's prune
+    assert state["viewers"] == ["v1"]
+
     timeshift_buffer_plugin._apply_read_heartbeat(state, 50.0, "intruder", None)
-    assert "intruder" not in state["viewers"] and len(state["viewers"]) == cap
+    assert state["viewers"] == ["v1"] and "intruder" not in state["viewer_heartbeats"]
     assert state["last_heartbeat"] == 50.0  # still a read: the buffer-wide stamp moves
-    timeshift_buffer_plugin._apply_read_heartbeat(state, 60.0, "v3", None)
-    assert state["viewer_heartbeats"]["v3"] == 60.0
-    state["viewers"].pop()
-    timeshift_buffer_plugin._apply_read_heartbeat(state, 70.0, "newcomer", None)
-    assert state["viewers"][-1] == "newcomer"
+    timeshift_buffer_plugin._apply_read_heartbeat(state, 60.0, "v2", None)
+    assert state["viewers"] == ["v1", "v2"]  # pruned but still reading (0.8.17)
+
+
+def test_a_read_does_not_list_a_stopped_viewer_again_even_after_its_mark_has_run_out():
+    """The id travels beside the token in the same URL, so whoever has one has the other."""
+    state = {}
+    timeshift_buffer_plugin._attach_viewer(state, 10.0, "v1", None)
+    timeshift_buffer_plugin._attach_viewer(state, 10.0, "v2", None)
+    timeshift_buffer_plugin._detach_viewer(state, "v1", 20.0)
+    timeshift_buffer_plugin._apply_read_heartbeat(state, 21.0, "v1", None)
+    assert state["viewers"] == ["v2"] and state["last_heartbeat"] == 10.0  # a straggler keeps nothing alive
+    later = 20.0 + timeshift_buffer_plugin._STOPPED_VIEWER_TTL_SECONDS
+    timeshift_buffer_plugin._apply_read_heartbeat(state, later, "v1", None)
+    assert state["viewers"] == ["v2"]
+    timeshift_buffer_plugin._attach_viewer(state, later, "v1", None)  # an explicit start is that viewer coming back
+    assert state["viewers"] == ["v2", "v1"]
+
+
+def test_a_listed_viewer_of_a_buffer_started_by_an_older_version_is_known():
+    state = {"viewers": ["v1"], "viewer_heartbeats": {"v1": 1.0}}
+    timeshift_buffer_plugin._apply_read_heartbeat(state, 50.0, "v1", None)
+    assert state["viewer_heartbeats"] == {"v1": 50.0} and state["known_viewers"] == ["v1"]
+
+
+def test_a_token_holders_reads_do_not_outlive_the_last_real_viewers_stop(monkeypatch, tmp_path):
+    """The 2026-12-17 security sweep's finding: one HEAD naming any viewer_id registered it, and the real viewer's stop
+    then left the buffer, with its provider connection, running for as long as the token's holder kept asking."""
+    store = _state_store(monkeypatch, {})
+    state = {"channel_uuid": _UUID, "access_token": "t"}
+    timeshift_buffer_plugin._attach_viewer(state, 40.0, "real", None)
+    store[_UUID] = state
+    monkeypatch.setattr(timeshift_buffer_plugin, "_shared_now", lambda: 50.0)
+    teardown_calls = []
+    monkeypatch.setattr(timeshift_buffer_plugin, "_teardown_buffer", lambda s, logger, **kw: teardown_calls.append(s))
+
+    _touch_as_request(f"/{_UUID}/live.m3u8?token=t&viewer_id=anything")
+    result, _logger = _run(monkeypatch, "stop_buffer", {"channel_uuid": _UUID, "viewer_id": "real"}, {}, tmp_path)
+
+    assert result == {"status": "ok", "message": "Buffer stopped"}
+    assert len(teardown_calls) == 1
 
 
 def test_a_read_through_the_file_server_checks_its_token_inside_the_update(monkeypatch):

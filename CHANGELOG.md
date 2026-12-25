@@ -10,6 +10,26 @@ Versions before `0.2.0` aren't itemized here -- that was this project's
 initial scaffold and buildout, before it had any tagged releases to
 compare against.
 
+## `timeshift_buffer` [0.8.25] - Unreleased
+
+Plugin only. **Requires redeploying the updated plugin to Dispatcharr, then restarting Dispatcharr.** Works with every
+addon release.
+
+### Security
+
+- Someone who gets hold of a running buffer's address, token included, can no longer add viewers of their own to it, which
+  kept the buffer and its provider connection going after everyone had stopped watching. They still can if a viewer
+  disappeared without stopping (Kodi crashed or lost power).
+
+### Fixed
+
+- When Dispatcharr refuses a channel because your Dispatcharr user is at its own stream limit, the error says so instead
+  of blaming the provider.
+- On an install with separate web and Celery containers, disabling or deleting the plugin now also ends buffers that were
+  started before **Storage path** was changed.
+- A storage folder that can't be read no longer fills Dispatcharr's log with the same error many times a second.
+- A channel stopped at just the wrong moment no longer logs an error about its missing playlist.
+
 ## [0.13.10] - 2026-12-25
 
 For Kodi 21; Kodi 22 users want `0.14.10` (tag `0.14.10-Piers`), which has the same changes. It bundles
