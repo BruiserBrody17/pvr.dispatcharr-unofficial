@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**86 open, 561 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**85 open, 562 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -52,7 +52,6 @@ confirmed. The open ones came from:
   symbolic link the scrub cannot remove, and Dispatcharr 0.35.0 answering a plugin's delete with a 500.
 - One from the 2026-12-24 review of the shorter guide refetch: channels mapped while a guide source refreshes.
 - One from the 2026-12-25 review of the faster first-segment poll: a traceback logged on every failed manifest poll.
-- One from the 2026-12-25 live check of the same change: opens whose buffer ends at once.
 - One from the 2026-12-24 live check of the changed-channels guide update: Kodi discarding the first round at its start.
 
 Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
@@ -60,7 +59,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 
 | Section | Entries |
 |---|---|
-| Open: Needs a live check | 7 |
+| Open: Needs a live check | 6 |
 | Open: Fix known, not yet done | 27 |
 | Open: Architectural / concurrency | 3 |
 | Open: Design decision needed | 2 |
@@ -69,7 +68,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 12 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 501 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 502 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 50 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -171,18 +170,6 @@ source meanwhile (`_dispatch_late_mapped_epg_parses()`, `apps/epg/tasks.py`, 0.3
 event, so if the addon's fetch, now 60 s after the event instead of 330 s, runs before they finish, those channels have
 no guide in Kodi until the next `epg_refresh_hours` load. Check live by mapping several channels during the refresh of a
 large source. If it happens: one more fetch some minutes after the last event.
-
-#### About one Server-side open in five ended at once, its ffmpeg already gone, in a run of quick reopens
-
-**Opened 2026-12-25, from the live check of the faster first-segment poll; cause not known; live-only.** Kodi 22.0 RC2,
-Dispatcharr 0.35.1, `timeshift_buffer` 0.8.23, two channels opened in turn with 1 to 5 s between a Stop and the next
-open: 5 of 26 opens on the released 0.14.9 and 5 of 21 on the build under test opened normally, then ended within 0.1 s
-with "the timeshift buffer's ffmpeg has exited and playback reached the end of what it recorded". The viewer sees the
-channel stop as it starts. So the buffer's input ended right after its first segment, and it is not that change. Twice
-two opens in a row failed on different channels, and a 4 s gap did not stop it. Forty starts through the API the day before
-looked only for the first segment, so they would not have shown it. Next: read the buffer's `ffmpeg.log` and Dispatcharr's
-own log for one such open, and repeat with a minute between opens, to tell a provider that refuses quick reconnects from
-a fault in the proxy or the plugin; then decide whether the addon should start the buffer once more when it ends this early.
 
 ### Fix known, not yet done
 

@@ -4594,6 +4594,55 @@ playing, driven through the API with no Kodi: `start_buffer`, then the manifest 
 A third channel failed every start with ffmpeg's "Invalid data found when processing input": the proxy sent one
 188-byte packet and closed, so its feed was down.
 
+## A first packet with no timestamp (0.8.24)
+
+*2026-12-25. Found while timing cold starts on Dispatcharr 0.35.1: about one Server-side start in five played a moment
+and ended, on two channels, with "the timeshift buffer's ffmpeg has exited".*
+
+**What the server sends.** Since 0.35.0 a new client's first bytes are cut to a keyframe. When that keyframe's first
+packet does not carry the SPS and PPS, `inject_decoder_init()` (`apps/proxy/live_proxy/join_trim.py`) puts them in front, in
+packets built by `build_parameter_set_packets()` (`ts_nal.py`), whose own docstring says "PES, no PTS". Read in the
+`v0.35.1` source, and seen in a stream saved from the proxy: SPS and PPS in a PES packet without a timestamp, then the
+keyframe with one.
+
+**What ffmpeg does with it.** Its parser joins the two into one frame, which takes the first packet's timestamp, none.
+Stream copy estimates a decode time for it but leaves the presentation time unset, and the MPEG-TS muxer refuses that on
+a stream's first packet: "first pts and dts value must be set", "Error muxing a packet", exit. By then one video and one
+audio packet are written, so the playlist lists one segment of about 0.15 s and the plugin reports the buffer as ended.
+Both the `segment` and the `hls` muxer do this, so the plugin's fallback would not have helped. Only a join on a keyframe
+is affected: stream copy skips the frames before the first keyframe, which is why the test puts the packet there.
+
+**The fix.** `-bsf:v setts=...` (`_FIRST_VIDEO_TIMESTAMP_ARGS`) sets the first video packet's presentation time to its
+decode time when it has none. That is ffmpeg's estimate, about the start of the input, so where the audio leads the video
+the first frame is early by about that lead and shows as a still until the second; every later frame keeps its own time.
+Tried on the saved stream with ffmpeg 6.1: `-fflags +genpts` and
+`-max_error_rate 1` did not help; dropping the packet worked but throws away the keyframe; the next packet's time worked but
+shows the frame out of order. With no video stream (radio) the option matches nothing: tested on 6.1, and read in 8.1 and
+9.0's `ffmpeg_mux_init.c`, where filters are looked up per output stream.
+
+**Why `-time_base:v 1:90000` goes with it.** On ffmpeg 6.1 any video bitstream filter, `null` included, makes the `segment`
+and `hls` muxers round every video timestamp to the stream's declared frame period. The branch's review found it: healthy
+generated streams came out 6 to 18 ms off their audio, and one with uneven frame spacing juddered. With the time base
+given, all of them match the source exactly on both commands. The 8.1 and 9.0 source takes the input's time base for a
+copied stream, so the option changes nothing there.
+
+**Older ffmpeg, from the source only.** The expression compares with a number because `setts` in 4.4 has no `NOPTS`
+constant (5.1 has). Before 4.4 there is no `setts` at all, and Server-side mode would not start.
+
+**Measured on the same 0.35.1 server, two channels at once, the same script:**
+
+| | Starts | Ended early |
+| --- | --- | --- |
+| 0.8.23 | 21 | 6 |
+| 0.8.24, first version | 39 | 0 |
+| 0.8.24, final command | 39 | 0 |
+
+One of five further starts on the first version had the filled-in timestamp in its first segment; its first two segments decoded
+without an error. The first version had no `-time_base` and used `NOPTS` in the expression. With the final command, one
+start per channel was also compared with the same channel read straight from the proxy, packets matched by hash: 960 and
+1,080 video packets, all 0.000 ms off the audio (the first version's timing was not measured there). Not checked live: radio, and a server older than 0.35, which sends no such packet. The failed starts'
+own `ffmpeg.log` was not read: the plugin removes it with the buffer.
+
 ## The plugin's moving parts
 
 *(moved from `dispatcharr-plugin/timeshift_buffer/README.md`, which now keeps only the user-facing summary)*

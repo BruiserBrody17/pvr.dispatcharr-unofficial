@@ -2138,6 +2138,24 @@ def _compute_segment_counts(buffer_minutes: int, segment_seconds: int) -> tuple[
     return visible_segments, wrap_segments
 
 
+# Dispatcharr 0.35 puts the decoder's parameter sets in front of a new client's first video when that lacks them, in a
+# packet of their own with no timestamp (build_parameter_set_packets(), "PES, no PTS"). The MPEG-TS muxer refuses a
+# stream whose first packet has none ("first pts and dts value must be set") and ffmpeg exits with one packet of video
+# written, so the channel ended as it started, about one start in five (docs/TIMESHIFT.md, "A first packet with no
+# timestamp (0.8.24)"). This gives that one packet the decode time ffmpeg has estimated for it, about the start of the
+# input. The first packet only: a later one without a timestamp is not refused, and a guess there could put frames out
+# of order. A missing timestamp is INT64_MIN, compared by value because ffmpeg 4.4's setts has no NOPTS constant.
+#
+# -time_base: with any video bitstream filter, ffmpeg 6.1 rounds every video timestamp to the declared frame period
+# unless told the time base (healthy streams 6 to 18 ms off their audio). 1:90000 is MPEG-TS's own.
+_FIRST_VIDEO_TIMESTAMP_ARGS = [
+    "-time_base:v",
+    "1:90000",
+    "-bsf:v",
+    "setts=pts=if(eq(N\\,0)*lt(PTS\\,-9e18)\\,DTS\\,PTS)",
+]
+
+
 def _build_ffmpeg_command(
     input_url: str,
     attribution_headers: str | None,
@@ -2153,7 +2171,8 @@ def _build_ffmpeg_command(
     subprocess/the filesystem; see tests/test_timeshift_buffer.py.
 
     `audio_map` is the spelling _usable_audio_map() found this ffmpeg accepts. None is the fallback, 0.8.18's own
-    fallback argv unchanged: no -map (ffmpeg's default pick of one video and one audio stream), -sn and the `hls` muxer.
+    fallback argv plus the first packet's timestamp: no -map (ffmpeg's default pick of one video and one audio stream),
+    -sn and the `hls` muxer.
 
     `start_number` numbers the first segment, and so the playlist's #EXT-X-MEDIA-SEQUENCE: the restart after the channel
     switched upstream streams (_restart_after_stream_switch()) carries on from the killed ffmpeg's numbers, so a client
@@ -2189,7 +2208,7 @@ def _build_ffmpeg_command(
     ]
     if attribution_headers:
         cmd += ["-headers", attribution_headers]
-    cmd += ["-i", input_url]
+    cmd += ["-i", input_url, *_FIRST_VIDEO_TIMESTAMP_ARGS]
     if audio_map:
         cmd += [
             # Every audio track, not ffmpeg's default pick of one, which left a channel's other audio languages
@@ -5869,7 +5888,7 @@ def _manifest_route_fields(channel_uuid: str) -> dict:
 
 class Plugin:
     name = "Timeshift Buffer"
-    version = "0.8.23"
+    version = "0.8.24"
     description = (
         "Server-side rolling live-TV buffer per channel, so clients can "
         "pause/rewind live playback without a local on-device buffer."

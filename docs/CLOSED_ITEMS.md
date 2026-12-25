@@ -6,6 +6,25 @@
 
 ### Fixed
 
+#### About one Server-side open in five ended at once, its ffmpeg already gone, in a run of quick reopens
+
+**Opened 2026-12-25, from the live check of the faster first-segment poll; cause not known; live-only.** Kodi 22.0 RC2,
+Dispatcharr 0.35.1, `timeshift_buffer` 0.8.23, two channels opened in turn with 1 to 5 s between a Stop and the next
+open: 5 of 26 opens on the released 0.14.9 and 5 of 21 on the build under test opened normally, then ended within 0.1 s
+with "the timeshift buffer's ffmpeg has exited and playback reached the end of what it recorded". The viewer sees the
+channel stop as it starts. So the buffer's input ended right after its first segment, and it is not that change. Twice
+two opens in a row failed on different channels, and a 4 s gap did not stop it. Forty starts through the API the day before
+looked only for the first segment, so they would not have shown it. Next: read the buffer's `ffmpeg.log` and Dispatcharr's
+own log for one such open, and repeat with a minute between opens, to tell a provider that refuses quick reconnects from
+a fault in the proxy or the plugin; then decide whether the addon should start the buffer once more when it ends this early.
+
+**Cause found and fixed 2026-12-25 (`timeshift_buffer` 0.8.24); not the provider.** Dispatcharr 0.35 puts the decoder's
+parameter sets in front of a new client's first video when its first packet lacks them, in a packet with no timestamp.
+ffmpeg reads that packet and the keyframe after it as one frame with no timestamp, and the MPEG-TS muxer refuses a
+stream that starts with one. The plugin now gives that first packet the decode time ffmpeg has estimated for it. Account
+and measurements: `docs/TIMESHIFT.md`, "A first packet with no timestamp (0.8.24)". Confirmed on a real 0.35.1 with the
+same script on both versions: 6 of 21 starts ended early on 0.8.23, none of 39 on 0.8.24's final command.
+
 #### A live cold start polls for the first segment every 500 ms
 
 **Opened 2026-12-17, from the 2026-12-17 performance sweep; MEDIUM-LOW payoff, LOW-MEDIUM risk; pure delay helper
