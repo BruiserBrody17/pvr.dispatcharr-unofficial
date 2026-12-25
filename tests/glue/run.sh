@@ -9,22 +9,28 @@
 # sanitizer runtime refuses the address-space layout on roughly half of all starts; use run_tsan.sh.
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
 BIN=${BIN:-stream_harness}; V=${VARIANT:-asan}
-# A port the OS has just confirmed is free, and a retry if the fake still dies at start-up. A fixed random range overlapped
-# the ephemeral client ports of the earlier scenarios' connections, so the fake sometimes failed to bind ("Address already
-# in use") and the scenario then ran against nothing, which one scenario (connection_state) reports as an unreachable server.
+# The fake takes its port from the OS, keeps it and names it in PORT_FILE. A port picked here and handed over could be
+# taken in between: another scenario's fake then had it, answered the check below in this one's place, and went away
+# with its own scenario in the middle of this one (CI, 2026-12-25; before that, a fixed random range overlapped the
+# ephemeral client ports of earlier connections).
 UP=0
+PORT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pvr_glue_port_XXXXXX") || { echo "FAIL: no temporary directory"; echo "rc=98"; exit 0; }
+PORT_FILE=$PORT_DIR/port
 for attempt in 1 2 3 4 5 6; do
-  PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-  python3 "$HERE/fake_dispatcharr.py" "$PORT" & SPID=$!
+  python3 "$HERE/fake_dispatcharr.py" 0 "$PORT_FILE" & SPID=$!
   for _ in $(seq 50); do
     kill -0 "$SPID" 2>/dev/null || break
-    curl -s -o /dev/null "http://127.0.0.1:$PORT/__stats" && { UP=1; break; }
+    if [ -f "$PORT_FILE" ]; then
+      PORT=$(cat "$PORT_FILE")
+      curl -s -o /dev/null "http://127.0.0.1:$PORT/__stats" && { UP=1; break; }
+    fi
     sleep 0.1
   done
   [ "$UP" = 1 ] && break
-  kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null
-  echo "fake_dispatcharr.py did not answer on port $PORT (attempt $attempt), retrying" >&2
+  kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null; rm -f -- "$PORT_FILE"
+  echo "fake_dispatcharr.py did not answer (attempt $attempt), retrying" >&2
 done
+rm -rf -- "$PORT_DIR"
 # A scenario run against a fake that never answered, or with its knobs refused (the fake answers 400 for a name it
 # never reads), tested nothing: both used to go ahead, and some such runs passed (2026-12-19 test-robustness sweep,
 # ROB-3). Either one fails the run here.

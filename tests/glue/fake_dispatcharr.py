@@ -6,6 +6,10 @@
 # live_fatal=1: the buffer's ffmpeg has died but its state is still there, so the manifest (action or route) answers
 # fatal. live_gone=1: the state is gone or names another buffer's token (reaped, or replaced by another start): the
 # action answers fatal, and the file server, manifest route included, answers 403 as the real _authorize() does.
+#
+# usage: fake_dispatcharr.py <port> [<port file>]
+# Port 0 takes one from the OS and keeps it; the port in use is written to <port file> once the server listens. Every
+# caller here does that: a port picked by the caller can be taken by another scenario's fake before this one binds it.
 import base64
 import contextlib
 import datetime
@@ -13,6 +17,7 @@ import hashlib
 import select
 import functools
 import json
+import os
 import re
 import sys
 import time
@@ -1077,7 +1082,12 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/proxy/ts/stream/"):
             return self.proxy_stream(method, p)
         if p == "/__stats":
-            return self.J(200, dict(counts, proxy_open_now=PROXY["open"], ftp_trap_connects=FTP_TRAP["connects"]))
+            now = {
+                "proxy_open_now": PROXY["open"],
+                "ftp_trap_connects": FTP_TRAP["connects"],
+                "tls_port": ctl_int("tls_port"),
+            }
+            return self.J(200, dict(counts, **now))
         if p == "/__epgquery":
             return self.J(200, LAST_EPG_QUERY["q"])
         if p == "/__laststop":
@@ -1195,7 +1205,8 @@ class H(BaseHTTPRequestHandler):
                             "end_date": (today + datetime.timedelta(days=5)).isoformat(),
                         }
                 if k == "tls_port":
-                    listen_tls(int(v[0]))
+                    # 0 takes a port from the OS; /__stats reports the one in use.
+                    CTL[k] = str(listen_tls(int(v[0])))
                 if k == "server_zone":
                     with DBL:
                         DB["settings"][2]["value"]["time_zone"] = v[0]
@@ -1667,7 +1678,8 @@ class Srv(ThreadingHTTPServer):
 
 
 def listen_tls(port):
-    """The same server over HTTPS on a second port, with a self-signed certificate for 127.0.0.1 made on the spot."""
+    """The same server over HTTPS on a second port (0: one from the OS), with a self-signed certificate for 127.0.0.1
+    made on the spot. Returns the port."""
     with tempfile.TemporaryDirectory() as d:
         cert, key = d + "/cert.pem", d + "/key.pem"
         subprocess.run(
@@ -1682,7 +1694,14 @@ def listen_tls(port):
     # The handshake is left to the connection's own thread: in accept() a client that never sends one blocks the rest.
     tls.socket = ctx.wrap_socket(tls.socket, server_side=True, do_handshake_on_connect=False)
     threading.Thread(target=tls.serve_forever, daemon=True).start()
+    return tls.server_address[1]
 
 
 srv = Srv(("127.0.0.1", PORT), H)
+PORT = srv.server_address[1]
+if len(sys.argv) > 2:
+    # Written aside and renamed, so a reader never sees half a number.
+    with open(sys.argv[2] + ".tmp", "w") as port_file:
+        port_file.write("%d\n" % PORT)
+    os.replace(sys.argv[2] + ".tmp", sys.argv[2])
 srv.serve_forever()

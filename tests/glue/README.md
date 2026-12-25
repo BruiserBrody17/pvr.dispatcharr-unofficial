@@ -38,7 +38,8 @@ answers or refuses a `CTL` knob: the fake answers 400 for a name it never reads 
 the same way), so a misspelt knob is not a fault-free pass. `EXPECT_STATS="<stats key>>=<n>|..."` fails a run whose
 fake counters stay below those values: the variants that differ from their base scenario only by a knob
 (`manifest_route=1`, `plugin_v034_errors=1`) use it to prove the knob was used. `run.sh` also makes the PVR driver's
-userdata folder (`GLUE_USERDATA`) and removes it afterwards.
+userdata folder (`GLUE_USERDATA`) and removes it afterwards. The fake is started with port 0 and a file name: it takes a
+port from the OS and writes it there. Never pick a port and pass it in, or two scenarios can end up on one fake.
 
 Both drivers start from `driver_common.h` (the fake's port, `FAIL`/`INFO`, the GET to the fake's `/__ctl` and
 `/__last*`). What a stub gives its driver is declared in the stub's header (`kodi_stub.h`, `pvr_stub.h`), which the
