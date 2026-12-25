@@ -4279,6 +4279,13 @@ also when it raises, and one with nothing to remove starts no thread; without a 
 scrub action and the plugin's own stop on a disable delete before they return, and the scrub reports a directory once.
 The other tests run such removals at once (the `background_removals` fixture).
 
+2026-12-25, 0.8.24 (`docs/TIMESHIFT.md`, "A first packet with no timestamp (0.8.24)"): a generated stream with its own SPS
+and PPS put in front of its first keyframe in a packet without a timestamp, as Dispatcharr 0.35 sends it, must be buffered
+to its end on both argvs by the real ffmpeg. Each case runs the same stream without the added options as its control,
+which must fail with "first pts and dts value must be set": a first version joined between keyframes, and that control
+passed. A second test buffers a healthy stream on both argvs and compares every video timestamp, counted from the first
+audio packet, with the source's: it fails without `-time_base:v`, which the first test cannot see.
+
 ## Tools
 
 ### `tools/tests/`

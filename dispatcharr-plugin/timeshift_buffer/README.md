@@ -22,7 +22,7 @@ watching since it opened the channel.
 - Limits: 1440 minutes and 7200 segments. Past 4 hours, raise **Segment length** from its default 2 seconds (a day
   needs 12), or the buffer stops at 7200 segments and Dispatcharr's log says so. Longer segments start a channel slower
   and about three segments further behind live.
-- The buffer is one `ffmpeg` that copies the stream without re-encoding.
+- The buffer is one `ffmpeg` (4.4 or newer) that copies the stream without re-encoding.
 
 If Dispatcharr is also recording that channel, the recording and the buffer share the channel's one connection to your
 provider (no second slot is used), but each keeps its own copy of the data. To watch without a buffer while a

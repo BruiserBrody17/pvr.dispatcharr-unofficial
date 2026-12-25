@@ -1128,7 +1128,7 @@ def test_build_ffmpeg_command_without_an_audio_map_is_the_0_8_18_fallback_on_the
     """The fallback (an ffmpeg that reads neither spelling, or the restart of a start that found no picture size for its
     video): ffmpeg's own pick of streams with -sn, on the hls muxer, which copies a video stream with no picture size
     where the segment muxer refuses it (see the real-ffmpeg tests below). 0.8.18's fallback argv, plus -start_number for
-    a stream-switch restart."""
+    a stream-switch restart and the first packet's timestamp."""
     cmd = timeshift_buffer_plugin._build_ffmpeg_command(
         "http://example/proxy", None, 2, "/data/live.m3u8", 1800, "seg_%05d.ts", None, start_number=12
     )
@@ -1137,7 +1137,7 @@ def test_build_ffmpeg_command_without_an_audio_map_is_the_0_8_18_fallback_on_the
     assert "-max_interleave_delta" not in cmd
     assert cmd == [
         "ffmpeg", "-nostdin", "-loglevel", "warning", "-i", "http://example/proxy",
-        "-sn", "-c", "copy",
+        *timeshift_buffer_plugin._FIRST_VIDEO_TIMESTAMP_ARGS, "-sn", "-c", "copy",
         "-f", "hls", "-hls_time", "2", "-hls_list_size", "1800",
         # as many kept past the list as listed: the same margin the reaper's sweep keeps (segment_keep_extra)
         "-hls_delete_threshold", "1800", "-hls_flags", "delete_segments+omit_endlist", "-start_number", "12",
@@ -1568,6 +1568,85 @@ def test_a_start_mid_gop_keeps_the_video(tmp_path):
     segments = sorted((tmp_path / "chan").glob("seg_*.ts"))
     assert segments
     assert [t for t, _ in _segment_streams(segments[-1])] == ["video", "audio"]
+
+
+def _with_untimed_parameter_sets(source):
+    """`source` with its own SPS and PPS put in front of its first video packet, in a PES packet with no timestamp: what
+    Dispatcharr 0.35 sends a client whose first video lacks them (build_parameter_set_packets(), ts_nal.py)."""
+    data = source.read_bytes()
+    pid = 0x100  # ffmpeg's MPEG-TS muxer's first stream
+    video = [i for i in range(0, len(data) - 187, 188) if ((data[i + 1] & 0x1F) << 8 | data[i + 2]) == pid]
+    first = next(i for i in video if data[i + 1] & 0x40)
+    payload = b"".join(data[i + 4 + (1 + data[i + 4] if data[i + 3] & 0x20 else 0) : i + 188] for i in video)
+    start = payload.index(b"\x00\x00\x00\x01\x67")
+    parameter_sets = payload[start : payload.index(b"\x00\x00\x01", payload.index(b"\x00\x00\x01\x68", start) + 4)]
+    pes = b"\x00\x00\x01\xe0" + (len(parameter_sets) + 3).to_bytes(2, "big") + b"\x80\x00\x00" + parameter_sets
+    stuffing = 184 - len(pes)
+    assert stuffing >= 2, "the parameter sets need more than one packet"
+    counter = (data[first + 3] - 1) & 0x0F
+    packet = (
+        bytes([0x47, 0x40 | pid >> 8, pid & 0xFF, 0x30 | counter, stuffing - 1, 0]) + b"\xff" * (stuffing - 2) + pes
+    )
+    assert len(packet) == 188
+    source.write_bytes(data[:first] + packet + data[first:])
+    return source
+
+
+@_needs_ffmpeg_and_ffprobe
+@pytest.mark.parametrize("audio_map", ["0:a:u?", None], ids=["mapped", "fallback"])
+def test_a_first_video_packet_with_no_timestamp_does_not_end_the_buffer(tmp_path, monkeypatch, audio_map):
+    """Dispatcharr 0.35's join on a keyframe whose first packet lacks the parameter sets. The keyframe then takes the
+    missing timestamp of the packet put before it, and without the bitstream filter ffmpeg exits on it ("first pts and
+    dts value must be set") with a fraction of a second written: the channel ended as it started. On a keyframe on
+    purpose: ffmpeg's stream copy skips the frames before the first keyframe, so a join between two is not refused."""
+    source = _with_untimed_parameter_sets(_long_gop_source(tmp_path, keyint_frames=50, seconds=12, cut_seconds=0))
+
+    run = _run_buffer_ffmpeg(source, tmp_path / "chan", audio_map=audio_map)
+    monkeypatch.setattr(timeshift_buffer_plugin, "_FIRST_VIDEO_TIMESTAMP_ARGS", [])
+    without = _run_buffer_ffmpeg(source, tmp_path / "without", audio_map=audio_map)
+
+    assert run.returncode == 0, run.stderr.decode(errors="replace")
+    segments = sorted((tmp_path / "chan").glob("seg_*.ts"))
+    assert len(segments) >= 5  # 12 s in 2 s segments
+    assert [t for t, _ in _segment_streams(segments[-1])] == ["video", "audio"]
+    # the control: the stream this test builds is one ffmpeg refuses
+    assert without.returncode != 0
+    assert b"first pts and dts value must be set" in without.stderr
+
+
+def _video_times_from_first_audio(paths):
+    """Every video packet's pts over `paths`, in order, counted from the first audio packet's (90 kHz)."""
+
+    def pts(stream):
+        out = b"".join(
+            subprocess.run(
+                [
+                    "ffprobe", "-v", "error", "-select_streams", stream, "-show_entries", "packet=pts",
+                    "-of", "default=nw=1:nk=1", str(path),
+                ],
+                capture_output=True,
+                check=True,
+            ).stdout
+            for path in paths
+        )  # fmt: skip
+        return [int(value) for value in out.split()]
+
+    first_audio = pts("a:0")[0]
+    return [value - first_audio for value in pts("v:0")]
+
+
+@_needs_ffmpeg_and_ffprobe
+@pytest.mark.parametrize("audio_map", ["0:a:u?", None], ids=["mapped", "fallback"])
+def test_a_healthy_streams_video_keeps_its_timing_against_the_audio(tmp_path, audio_map):
+    """ffmpeg 6.1 rounds every video timestamp to the frame period once a video bitstream filter is set without
+    -time_base: this stream's video came out 17 ms off its audio."""
+    source = _long_gop_source(tmp_path, keyint_frames=50, seconds=12, cut_seconds=0)
+
+    run = _run_buffer_ffmpeg(source, tmp_path / "chan", audio_map=audio_map)
+
+    assert run.returncode == 0, run.stderr.decode(errors="replace")
+    segments = sorted((tmp_path / "chan").glob("seg_*.ts"))
+    assert _video_times_from_first_audio(segments) == _video_times_from_first_audio([source])
 
 
 @_needs_ffmpeg_and_ffprobe

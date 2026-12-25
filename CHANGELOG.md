@@ -17,6 +17,21 @@ compare against.
 - With **Live TV pause/rewind** on Server-side, a channel starts about 0.2 seconds sooner on average. This
   needs `timeshift_buffer` `0.8.19` or later on the server.
 
+## `timeshift_buffer` [0.8.24] - Unreleased
+
+Plugin only. **Requires redeploying the updated plugin to Dispatcharr, then restarting Dispatcharr.** Works with every
+addon release.
+
+### Fixed
+
+- With Dispatcharr 0.35, a channel in Server-side mode no longer stops as soon as it starts. It happened now and then,
+  about one start in five in testing.
+
+### Changed
+
+- Server-side mode now needs ffmpeg 4.4 or newer on the Dispatcharr server. Dispatcharr's own Docker image has a newer
+  one.
+
 ## [0.13.9] - 2026-12-24
 
 For Kodi 21; Kodi 22 users want `0.14.9` (tag `0.14.9-Piers`), which has the same changes. It bundles `timeshift_buffer`
