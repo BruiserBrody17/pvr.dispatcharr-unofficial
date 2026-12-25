@@ -66,6 +66,9 @@ without guide data has none; open it from Kodi's Recordings list instead.
    the Kodi device's own address (as Kodi sees it on its local network, which is not the same address behind NAT or a
    VPN), and channels whose stream profile is Redirect against loopback. A refused start shows in Kodi's and
    Dispatcharr's logs as "the stream was refused with HTTP 403".
+8. If the account has a stream limit in Dispatcharr, each buffer counts towards it. At the limit Dispatcharr by default
+   ends one of the account's other streams to make room. If it is set not to, or can't, the start is refused and shows
+   as "the stream was refused with HTTP 429".
 
 ### Modular installs (Dispatcharr 0.34 and later)
 

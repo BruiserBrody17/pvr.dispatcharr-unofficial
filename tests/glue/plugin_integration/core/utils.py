@@ -78,6 +78,12 @@ class _Client:
     def ttl(self, k):
         return self._cmd("TTL", k)
 
+    def sadd(self, k, *members):
+        return self._cmd("SADD", k, *members)
+
+    def smembers(self, k):
+        return set(self._cmd("SMEMBERS", k))
+
     def keys(self, pat="*"):
         return self._cmd("KEYS", pat)
 

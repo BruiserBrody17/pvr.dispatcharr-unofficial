@@ -150,7 +150,6 @@ docs/OPEN_ITEMS.md|function|_dispatch_late_mapped_epg_parses
 docs/OPEN_ITEMS.md|function|_dvr_capture_url
 docs/OPEN_ITEMS.md|function|_ghost_timeout_for_client
 docs/OPEN_ITEMS.md|function|_resolve_recording_storage_path
-docs/OPEN_ITEMS.md|function|_stream_limit_response
 docs/OPEN_ITEMS.md|function|apply_async
 docs/OPEN_ITEMS.md|function|build_repository
 docs/OPEN_ITEMS.md|function|discover_plugins

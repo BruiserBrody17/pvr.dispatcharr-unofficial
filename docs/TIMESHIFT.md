@@ -1916,6 +1916,12 @@ viewer's timeshift buffer can be ended while Dispatcharr's task pool is busy". (
 heartbeat keeps a paused viewer listed.) A client whose reads carry no `viewer_id` (an older addon, any other
 client) behaves as before, and an older plugin ignores the extra query param.
 
+**Changed in 0.8.25 (2026-12-25): a read no longer adds a viewer of its own.** The limit of 32 above bounded the state, not
+what a leaked URL token was good for: a read naming any id was listed as a viewer, and the last real viewer's stop then
+left the buffer running. A read now lists only a viewer an action has registered (`known_viewers` in the state), so a
+pruned viewer is still re-added by its next read; an unknown id moves the buffer-wide stamp only. A stop removes its
+viewer from that list. A buffer started by an older version has no such list; its listed viewers count as known.
+
 **Update (2026-09-27, a 68th-pass audit): a non-string `viewer_id` broke
 both halves of this, confirmed by direct reproduction against the
 plugin module, not reproduced live.** `viewer_id` is caller-supplied
@@ -4233,8 +4239,12 @@ ends as soon as nothing is left to wait for. Choices:
   are taken as well. The normal command's ffmpeg exits by itself when its folder is renamed; the `hls` fallback's
   (used without the audio map) runs on in it (ffmpeg 6.1.1).
 
-Not covered: buffers in a storage path that the **Storage path** setting no longer names. Only the state knew that path,
-and `stop()` has deleted it.
+Since 0.8.25 (2026-12-25) the sweep also looks in the storage paths of the buffers `stop()` found, not only in the one the
+**Storage path** setting names now: a buffer keeps the path it was started with, and only its state knew it. `stop()`
+adds them to a Redis set before it writes the token (`_record_stopped_storage_paths()`), with the token's TTL. Not the
+reaper's memory: after a quick disable and re-enable the import that had it is gone. The channel reopened after such a
+toggle has state again, for its new folder, so "no state" above became "no state about this folder": state naming another
+directory and another ffmpeg does not protect it, and anything unclear does (`_state_is_of_another_directory()`).
 
 Dispatcharr 0.35.0 itself answers a delete on such an install with a 500 when the plugin has run: its loader, in the
 Celery container, created `/data/plugins/_data/timeshift_buffer` as root, which the web process may not remove. The
@@ -4265,8 +4275,8 @@ through one function, `Plugin._answer_live_manifest_poll()`, so the teardown of 
 stuck on a video stream that is never sent, the stream-switch follow and the viewer refresh are the same either way.
 The differences:
 - **Access.** The route needs the buffer's token, as its segments do, and no Dispatcharr login. So its viewer refresh
-  is the segment read's (`_apply_read_heartbeat()`: a listed viewer is refreshed, a new one is added only below
-  `_MAX_VIEWERS_ADDED_BY_READS`), not the action's, which adds one whatever the count. A bad or missing token is a 403
+  is the segment read's (`_apply_read_heartbeat()`: since 0.8.25 only a viewer an action registered is refreshed or
+  re-added), not the action's, which adds any. A bad or missing token is a 403
   and a uuid that is not canonical, or any other path, is an ordinary file request. A token holder could already make
   the buffer's poll happen through the segments' heartbeat; what the route adds is that it can also make the poll's
   reactions happen (a stream-switch restart, the stuck-video restart, the teardown of an ffmpeg that has died), all

@@ -1,4 +1,5 @@
-# Minimal RESP2 Redis server: GET SET(EX/PX/NX/XX) DEL KEYS SCAN EXPIRE EXISTS TTL PING EVAL (the plugin's two scripts).
+# Minimal RESP2 Redis server: GET SET(EX/PX/NX/XX) DEL KEYS SCAN EXPIRE EXISTS TTL PING SADD SMEMBERS EVAL (the plugin's
+# two scripts).
 import socketserver
 import sys
 import threading
@@ -70,6 +71,15 @@ def cmd(a):
             return bulk(DATA[a[1]] if alive(a[1]) else None)
         if c == b"SET":
             return do_set(a)
+        if c == b"SADD":
+            alive(a[1])  # drops an expired set first
+            members = DATA.setdefault(a[1], set())
+            added = len(set(a[2:]) - members)
+            members.update(a[2:])
+            return b":%d\r\n" % added
+        if c == b"SMEMBERS":
+            members = sorted(DATA[a[1]]) if alive(a[1]) else []
+            return b"*%d\r\n" % len(members) + b"".join(bulk(m) for m in members)
         if c == b"DEL":
             n = 0
             for k in a[1:]:

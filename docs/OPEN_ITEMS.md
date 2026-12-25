@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**85 open, 562 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**80 open, 567 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -19,11 +19,11 @@ confirmed. The open ones came from:
 - One from the 2026-11-18 live checks: Dispatcharr 0.34 leaking each plugin action's Redis connections.
 - One from the 2026-11-29 review and live check of the settings re-delivery's destroy fix: the half second a destroy
   waits before its abort reaches a request in flight.
-- Fourteen from the 2026-12-12 bug, security and hardening sweep (six read-only reviews by area against Dispatcharr
-  0.34.1's source, each finding checked against the code): ten with a known fix, two in `tools/` and two on testing
+- Thirteen from the 2026-12-12 bug, security and hardening sweep (six read-only reviews by area against Dispatcharr
+  0.34.1's source, each finding checked against the code): nine with a known fix, two in `tools/` and two on testing
   (the glue harness's fidelity, the plugins' Python version).
-- Fifteen from the 2026-12-17 security sweep (five read-only reviews by attack surface against Dispatcharr 0.34.1's
-  source, each finding checked against the code): nine with a known fix, three in `tools/` and two on the build and CI
+- Fourteen from the 2026-12-17 security sweep (five read-only reviews by attack surface against Dispatcharr 0.34.1's
+  source, each finding checked against the code): eight with a known fix, three in `tools/` and two on the build and CI
   (the addon's hardening flags, the Windows runner's guard), and one sweep note (`.gitignore`).
 - Eleven from the 2026-12-17 performance sweep (five read-only reviews by area against Dispatcharr 0.34.1's
   source, each proposal checked against the code), all under Refactoring and optimization; two need a design
@@ -32,7 +32,7 @@ confirmed. The open ones came from:
   of `docs/BUILDING.md`, `CHANGELOG.md` and `tests/glue/README.md`, the audit history in `settings.xml`, and five groups of
   improvements (TROUBLESHOOTING coverage, the bug report template, the READMEs, Kodi's release notes, the contributor
   docs). Its inaccuracies and smaller conciseness fixes were made the same day.
-- Nine from the 2026-12-18 review sweep (eight read-only reviews against Dispatcharr 0.34.1's source and Kodi's
+- Eight from the 2026-12-18 review sweep (eight read-only reviews against Dispatcharr 0.34.1's source and Kodi's
   own source at the CI pins: test effectiveness by mutation, stale claims about Dispatcharr, drift between `Omega` and
   `Piers`, and how Kodi's PVR core really calls the addon): one to check live, a
   design decision on recordings' channel names, a few known fixes, lifecycle notes, a Kodi limitation and the mutation
@@ -48,10 +48,9 @@ confirmed. The open ones came from:
 - Two from the 2026-12-22 live checks (the certificate fix and playback on Dispatcharr 0.35.0): artwork addresses saved
   with certificate checking off, and the slow open of a long recording Dispatcharr could not convert. The 0.35.0
   playback results are in the closed entry on how a live channel starts and the open one on the catch-up proxy pool.
-- Three from the 2026-12-23 `timeshift_buffer` 0.8.23 work: a buffer in an earlier storage path on a modular install, a
-  symbolic link the scrub cannot remove, and Dispatcharr 0.35.0 answering a plugin's delete with a 500.
+- Two from the 2026-12-23 `timeshift_buffer` 0.8.23 work: a symbolic link the scrub cannot remove, and Dispatcharr
+  0.35.0 answering a plugin's delete with a 500.
 - One from the 2026-12-24 review of the shorter guide refetch: channels mapped while a guide source refreshes.
-- One from the 2026-12-25 review of the faster first-segment poll: a traceback logged on every failed manifest poll.
 - One from the 2026-12-24 live check of the changed-channels guide update: Kodi discarding the first round at its start.
 
 Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
@@ -60,7 +59,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Section | Entries |
 |---|---|
 | Open: Needs a live check | 6 |
-| Open: Fix known, not yet done | 27 |
+| Open: Fix known, not yet done | 22 |
 | Open: Architectural / concurrency | 3 |
 | Open: Design decision needed | 2 |
 | Open: Release, CI and manual testing | 8 |
@@ -68,7 +67,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 12 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 502 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 507 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 50 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -172,17 +171,6 @@ no guide in Kodi until the next `epg_refresh_hours` load. Check live by mapping 
 large source. If it happens: one more fetch some minutes after the last event.
 
 ### Fix known, not yet done
-
-#### A live playlist that vanishes between its stat() and its read escapes the manifest build as a raw OSError
-
-**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; bug; unit-testable.**
-`timeshift_buffer`'s manifest build turns a missing playlist found by its `is_file()`/`stat()` checks into the "live
-playlist not found" RuntimeError, but `_listed_segments()`'s `read_text()` a moment later does not. A teardown that
-moves the channel directory aside between the two gives an error-level "manifest build failed" traceback and a non-fatal
-answer whose message is the errno text, including the server's storage path, to the action caller or the manifest
-route's token holder; the next poll gets the normal fatal answer. A 60 s local stress run hit it 283 times in 68,080
-answers; also a deterministic pytest scenario. Fix: catch OSError around `_listed_segments()` in the rebuild branch and
-raise the same RuntimeError.
 
 #### The timeshift file server's access log passes the request line's control bytes to the logger
 
@@ -310,23 +298,6 @@ is served (`<uuid>/sub/seg_00001.ts` with a valid token), because the check requ
 exactly two; the `..` guard still keeps other channels out, and the plugin creates no subfolders. The "exactly
 `<segment>/<name>`" fix covers both.
 
-#### A timeshift URL-token holder can keep a buffer running after its real viewer has stopped
-
-**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; security; unit-testable (`_apply_read_heartbeat()` is
-pure).** The 2026-11-28 security sweep recorded the cost of a leaked file-server token (the query-string design, kept on
-purpose) as one channel, read-only, for the buffer's lifetime. It is not read-only, and the holder chooses the lifetime:
-`_apply_read_heartbeat()` adds any `viewer_id` a GET or HEAD names (capped at 32 for state size only), so one `HEAD
-/<uuid>/live.m3u8?token=T&viewer_id=anything` registers a viewer with no Dispatcharr login. When the real viewer stops,
-`stop_buffer` answers "viewer removed; buffer still active for other viewers", and one request per idle timeout keeps
-the buffer alive: ffmpeg keeps its proxy connection (a provider slot), the disk window stays full and the buffer counts
-against `max_concurrent_buffers`, so four pinned channels refuse every other channel's start. A later start on a pinned
-channel reattaches and returns the same token. Reproduced locally with the real plugin code, a loopback server, an
-in-memory Redis running the plugin's Lua scripts and a stand-in ffmpeg (the control, with the attacker quiet, tore down
-on the next reaper tick). Attacker: anyone holding one buffer's token (sniffed on the plain-HTTP leg or read from a
-proxy log). Fix: let a read refresh or re-add only viewer ids an authenticated action registered (a known-viewers set
-written by `start_buffer`, `heartbeat` and `get_live_manifest`, keeping 0.8.17's pruned-but-still-reading behaviour); an
-unknown id on a read refreshes only the buffer-wide stamp.
-
 #### timeshift_buffer follows symbolic links in a channel directory when it trims, writes and reads its own files
 
 **Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; hardening; unit-testable.** The class fixed in
@@ -430,16 +401,6 @@ recording's `hls/index.m3u8` while it is played in progress. Fix: cap the entrie
 refresh past it (a whole day of recording is tens of thousands of segments, so a few hundred thousand fails
 nothing real).
 
-#### `timeshift_buffer` blames the provider when Dispatcharr's own stream limit refuses a buffer
-
-**Opened 2026-12-18, from the 2026-12-18 review sweep (stale claims about Dispatcharr); LOW; message; unit-testable.**
-0.34.1's live proxy answers 429 "Stream limit exceeded" when the Dispatcharr user behind the buffer's request is at its
-own `stream_limit` (`apps/proxy/live_proxy/views.py`, `_stream_limit_response()`). `_buffer_failed_message()` has
-branches for a 403 and for a failed connection only, so this gets the generic "a provider-side concurrent-stream limit
-is the most common cause"; the real line is only in the appended log tail. Fix: a 429 branch naming the user's stream
-limit and Dispatcharr's user limit settings, with a test beside the 403 one (ffmpeg's exact wording for a 429 to be
-checked). Plugin text, so a plugin version bump.
-
 #### A login 429 counts toward the credential backoff, though correct credentials can get one
 
 **Opened 2026-12-18, from the 2026-12-18 review sweep (stale claims about Dispatcharr); LOW; robustness; unit-testable
@@ -482,15 +443,6 @@ failure of a streak at WARNING. (6) An unreachable server writes about 120 defau
 changes, DEBUG for repeats, one INFO on recovery. (7) A deliberate series-rule refusal (the cases TROUBLESHOOTING calls
 "not bugs") is logged as a WARNING and then an ERROR "failed to delete timer": return it without the generic ERROR.
 
-#### On a modular install, a disable misses a buffer that runs in an earlier storage path
-
-**Opened 2026-12-23, from the review of the modular disable fix (0.8.23); LOW; bug; from reading; unit-testable
-(`_StopSweepRig`).** `_sweep_after_stop()` looks only under the current **Storage path** setting. A buffer started before
-that setting was changed keeps its old path in its Redis state, which the plugin's `stop()` in the web container deletes
-without being able to end the ffmpeg in the Celery container. Once an action has published the new setting, nothing names
-the old folder any more, and that ffmpeg runs on with its provider connection. A single container is not affected (`stop()`
-ends the ffmpeg itself). Fix: let the reaper remember the storage paths it sees in the states and sweep those too.
-
 #### A symbolic link named like a channel in the storage folder leaves a tombstone the scrub never removes
 
 **Opened 2026-12-23, from the review of the modular disable fix (0.8.23), there before it; LOW; reproduced against the real
@@ -510,15 +462,6 @@ of every channel again (`m_guideAsksOwed`). Seen with a small guide that loaded 
 usually loads after it. Fix: tell the owed channels again once Kodi has come for anything the manager asks for only
 after that point, or on the background thread's next cycle, whichever is simpler to prove; check that a slow device
 still in its first round is not told twice.
-
-#### A manifest that cannot be built logs a full traceback on every poll
-
-**Opened 2026-12-25, from the review of the faster first-segment poll; LOW; log volume; from reading; unit-testable.**
-`_answer_live_manifest_poll()` answers any unexpected exception (a storage error such as EACCES or EIO, say) with a
-non-fatal error, which the addon takes as "not ready" and asks again, and logs a traceback each time, unthrottled. A cold
-start now asks every 100 ms for its first 10 s, so a broken storage folder writes about 100 tracebacks in that time
-where it wrote about 20. Fix: throttle the line as `_token_lookup_log_throttle` does for a failed token lookup. Plugin
-version bump.
 
 ### Architectural / concurrency
 

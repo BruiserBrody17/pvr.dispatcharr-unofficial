@@ -6,6 +6,107 @@
 
 ### Fixed
 
+#### A manifest that cannot be built logs a full traceback on every poll
+
+**Opened 2026-12-25, from the review of the faster first-segment poll; LOW; log volume; from reading; unit-testable.**
+`_answer_live_manifest_poll()` answers any unexpected exception (a storage error such as EACCES or EIO, say) with a
+non-fatal error, which the addon takes as "not ready" and asks again, and logs a traceback each time, unthrottled. A cold
+start now asks every 100 ms for its first 10 s, so a broken storage folder writes about 100 tracebacks in that time
+where it wrote about 20. Fix: throttle the line as `_token_lookup_log_throttle` does for a failed token lookup. Plugin
+version bump.
+
+**Fixed 2026-12-25 in `timeshift_buffer` 0.8.25 (unreleased).** The failure is logged with its traceback once per five
+minutes and channel while it repeats, with a count of the unlogged ones (`_log_manifest_failure()`); another kind, another
+channel's, or one after a manifest that was built is logged at once. The answer to the poll is unchanged. One unit test
+drives a hundred polls; it fails on 0.8.24.
+
+#### On a modular install, a disable misses a buffer that runs in an earlier storage path
+
+**Opened 2026-12-23, from the review of the modular disable fix (0.8.23); LOW; bug; from reading; unit-testable
+(`_StopSweepRig`).** `_sweep_after_stop()` looks only under the current **Storage path** setting. A buffer started before
+that setting was changed keeps its old path in its Redis state, which the plugin's `stop()` in the web container deletes
+without being able to end the ffmpeg in the Celery container. Once an action has published the new setting, nothing names
+the old folder any more, and that ffmpeg runs on with its provider connection. A single container is not affected (`stop()`
+ends the ffmpeg itself). Fix: let the reaper remember the storage paths it sees in the states and sweep those too.
+
+**Fixed 2026-12-25 in `timeshift_buffer` 0.8.25 (unreleased), another way than proposed.** What the reaper remembers is
+lost on a quick disable and re-enable, when a fresh import ends it before the sweep. So `stop()`, which deletes the only
+record of the path, writes it down first: the storage paths of the buffers it finds go into a Redis set before the stop
+token does (`_record_stopped_storage_paths()`), and `_sweep_after_stop()` looks in those too. The rule for what it may
+touch is the same, except that a channel's state now counts only for the directory it is about: a channel reopened in
+the new path before the sweep looked hid its old buffer (found by the branch's review). A path it cannot look in does not
+keep it from the others. Unit-tested on real directories with the
+processes faked.
+
+**Confirmed live 2026-12-25** (a throwaway modular Dispatcharr 0.35.1, a generated source). On 0.8.24 the ffmpeg in the old
+path ran on 80 s after a disable, and so did both old ones after a disable and re-enable with one of the two channels
+reopened. On 0.8.25 they and their folders were gone after 12 s and 6 s, and the reopened channel's new buffer ran on.
+
+#### `timeshift_buffer` blames the provider when Dispatcharr's own stream limit refuses a buffer
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (stale claims about Dispatcharr); LOW; message; unit-testable.**
+0.34.1's live proxy answers 429 "Stream limit exceeded" when the Dispatcharr user behind the buffer's request is at its
+own `stream_limit` (`apps/proxy/live_proxy/views.py`, `_stream_limit_response()`). `_buffer_failed_message()` has
+branches for a 403 and for a failed connection only, so this gets the generic "a provider-side concurrent-stream limit
+is the most common cause"; the real line is only in the appended log tail. Fix: a 429 branch naming the user's stream
+limit and Dispatcharr's user limit settings, with a test beside the 403 one (ffmpeg's exact wording for a 429 to be
+checked). Plugin text, so a plugin version bump.
+
+**Fixed 2026-12-25 in `timeshift_buffer` 0.8.25 (unreleased).** `_buffer_failed_message()` has a 429 branch that names the
+Dispatcharr user's own stream limit, or the provider for a Redirect channel, whose buffer connects as no user. By default
+Dispatcharr ends another of the user's streams instead, so the 429 needs that turned off, or nothing it could end. The view answers the same way in
+0.35.1. ffmpeg's wording was taken from ffmpeg 6.1 against a local server answering 429: `HTTP error 429 Too Many
+Requests` from its HTTP input, while its exit line says only "Server returned 4XX Client Error". Seen on a real
+0.35.1 on 2026-12-25 with a user limited to one stream and ending streams turned off: the second channel's buffer gave the
+new message (its newer ffmpeg also says "Server returned 429 Too Many Requests").
+
+#### A timeshift URL-token holder can keep a buffer running after its real viewer has stopped
+
+**Opened 2026-12-17, from the 2026-12-17 security sweep; LOW; security; unit-testable (`_apply_read_heartbeat()` is
+pure).** The 2026-11-28 security sweep recorded the cost of a leaked file-server token (the query-string design, kept on
+purpose) as one channel, read-only, for the buffer's lifetime. It is not read-only, and the holder chooses the lifetime:
+`_apply_read_heartbeat()` adds any `viewer_id` a GET or HEAD names (capped at 32 for state size only), so one `HEAD
+/<uuid>/live.m3u8?token=T&viewer_id=anything` registers a viewer with no Dispatcharr login. When the real viewer stops,
+`stop_buffer` answers "viewer removed; buffer still active for other viewers", and one request per idle timeout keeps
+the buffer alive: ffmpeg keeps its proxy connection (a provider slot), the disk window stays full and the buffer counts
+against `max_concurrent_buffers`, so four pinned channels refuse every other channel's start. A later start on a pinned
+channel reattaches and returns the same token. Reproduced locally with the real plugin code, a loopback server, an
+in-memory Redis running the plugin's Lua scripts and a stand-in ffmpeg (the control, with the attacker quiet, tore down
+on the next reaper tick). Attacker: anyone holding one buffer's token (sniffed on the plain-HTTP leg or read from a
+proxy log). Fix: let a read refresh or re-add only viewer ids an authenticated action registered (a known-viewers set
+written by `start_buffer`, `heartbeat` and `get_live_manifest`, keeping 0.8.17's pruned-but-still-reading behaviour); an
+unknown id on a read refreshes only the buffer-wide stamp.
+
+**Fixed 2026-12-25 in `timeshift_buffer` 0.8.25 (unreleased), as proposed.** The state keeps the viewers an action
+registered (`known_viewers`), and a read, or a poll of the manifest route, lists only those (`_apply_read_heartbeat()`); an
+unknown id moves the buffer-wide stamp only. A stop takes its viewer off that list as well: the id travels beside the
+token in the same URL, so the token's holder has it too and could have used it once the two-minute stop mark had run out.
+The cap of 32 viewers added by reads went with this. What is left: a token's holder can still read the channel, and a
+viewer that vanishes without a stop (a crash, a power cut) still helps them. If it was the last one, their reads keep the
+buffer from going idle, because a read that names nobody has to count for clients that send no viewer id. If others are
+watching, naming the vanished viewer lists it again, and the others' stops then leave the buffer running: a pruned viewer
+that is still reading cannot be told from that (0.8.17). Unit-tested, the finding's own scenario included.
+
+**Confirmed live 2026-12-25** (Dispatcharr 0.35.1). Two reads naming made-up viewers, then the real viewer's stop: 0.8.24
+counted three viewers and its ffmpeg ran on, 0.8.25 counted one and ended the buffer. With Kodi 21.3 and a second viewer
+played by a script on one channel: Kodi stayed listed through a 50 s pause (idle timeout 30 s); frozen for 62 s it was
+pruned, was listed again once it ran on, and played on after the other viewer's stop.
+
+#### A live playlist that vanishes between its stat() and its read escapes the manifest build as a raw OSError
+
+**Opened 2026-12-12, from the 2026-12-12 bug, security and hardening sweep; LOW; bug; unit-testable.**
+`timeshift_buffer`'s manifest build turns a missing playlist found by its `is_file()`/`stat()` checks into the "live
+playlist not found" RuntimeError, but `_listed_segments()`'s `read_text()` a moment later does not. A teardown that
+moves the channel directory aside between the two gives an error-level "manifest build failed" traceback and a non-fatal
+answer whose message is the errno text, including the server's storage path, to the action caller or the manifest
+route's token holder; the next poll gets the normal fatal answer. A 60 s local stress run hit it 283 times in 68,080
+answers; also a deterministic pytest scenario. Fix: catch OSError around `_listed_segments()` in the rebuild branch and
+raise the same RuntimeError.
+
+**Fixed 2026-12-25 in `timeshift_buffer` 0.8.25 (unreleased).** A playlist that is gone at the read gives the same "live
+playlist not found" as one gone at the `stat()`. Only that case: a playlist that is there and cannot be read is a storage
+fault, which still reaches the log. Two unit tests, one for each.
+
 #### About one Server-side open in five ended at once, its ffmpeg already gone, in a run of quick reopens
 
 **Opened 2026-12-25, from the live check of the faster first-segment poll; cause not known; live-only.** Kodi 22.0 RC2,
