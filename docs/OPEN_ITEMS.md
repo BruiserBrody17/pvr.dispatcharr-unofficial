@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**80 open, 558 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**83 open, 558 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -52,6 +52,8 @@ confirmed. The open ones came from:
 - Two from the 2026-12-23 `timeshift_buffer` 0.8.23 work: a symbolic link the scrub cannot remove, and Dispatcharr
   0.35.0 answering a plugin's delete with a 500.
 - One from the 2026-12-24 review of the shorter guide refetch: channels mapped while a guide source refreshes.
+- Three from the 2026-12-25 fixes of the empty channel list and the guide updates Kodi discards at its start: an empty
+  list right after a Kodi start, one that stays empty for over a minute, and a later restart of Kodi's PVR manager.
 
 Every sweep, audit and live check not named above has nothing left open (most were made on `Piers` and checked against
 this branch's code); what each one found and how it was resolved here is in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
@@ -60,8 +62,8 @@ this branch's code); what each one found and how it was resolved here is in [CLO
 |---|---|
 | Open: Needs a live check | 7 |
 | Open: Fix known, not yet done | 22 |
-| Open: Architectural / concurrency | 4 |
-| Open: Design decision needed | 1 |
+| Open: Architectural / concurrency | 5 |
+| Open: Design decision needed | 3 |
 | Open: Release, CI and manual testing | 7 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 19 |
 | Open: Known gaps, deliberately deferred | 3 |
@@ -538,6 +540,16 @@ lock under the graphics lock whenever a visible item reads a recording's resume 
 abort. Options: port `m_settingsWritesHeld` and `SettingsWritesBlocked()` (timing only), or keep the decision with the
 reason corrected (`BRANCHES.md` was corrected on 2026-12-18).
 
+#### Guide updates lost when Kodi restarts its PVR manager wait for the next guide load
+
+**Opened 2026-12-25, from the fix of `CLOSED_ITEMS.md`'s "Kodi discards the guide updates asked for before its PVR manager
+has started"; LOW; latency; read in Kodi's source, not reproduced.** Kodi empties its queue of guide updates at every
+start of its PVR manager, and restarts it while this addon's instance lives on when another PVR addon is enabled,
+disabled or updated. `NoteKodiCameForChannels()` acts on the first call only, because a later `GetChannels()` is as
+likely an ordinary channel update. Channels asked for just before such a restart stay owed (`m_guideAsksOwed`) and are
+told at the next guide load, up to `epg_refresh_hours` later. It takes a guide load within moments of the restart.
+Option: repeat what is owed whenever Kodi comes for the channels without the addon having triggered it.
+
 ### Design decision needed
 
 #### Recordings carry no channel name, and Kodi keys their resume state on a path that changes
@@ -553,6 +565,27 @@ so the state is gone after Kodi restarts (`TROUBLESHOOTING.md` notes it since 20
 changes every path once, and again on a channel rename. The real fix for both is the play-count and last-position
 capabilities backed by an addon-side store keyed by recording id; decide whether that is worth it before setting the
 channel name.
+
+#### An empty channel list at the first load after a Kodi start still wipes Kodi's channels
+
+**Opened 2026-12-25, from the fix of `CLOSED_ITEMS.md`'s "A successful empty channel list wipes Kodi's channels"; LOW;
+data loss; design decision; glue.** An empty list in place of one with something in it is refused for a minute
+(`ShouldKeepHeldLineup()`), but a new instance holds nothing to compare with and Kodi does not tell it what its database
+has, so an empty answer right after a start is believed and Kodi deletes every channel with its settings. A server that
+really has no channels answers the same. Option: keep in a small state file that the last list had channels, for this
+server and account, and answer an error for the first minute, which leaves Kodi its channels as an unreachable server
+does; the cost is a minute's wait after a user really removed them all while Kodi was off.
+
+#### A channel list that stays empty for over a minute is believed, and may then stay empty for hours
+
+**Opened 2026-12-25, from the review of the same fix; LOW; data loss; design decision; needs a fact first.** Two things.
+A minute (`kEmptyLineupConfirmAfter`) may be too short: what `/api/channels/channels/` and `/api/channels/groups/` answer
+while a real Dispatcharr restores a backup or rebuilds its channels, an empty list or an error, and for how long, was
+never measured. Record that at the next real restore before choosing a longer wait. And once believed, the empty list
+counts as fresh: without realtime updates the next look is the next guide refresh (4 hours by default) or channel refresh
+(12 hours), as it was before the fix, so the channels stay away that long after the server has them back. Option for the
+second: ask every few minutes while the list held is a believed empty one, which costs a server without channels one
+small request each time.
 
 ### Release, CI and manual testing
 
