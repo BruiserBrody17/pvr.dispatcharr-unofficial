@@ -35,10 +35,21 @@ run an event that woke it in between made the second look come after 78 s. Left 
   was not measured (`OPEN_ITEMS.md`, "A channel list that stays empty for over a minute is believed, and may then stay
   empty for hours").
 
-Tests: `tests/test_channel_lineup_change.cpp` and four `fault_probe` entries in the glue harness's `ci.sh` (one empty
-channel list, the same for groups, an outage between two empty group lists, and a channel list that stays empty for a
-minute). The first two fail on the code before the fix; the third failed on this fix's first version, which an
-independent review found not to restart the groups' minute.
+A second independent review, of the merged code, found two faults, fixed the same day. The wake after an empty answer
+and the second look both ran the settings syncs, so a padding edit the server kept refusing used up its three retries in
+about a minute and was dropped with a notification, where they are meant to be about ten minutes apart (the one-minute
+cycles of a guide refetch left pending by an outage did the same); the syncs now have a due time of their own, which a
+guide repeat cannot postpone either (after a system wake they still run at once). And raising `channel_refresh_hours`
+within the minute made the held list count as fresh again: the second look never came and the background thread ran once
+a second until the next guide refresh. A refused empty list is now looked at again whatever its age.
+
+Tests: `tests/test_channel_lineup_change.cpp` and nine `fault_probe` entries in the glue harness's `ci.sh` (one empty
+channel list, the same for groups, an outage between two empty group lists, a channel list that stays empty for a
+minute, and the five below). The first two fail on the code before the fix; the third failed on this fix's first
+version, which an independent review found not to restart the groups' minute. The other five came with the second
+review: the background thread takes the second look at channels (with the refresh interval raised meanwhile, and after
+one of Kodi's threads got the empty answer) and at groups without a call from Kodi, and a refused padding edit is not
+retried on those cycles, nor on the one-minute ones of a pending guide refetch.
 
 **Checked live 2026-12-25** on Kodi 22.0 RC2 (Linux) against the harness's fake Dispatcharr, an M3U refresh event making
 the addon read the list: with `0.14.10` one empty answer left Kodi with 0 of 6 TV channels and only its own group; with

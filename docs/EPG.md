@@ -507,10 +507,11 @@ Four things `PVRDispatcharr` reads from Dispatcharr were tried exactly once, at
 construction: the global DVR padding, the admin check, the two catch-up flags
 (the timezone sync already had its own retry). A Dispatcharr that wasn't
 reachable yet at Kodi startup left each of them at its default for the whole
-session. `RetryDeferredServerSyncs()` now runs at the top of every background-
-thread cycle (`StartChannelEpgRefreshThread()`: a minute apart while channels
-or the guide have never loaded, ten minutes after) and retries whichever hasn't
-answered yet; nothing is called once each has. It is retry-until-first-success,
+session. `RetryDeferredServerSyncs()` now runs on the background thread
+(`StartChannelEpgRefreshThread()`: a minute apart while channels or the guide
+have never loaded, ten minutes after; since 2026-12-25 at a due time of its own,
+not on every cycle, as the thread is also woken for other work) and retries
+whichever hasn't answered yet; nothing is called once each has. It is retry-until-first-success,
 not periodic -- a change made on the server afterwards is still only picked up
 at the next restart, as before. A late catch-up answer of "off" also triggers
 `TriggerChannelUpdate()`, since `GetChannels()` is what sets each channel's

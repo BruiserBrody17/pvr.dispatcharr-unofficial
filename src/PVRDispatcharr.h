@@ -324,7 +324,8 @@ private:
   // stayed at its "manual" default with a 0 offset for the rest of the
   // session, silently scheduling every recurring rule created or edited
   // at the wrong real-world time. StartChannelEpgRefreshThread()'s own
-  // background loop now retries the sync once per cycle for as long as
+  // background loop now retries the sync, ten minutes apart (one while
+  // channels or the guide have never loaded), for as long as
   // this stays false.
   bool m_timezoneSynced = false;
   // Cached at construction from DispatcharrClient::IsCatchupEnabledGlobally()/
@@ -350,7 +351,8 @@ private:
   std::atomic<bool> m_catchupEnabledGlobally{true};
   std::atomic<bool> m_catchupEnabledForCurrentUser{true};
   // Whether each of the startup-time syncs below has answered once; until it
-  // has, RetryDeferredServerSyncs() tries again every background cycle. See
+  // has, RetryDeferredServerSyncs() tries again every ten minutes (one while channels or
+  // the guide have never loaded). See
   // each Sync*() method's own comment. (A later change made on the server is
   // still only picked up at the next restart -- these are retry-until-first-
   // success, not periodic.)
@@ -1260,6 +1262,8 @@ private:
   // Set (under m_channelEpgRefreshMutex) by RequestGuideFetchIfWanted() so the
   // thread's wait ends at once; cleared by the thread when it starts a cycle.
   std::atomic<bool> m_channelEpgRefreshRequested{false};
+  // Set by OnSystemWake(): that thread's next cycle runs the retried settings syncs whatever their due time.
+  std::atomic<bool> m_settingsSyncsWanted{false};
   // Wakes the background thread for a guide fetch when one would be attempted
   // now (dispatcharr::ShouldAttemptGuideFetch()); a no-op otherwise. What a Kodi
   // callback does instead of fetching the guide itself -- see m_epgFetchMutex.

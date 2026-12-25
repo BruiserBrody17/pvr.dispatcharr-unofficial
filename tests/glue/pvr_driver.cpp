@@ -375,6 +375,17 @@ static const char* kSettingsCycle[][2] = {
     {"timeout", "7"},
 };
 
+// A realtime message, URL-encoded for /__ctl?ws_push=: an M3U refresh finished and created two channels.
+static const std::string kM3uChanged =
+    "%7B%22type%22%3A%22update%22%2C%22data%22%3A%7B%22type%22%3A%22m3u_refresh%22%2C%22account%22%3A5%2C%22action%"
+    "22%3A%22parsing%22%2C%22status%22%3A%22success%22%2C%22progress%22%3A100%2C%22channels_created%22%3A2%2C%"
+    "22channels_updated%22%3A0%2C%22channels_deleted%22%3A0%7D%7D";
+
+// The same for a guide source whose programmes have been parsed, which schedules a guide refetch.
+static const std::string kGuideParsed =
+    "%7B%22type%22%3A%22update%22%2C%22data%22%3A%7B%22type%22%3A%22epg_refresh%22%2C%22source%22%3A1%2C%22action%"
+    "22%3A%22parsing_programs%22%2C%22status%22%3A%22success%22%2C%22progress%22%3A100%7D%7D";
+
 int main(int argc, char** argv)
 {
   g_port = atoi(argv[1]);
@@ -1428,17 +1439,13 @@ int main(int argc, char** argv)
         "%7B%22type%22%3A%22update%22%2C%22data%22%3A%7B%22type%22%3A%22m3u_refresh%22%2C%22account%22%3A5%2C%22action%"
         "22%3A%22parsing%22%2C%22status%22%3A%22success%22%2C%22progress%22%3A100%2C%22channels_created%22%3A0%2C%"
         "22channels_updated%22%3A0%2C%22channels_deleted%22%3A0%7D%7D";
-    const std::string kChanged =
-        "%7B%22type%22%3A%22update%22%2C%22data%22%3A%7B%22type%22%3A%22m3u_refresh%22%2C%22account%22%3A5%2C%22action%"
-        "22%3A%22parsing%22%2C%22status%22%3A%22success%22%2C%22progress%22%3A100%2C%22channels_created%22%3A2%2C%"
-        "22channels_updated%22%3A0%2C%22channels_deleted%22%3A0%7D%7D";
     const long before = stat(kChannels);
     ctl("ws_push=" + kUnchanged);
     sleep_ms(4000);
     INFO("channel fetches: %ld before, %ld after an M3U refresh that changed nothing", before, stat(kChannels));
     if (stat(kChannels) != before)
       FAIL("an M3U refresh that changed no channel made the addon fetch the channel list");
-    ctl("ws_push=" + kChanged);
+    ctl("ws_push=" + kM3uChanged);
     long after = before;
     for (int i = 0; i < 100 && after == before; i++)
     {
@@ -1999,7 +2006,9 @@ int main(int argc, char** argv)
     //            rec      rename, then delete, a recording     pad  a padding change pushed to the server
     //            clear    the fault lifted, a wake, 2.5 s (what comes back by itself)
     //            lift     the fault lifted and nothing else
-    //            set:<knob>=<v>  another knob set on the fake
+    //            set:<knob>=<v>  another knob set on the fake     setting:<id>=<v>  a changed Kodi setting, delivered
+    //            m3u      a realtime M3U refresh event that changed channels (run with RT=1), 1.5 s
+    //            guide    the same for a guide source that finished parsing
     //   fault  set on the fake after the baseline; a fault from the start is run.sh's CTL instead.
     const std::string ops = argc > 4 ? argv[4] : "lists";
     const std::string fault = argc > 5 ? argv[5] : "";
@@ -2322,6 +2331,16 @@ int main(int argc, char** argv)
         last = lists("relist");
       else if (op.rfind("set:", 0) == 0)
         ctl(op.substr(4));
+      else if (op == "m3u" || op == "guide")
+      {
+        ctl("ws_push=" + (op == "m3u" ? kM3uChanged : kGuideParsed));
+        sleep_ms(1500);
+      }
+      else if (op.rfind("setting:", 0) == 0)
+      {
+        const size_t eq = op.find('=');
+        pvr->OnAddonSettingChanged(op.substr(8, eq - 8), kodi::addon::CSettingValue(op.substr(eq + 1)));
+      }
     }
     {
       std::lock_guard<std::mutex> lock(g_notifyMu);

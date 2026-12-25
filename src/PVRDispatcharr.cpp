@@ -2105,7 +2105,8 @@ void PVRDispatcharr::StartChannelEpgRefreshThread()
               "channel and guide refresh", m_stopChannelEpgRefreshThread,
               [this]()
               {
-                bool wokenForRepeatOnly = false;
+                // Zero: at once.
+                std::chrono::steady_clock::time_point settingsSyncsDueAt{};
                 while (true)
                 {
                   // Retried here once per cycle for as long as it hasn't
@@ -2128,9 +2129,12 @@ void PVRDispatcharr::StartChannelEpgRefreshThread()
                   // them with the new one before an edit could read a stale
                   // cached time back and silently shift the rule.
                   //
-                  // Not on a cycle that is only there for RepeatDiscardedGuideAsks(): those come seconds apart, and a
-                  // sync that keeps failing would use up its tries in one go.
-                  if (!wokenForRepeatOnly)
+                  // At their own due time, not on every cycle: the thread is also woken for the guide or a second look
+                  // at an empty list, seconds or a minute apart, and a padding edit that keeps failing would use up its
+                  // tries (kMaxPaddingPushRetries) in one go. A system wake makes them due at once.
+                  const bool settingsSyncsRan =
+                      m_settingsSyncsWanted.exchange(false) || std::chrono::steady_clock::now() >= settingsSyncsDueAt;
+                  if (settingsSyncsRan)
                   {
                     if (!m_timezoneSynced)
                     {
@@ -2172,12 +2176,13 @@ void PVRDispatcharr::StartChannelEpgRefreshThread()
                   std::chrono::steady_clock::duration wait = std::chrono::minutes(kChannelEpgRefreshCheckMinutes);
                   {
                     std::lock_guard<std::mutex> dataLock(m_dataMutex);
+                    const bool neverLoaded =
+                        dispatcharr::ShouldUseShortChannelEpgRefreshWait(m_channelsLoadedAt, m_epgLoadedAt);
                     // A guide fetch scheduled by a channel renumbering is due in minutes, not hours. So is the next
                     // channel load while the list is refused (ChannelAccess.h): Kodi is told "access denied" until one
                     // succeeds, and once channels had ever loaded the long wait kept that up to ten minutes after the
                     // account got its access back.
-                    if (dispatcharr::ShouldUseShortChannelEpgRefreshWait(m_channelsLoadedAt, m_epgLoadedAt) ||
-                        dispatcharr::IsGuideRefetchPending(m_epgRefetchDueAt) || m_channelListRefused)
+                    if (neverLoaded || dispatcharr::IsGuideRefetchPending(m_epgRefetchDueAt) || m_channelListRefused)
                       wait = std::chrono::minutes(kChannelEpgFailureRetryMinutes);
                     // Until a due time, not for a fixed while: a thread woken for something else in between would
                     // start the wait over. Never under a second, so one that is overdue (its request failed) cannot
@@ -2188,26 +2193,28 @@ void PVRDispatcharr::StartChannelEpgRefreshThread()
                       const std::chrono::steady_clock::duration left = dueAt - now;
                       wait = std::clamp<std::chrono::steady_clock::duration>(left, std::chrono::seconds(1), wait);
                     };
+                    // Not `wait`: a guide refetch stays pending, with its one-minute cycles, for a whole outage.
+                    if (settingsSyncsRan)
+                      settingsSyncsDueAt = now + std::chrono::minutes(neverLoaded ? kChannelEpgFailureRetryMinutes
+                                                                                  : kChannelEpgRefreshCheckMinutes);
+                    waitUntil(settingsSyncsDueAt);
                     // The second look at an empty channel or group list, once its retry gate opens.
                     if (m_channelsFirstEmptyAt != std::chrono::steady_clock::time_point{})
                       waitUntil(m_channelsLastFailedAt + std::chrono::minutes(kChannelEpgFailureRetryMinutes));
                     if (m_groupsFirstEmptyAt != std::chrono::steady_clock::time_point{})
                       waitUntil(m_groupsLastFailedAt + std::chrono::minutes(kChannelEpgFailureRetryMinutes));
-                    const auto ordinaryWait = wait;
                     if (!m_guideAsksDiscarded.empty())
                       waitUntil(dispatcharr::GuideRepeatDueAt(m_kodiCameForChannelsAt, m_kodiFinishedLoadingAt,
                                                               m_lastWholeGuideAskAt));
-                    wokenForRepeatOnly = wait < ordinaryWait;
                   }
                   std::unique_lock<std::mutex> lock(m_channelEpgRefreshMutex);
                   // Also woken by RequestGuideFetchIfWanted(): a Kodi callback that found the
                   // guide stale, which this thread fetches on its behalf.
-                  const bool requested = m_channelEpgRefreshCv.wait_for(
+                  m_channelEpgRefreshCv.wait_for(
                       lock, wait,
                       [this]() { return m_stopChannelEpgRefreshThread.load() || m_channelEpgRefreshRequested.load(); });
                   if (m_stopChannelEpgRefreshThread)
                     break;
-                  wokenForRepeatOnly = wokenForRepeatOnly && !requested;
                   // Cleared before the next cycle's work, so a request made during that work
                   // still earns one more pass (a cheap one when nothing is left to do).
                   m_channelEpgRefreshRequested = false;
@@ -2776,7 +2783,9 @@ try
   // channel_refresh_hours/epg_refresh_hours of awake time, and the guide's
   // dummy window is only ~3 days, so a long sleep could leave it entirely in
   // the past. The token has the same blind spot over a much shorter window,
-  // and a WebSocket reconnect after wake has no reactive 401 to fix it.
+  // and a WebSocket reconnect after wake has no reactive 401 to fix it. The
+  // retried settings syncs' due time runs on the same clock.
+  m_settingsSyncsWanted = true;
   {
     std::lock_guard<std::mutex> lock(m_dataMutex);
     const auto now = std::chrono::steady_clock::now();
@@ -2828,9 +2837,13 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
     // call GetChannels() completely unthrottled, since the function body
     // below always calls it first regardless of which trigger fired.
     std::lock_guard<std::mutex> lock(m_dataMutex);
+    // A refused empty list is looked at again whatever its age: raising channel_refresh_hours meanwhile makes the held
+    // one count as fresh again, and the look would never come.
+    const bool secondLookDue = m_channelsFirstEmptyAt != std::chrono::steady_clock::time_point{};
     if (!dispatcharr::ShouldFetchChannels(m_channelsLoadedAt, m_channelsLastFailedAt, m_groupsLastFailedAt, now,
                                           std::chrono::hours(m_channelRefreshHours),
-                                          std::chrono::minutes(kChannelEpgFailureRetryMinutes), forceStale))
+                                          std::chrono::minutes(kChannelEpgFailureRetryMinutes),
+                                          forceStale || secondLookDue))
       return false;
   }
 
@@ -2849,9 +2862,11 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
     channelsGenerationAtStart = m_channelsGeneration;
     if (m_channelsLoadedAt > now)
       return true;
+    const bool secondLookDue = m_channelsFirstEmptyAt != std::chrono::steady_clock::time_point{};
     if (!dispatcharr::ShouldFetchChannels(m_channelsLoadedAt, m_channelsLastFailedAt, m_groupsLastFailedAt, now,
                                           std::chrono::hours(m_channelRefreshHours),
-                                          std::chrono::minutes(kChannelEpgFailureRetryMinutes), forceStale))
+                                          std::chrono::minutes(kChannelEpgFailureRetryMinutes),
+                                          forceStale || secondLookDue))
       return false;
   }
 
