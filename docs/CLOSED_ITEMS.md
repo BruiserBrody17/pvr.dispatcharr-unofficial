@@ -26,12 +26,14 @@ of Kodi's own threads may have got the answer, and waits for the due time rather
 run an event that woke it in between made the second look come after 78 s. Left as they are:
 
 - **The first load after a Kodi start.** The addon holds nothing yet to compare with, and Kodi does not tell it what is
-  in its database, so an empty list right then is still believed.
+  in its database, so an empty list right then is still believed
+  (`OPEN_ITEMS.md`, "An empty channel list at the first load after a Kodi start still wipes Kodi's channels").
 - **Recordings.** An empty list is what deleting the last recording gives, and a wrong one is corrected at the next
   refresh, within about five minutes.
 - **A list that stays empty for longer than a minute.** It is believed, and without realtime updates the next look is
   the next guide or channel refresh, hours later, as before. How long a real restore answers `[]`, rather than an error,
-  was not measured.
+  was not measured (`OPEN_ITEMS.md`, "A channel list that stays empty for over a minute is believed, and may then stay
+  empty for hours").
 
 Tests: `tests/test_channel_lineup_change.cpp` and four `fault_probe` entries in the glue harness's `ci.sh` (one empty
 channel list, the same for groups, an outage between two empty group lists, and a channel list that stays empty for a
@@ -65,7 +67,8 @@ longer than that inside the pass imports the rest twice. That Kodi has finished 
 call, made by the thread it starts right before the guide's. That call alone would be too late a sign for what was
 discarded: a guide that loads while Kodi reads timers and recordings is asked for safely, and would have been repeated.
 Not covered: Kodi restarting its PVR manager later while this addon's instance lives on (another PVR addon enabled or
-disabled), which looks the same as an ordinary channel update; those channels stay owed and are told at the next load.
+disabled), which looks the same as an ordinary channel update; those channels stay owed and are told at the next load (`OPEN_ITEMS.md`,
+"Guide updates lost when Kodi restarts its PVR manager wait for the next guide load").
 Tests: `tests/test_guide_load.cpp` and the glue harness's `guide_before_manager`.
 
 **Checked live 2026-12-25** on Kodi 22.0 RC2 (Linux) against the harness's fake Dispatcharr, a programme on every channel
