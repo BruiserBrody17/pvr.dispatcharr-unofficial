@@ -101,7 +101,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`7ab4e01`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`a43ad02`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -393,6 +393,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `00ad4a9` | `a0b5b55` (`git cherry-pick -x`, without `[skip ci]`; `/__stats` in `fake_dispatcharr.py` by hand, `Omega`'s has no proxy counter; fast-forwarded) | The glue harness's fake server takes its own port, so two scenarios cannot share one. Tests only. |
 | `8592bd3` | `5ae3a2e` (`git cherry-pick -x`, without `[skip ci]`; `CHANGELOG.md` and `OPEN_ITEMS.md`'s counts by hand; fast-forwarded) | `timeshift_buffer` 0.8.25, five open items: a leaked buffer token, a storage path changed before a disable, the 429 message, the manifest failure log and a playlist gone before its read. The plugin and its tests are the same on both. |
 | `7ab4e01` | `bb5d925` (`git cherry-pick -x`, without `[skip ci]`; by hand: the background loop's settings syncs, which `Omega` runs there itself, `OPEN_ITEMS.md`'s counts and the doc-reference baseline; fast-forwarded) | One empty channel or group list no longer replaces a full one, and the guide updates Kodi discards at its start are asked for again. Checked live on Kodi 21 as well. |
+| `a43ad02` | `2ca83a9` (by hand, the same text; the counts differ) | Three open items on what `7ab4e01` leaves open, docs only |
 
 ## Dependencies that differ by Kodi release
 
