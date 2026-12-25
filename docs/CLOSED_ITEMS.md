@@ -40,8 +40,8 @@ independent review found not to restart the groups' minute.
 
 **Checked live 2026-12-25** on Kodi 22.0 RC2 (Linux) against the harness's fake Dispatcharr, an M3U refresh event making
 the addon read the list: with `0.14.10` one empty answer left Kodi with 0 of 6 TV channels and only its own group; with
-the fix it kept all of them, asked again 60 s later and removed them only then, the answer still being empty. Not run on
-Kodi 21, nor against a real server being restored.
+the fix it kept all of them, asked again 60 s later and removed them only then, the answer still being empty. The port
+gave the same on Kodi 21, against `0.13.10`. Not run against a real server being restored.
 
 #### Kodi discards the guide updates asked for before its PVR manager has started
 
@@ -71,8 +71,8 @@ Tests: `tests/test_guide_load.cpp` and the glue harness's `guide_before_manager`
 **Checked live 2026-12-25** on Kodi 22.0 RC2 (Linux) against the harness's fake Dispatcharr, a programme on every channel
 edited between two starts of Kodi with its guide database filled: the guide loaded about 0.1 s before the PVR manager
 had started. With `0.14.10` no channel had the edited programme 100 s later; with the fix all channels were asked for
-again 15 s after the start (Kodi's first `*Amount()` call came about 5 s in) and showed it 2 s after that. Not run on
-Kodi 21 or on a slow device.
+again 15 s after the start (Kodi's first `*Amount()` call came about 5 s in) and showed it 2 s after that. The port gave
+the same on Kodi 21, against `0.13.10`. Not run on a slow device.
 
 #### A manifest that cannot be built logs a full traceback on every poll
 
