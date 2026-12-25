@@ -464,7 +464,7 @@ isn't lost until the next real change. Also see
 already caused one real regression, 2026-09-09).
 
 2026-12-25: `ShouldKeepHeldLineup()`: an empty list in place of a full one is refused at first and for a minute after,
-then believed; with nothing held it is believed at once. The wiring is four `fault_probe` entries in `tests/glue/ci.sh`
+then believed; with nothing held it is believed at once. The wiring is nine `fault_probe` entries in `tests/glue/ci.sh`
 (`docs/CLOSED_ITEMS.md`, "A successful empty channel list wipes Kodi's channels").
 
 ### `ChannelNumber`
