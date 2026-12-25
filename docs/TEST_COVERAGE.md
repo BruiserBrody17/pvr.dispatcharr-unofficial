@@ -4638,6 +4638,16 @@ Ubuntu's (`LD_DEBUG=bindings`: its curl calls bind to Ubuntu's libcurl).
 `test_scrub_zip_paths.py`:
 - `check_prefix()` refuses a five-character prefix (`/home`) and takes a six-character one.
 
+2026-12-25: `test_glue_run_script.py` (new): a glue scenario only ever talks to its own fake. `run.sh` picked a free
+port, let it go and handed it to the fake; another scenario's fake could take it in between and answer `run.sh`'s
+readiness check while this one's was still starting, so the retry never ran. The scenario then shared the other one's
+fake, and lost it when that scenario ended: one of 174 failed so in CI ("PVR: padding saved during construction, slow
+server"), with the fake's `Address already in use` in its output, and passed on a re-run. The fake now takes port 0
+itself and names the port it holds in a file; `pvr_driver.cpp`'s second fake and the `tls_urls` scenario's HTTPS
+listener, which picked ports the same way, do the same. The tests: the real `run.sh` with a decoy server on the port it
+would have picked (on the old script the scenario runs against the decoy and passes), eight fakes started together each
+with a port and state of its own, and the HTTPS listener's port as `/__stats` reports it.
+
 ### `kodi_smoke_test.py`
 
 `tools/kodi_smoke_test.py` (added 2026-09-29, fixing several real,

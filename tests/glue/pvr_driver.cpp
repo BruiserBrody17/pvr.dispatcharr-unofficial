@@ -21,12 +21,9 @@
 #include <string>
 #include <thread>
 #include <vector>
-#include <arpa/inet.h>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
-#include <netinet/in.h>
-#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -69,29 +66,16 @@ static int PaddingPatches(int port = 0)
 }
 
 // A second fake Dispatcharr, for the scenarios that move the addon to another server: started from this binary's own
-// tree, on a port the OS has just confirmed is free. Holds pre 1 and post 2, like the first.
+// tree, on a port it takes from the OS and names in a file (as run.sh starts the first; its comment says why the port
+// is not picked here). Holds pre 1 and post 2, like the first.
 struct SecondFake
 {
   int port = 0;
   pid_t pid = -1;
 };
-// A port the OS has just confirmed is free.
-static int FreePort()
-{
-  int sock = socket(AF_INET, SOCK_STREAM, 0);
-  sockaddr_in sa{};
-  sa.sin_family = AF_INET;
-  sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  socklen_t len = sizeof(sa);
-  bind(sock, (sockaddr*)&sa, sizeof(sa));
-  getsockname(sock, (sockaddr*)&sa, &len);
-  close(sock);
-  return ntohs(sa.sin_port);
-}
 static SecondFake StartSecondFake(const char* argv0)
 {
   SecondFake fake;
-  fake.port = FreePort();
   char exe[4096] = {};
   if (!realpath(argv0, exe))
   {
@@ -100,14 +84,30 @@ static SecondFake StartSecondFake(const char* argv0)
   }
   const std::string script =
       std::string(exe).substr(0, std::string(exe).rfind("/build-glue/")) + "/tests/glue/fake_dispatcharr.py";
+  const std::string portFile = g_userPath + "/second_fake_port";
   fake.pid = fork();
   if (fake.pid == 0)
   {
-    execlp("python3", "python3", script.c_str(), std::to_string(fake.port).c_str(), (char*)nullptr);
+    execlp("python3", "python3", script.c_str(), "0", portFile.c_str(), (char*)nullptr);
     _exit(127);
   }
-  for (int i = 0; i < 50 && ServerPre(fake.port) < 0; ++i)
-    sleep_ms(100);
+  for (int i = 0; i < 100 && fake.port == 0; ++i)
+  {
+    if (FILE* f = fopen(portFile.c_str(), "r"))
+    {
+      if (fscanf(f, "%d", &fake.port) != 1)
+        fake.port = 0;
+      fclose(f);
+    }
+    else
+      sleep_ms(100);
+  }
+  remove(portFile.c_str());
+  if (fake.port == 0)
+  {
+    FAIL("the second server never named its port");
+    return fake;
+  }
   INFO("second server on port %d, padding pre=%d", fake.port, ServerPre(fake.port));
   return fake;
 }
@@ -440,8 +440,8 @@ int main(int argc, char** argv)
   // tls_urls: the addon talks to the fake over HTTPS with a self-signed certificate, verification off.
   if (what == "tls_urls")
   {
-    const std::string port = std::to_string(FreePort());
-    ctl("tls_port=" + port);
+    ctl("tls_port=0");
+    const std::string port = std::to_string(StatCount("tls_port"));
     set("port", port);
     set("use_https", "true");
     set("verify_ssl", "false");
