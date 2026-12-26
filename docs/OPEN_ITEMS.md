@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**81 open, 569 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**82 open, 569 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -53,6 +53,7 @@ confirmed. The open ones came from:
 - One from the 2026-12-24 review of the shorter guide refetch: channels mapped while a guide source refreshes.
 - Three from the 2026-12-25 fixes of the empty channel list and the guide updates Kodi discards at its start: an empty
   list right after a Kodi start, one that stays empty for over a minute, and a later restart of Kodi's PVR manager.
+- One from the `0.14.11` release: the gate and the macOS library's signature.
 
 Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
 in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
@@ -63,7 +64,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Open: Fix known, not yet done | 21 |
 | Open: Architectural / concurrency | 4 |
 | Open: Design decision needed | 3 |
-| Open: Release, CI and manual testing | 8 |
+| Open: Release, CI and manual testing | 9 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 19 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
@@ -655,6 +656,17 @@ were fixed the same day). The drivers are kept by the maintainer outside the rep
 in a parser that the example-based tests miss: the C++ driver at about 2,000 inputs per target with a fixed seed, the
 WebSocket client against fuzzed handshakes, about 3,000 file-server requests, and the plugins' pure helpers. The
 state-shape plugin targets belong in it only once their readers' widened exception handling has landed.
+
+#### The release gate can mistake a checksum in the macOS library's signature for a file path
+
+**Opened 2026-12-26, from the `0.14.11` release; LOW; release tooling; confirmed.** `tools/check_release_zip.py` looks for
+paths in every byte of a library, and a macOS one ends in a code signature that is mostly SHA-256 checksums, one for each
+4096 bytes of code. In `0.14.11`'s, bytes of one checksum read as `g:\zW`, which the "Windows drive path" pattern took for
+a path (shown to be that checksum: it matches the page it covers). The build is reproducible, so building again gave the
+same bytes. That release's library was signed again with 16384-byte pages (`codesign -f -s - -i <its identifier>
+--pagesize 16384`; the code is byte for byte the same), and the unchanged gate passed. Any release's macOS zip can meet
+this by chance. Fix: have the gate read the Mach-O signature and leave out only checksums that match the page they cover,
+with a test that a path anywhere else in the signature or the code still fails.
 
 ### Upstream (Dispatcharr) or documentation accuracy
 

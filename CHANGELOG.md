@@ -17,6 +17,9 @@ For Kodi 22 only, and still built against Kodi 22.0 RC1, so it is a pre-release 
 `0.8.25` (below), which needs redeploying to Dispatcharr followed by a Dispatcharr restart, and an unchanged
 `recording_edl` `0.2.6`. It carries the same eight downloads as `0.14.10`.
 
+The macOS library was signed again after it was built, because the release check mistook a checksum in its first
+signature for a file path. Its code is unchanged.
+
 ### Fixed
 
 - If Dispatcharr briefly answers with an empty channel or group list, for example while it is being restored, Kodi no
