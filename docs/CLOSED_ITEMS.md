@@ -86,12 +86,13 @@ position saved by quitting Kodi during playback and one saved with the server do
 was gone after the update, as described. The `Omega` port did the same on Kodi 21 (Linux), against `0.13.11`. Not checked
 with a real Dispatcharr.
 
-**Checked live on Windows 2026-12-26**, the same way: Kodi 22.0 RC2 with the final `play-state-file-gaps` build, and Kodi
-21.3 with the first `Omega` port, before the file fixes. On both, marks and positions outlived renames, restarts and quitting
-during playback, and eight marks in a row left no stray file. With the file fixes, on Kodi 22: the file or a leftover `.tmp`
-held at the start kept what it had and took what was set meanwhile once it was let go; a watched recording played right
-after that stayed watched, with its new position; and a position saved by quitting while another program held the file was
-there at the next start, from the `.tmp` where the file could be neither replaced nor written.
+**Checked live on Windows 2026-12-26**, the same way, with the final code after the file fixes: Kodi 22.0 RC2, and Kodi 21.3
+with the `Omega` port. On both, marks and positions outlived renames, restarts and quitting during playback, and eight
+marks in a row left no stray file. The file or a leftover `.tmp` held at the start kept what it had and took what was set
+meanwhile once it was let go; a watched recording played right after that stayed watched, with its new position; and a
+position saved by quitting while another program held the file was there at the next start, from the `.tmp` where the file
+could be neither replaced nor written. On Kodi 21 on Linux the final port passed the renames and restarts too, and kept a
+file and a `.tmp` that could not be read at the start.
 
 #### An empty channel list at the first load after a Kodi start still wipes Kodi's channels
 
