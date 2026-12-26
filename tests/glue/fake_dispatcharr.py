@@ -691,11 +691,11 @@ def pvr_route(h, method, p, q, body):
             {
                 "id": 908,
                 "channel": 1,
-                "start_time": "2026-10-03T10:00:00Z",
+                "start_time": CTL["rec908_start"] or "2026-10-03T10:00:00Z",
                 "end_time": "2026-10-03T11:00:00Z",
                 "custom_properties": {
                     "status": "completed",
-                    "program": {"title": "Enriched show", "season": 4, "episode": 44},
+                    "program": {"title": CTL["rec908_title"] or "Enriched show", "season": 4, "episode": 44},
                     "poster_url": "https://images.example.test/p/908.jpg",
                     "poster_logo_id": 31,
                     "season": 4,

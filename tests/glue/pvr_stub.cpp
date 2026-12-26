@@ -15,6 +15,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -192,8 +193,14 @@ static bool fs_rename(void*, const char* a, const char* b)
 {
   return rename(a, b) == 0;
 }
+// A file another program holds: opening a path that ends with this for reading fails, though it exists.
+std::atomic<const char*> g_refuseOpenOf{nullptr};
 static void* fs_open(void*, const char* f, unsigned int)
 {
+  const char* refused = g_refuseOpenOf.load();
+  if (refused && std::string_view(f).size() >= strlen(refused) &&
+      std::string_view(f).substr(std::string_view(f).size() - strlen(refused)) == refused)
+    return nullptr;
   return fopen(f, "rb");
 }
 static void* fs_openw(void*, const char* f, bool)

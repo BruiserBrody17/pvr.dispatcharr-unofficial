@@ -25,6 +25,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -2633,6 +2634,145 @@ int main(int argc, char** argv)
     if (g_logWatchCount != 2)
       FAIL("expected one warning per kind left out, got %d", g_logWatchCount.load());
     g_logWatch = nullptr;
+  }
+  else if (what == "play_state")
+  {
+    // Watched marks and resume points kept by the addon, asked for the way Kodi does: they outlive a restart and a
+    // rename, are not handed to another recording that got the id, and need no server.
+    const auto listed = [&](const char* id, PVR_RECORDING& out)
+    {
+      for (int i = 0; i < 100; i++)
+      {
+        auto got = std::make_unique<Collected>();
+        int channels = 0;
+        A()->GetChannelsAmount(I(), &channels);
+        A()->GetRecordings(I(), (PVR_HANDLE)got.get(), false);
+        for (const PVR_RECORDING& r : got->recordings)
+          if (channels > 0 && abi::str(r.strRecordingId) == id)
+          {
+            out = r;
+            static std::vector<std::unique_ptr<Collected>> keep; // owns the strings
+            keep.push_back(std::move(got));
+            return true;
+          }
+        sleep_ms(100);
+      }
+      FAIL("recording %s was not listed", id);
+      return false;
+    };
+    const auto restart = [&]
+    {
+      delete pvr;
+      inst = MakePvrInstanceStruct();
+      kodi::addon::IInstanceInfo info(inst);
+      pvr = new PVRDispatcharr(info);
+      pvr->OnRegistered(false);
+    };
+    const auto position = [&](const PVR_RECORDING& r)
+    {
+      int pos = -1;
+      if (A()->GetRecordingLastPlayedPosition(I(), &r, &pos) != PVR_ERROR_NO_ERROR)
+        FAIL("asking for a position failed");
+      return pos;
+    };
+    const auto expect = [&](const char* when, const PVR_RECORDING& r, int count, int pos)
+    {
+      INFO("%s: '%s' on '%s', watched %d, at %d s", when, abi::str(r.strTitle).c_str(),
+           abi::str(r.strChannelName).c_str(), r.iPlayCount, r.iLastPlayedPosition);
+      if (r.iPlayCount != count || r.iLastPlayedPosition != pos || position(r) != pos)
+        FAIL("%s: watched %d, listed at %d s, asked %d s; expected %d and %d s", when, r.iPlayCount,
+             r.iLastPlayedPosition, position(r), count, pos);
+    };
+    const auto put = [&](const PVR_RECORDING& r, int count, int pos)
+    {
+      if (count >= 0 && A()->SetRecordingPlayCount(I(), &r, count) != PVR_ERROR_NO_ERROR)
+        FAIL("setting a play count failed");
+      if (A()->SetRecordingLastPlayedPosition(I(), &r, pos) != PVR_ERROR_NO_ERROR)
+        FAIL("setting a position failed");
+    };
+    PVR_RECORDING r{};
+    PVR_RECORDING other{};
+    if (listed("908", r) && listed("909", other))
+    {
+      expect("untouched", r, 0, 0);
+      auto lists = std::make_unique<Collected>();
+      A()->GetChannels(I(), (PVR_HANDLE)lists.get(), false);
+      for (const PVR_CHANNEL& ch : lists->channels)
+        if ((int)ch.iUniqueId == r.iChannelUid && abi::str(ch.strChannelName) != abi::str(r.strChannelName))
+          FAIL("the recording names the channel '%s', its channel is '%s'", abi::str(r.strChannelName).c_str(),
+               abi::str(ch.strChannelName).c_str());
+      if (abi::str(r.strChannelName).empty())
+        FAIL("the recording has no channel name");
+      ctl("api_down=1");
+      const long t0 = ms();
+      put(r, -1, 1234);
+      put(other, 1, 0);
+      if (ms() - t0 > 500 || position(r) != 1234)
+        FAIL("with the server down the position read back as %d s after %ld ms", position(r), ms() - t0);
+      ctl("api_down=0&rec908_title=Renamed%20show");
+      restart();
+      if (listed("908", r))
+      {
+        if (abi::str(r.strTitle) != "Renamed show")
+          FAIL("the recording was not renamed, so the scenario did not run");
+        expect("renamed, after a restart", r, 0, 1234);
+      }
+      if (listed("909", other))
+        expect("watched, after a restart", other, 1, 0);
+      put(r, 1, -1); // what Kodi sends at the end of a recording
+      restart();
+      if (listed("908", r))
+        expect("played to the end, after a restart", r, 1, 0);
+      ctl("rec908_start=2026-10-05T10:00:00Z");
+      restart();
+      if (listed("908", r))
+        expect("another recording under the id", r, 0, 0);
+    }
+    // Deleting a recording forgets its state.
+    ctl("seed_huge_ids=1");
+    if (http("/__db").find("902") == std::string::npos)
+      FAIL("recording 902 was not made");
+    PVR_RECORDING gone{};
+    abi::setf(gone.strRecordingId, "%d", 902);
+    gone.recordingTime = 1767225600;
+    put(gone, 1, 60);
+    if (A()->DeleteRecording(I(), &gone) != PVR_ERROR_NO_ERROR || position(gone) != 0)
+      FAIL("a deleted recording is still remembered at %d s", position(gone));
+    // A file nothing can read is set aside, not overwritten.
+    const std::string file = g_userPath + "/recording_play_state.json";
+    std::ofstream(file) << "{\"version\":1,\"recordings\":[{\"id\":909,";
+    restart();
+    if (listed("909", other))
+      expect("after an unreadable file", other, 0, 0);
+    if (!std::filesystem::exists(file + ".unreadable") || std::filesystem::exists(file))
+      FAIL("the unreadable file was not set aside");
+    put(other, 2, 5);
+    restart();
+    if (listed("909", other))
+      expect("a new file after it", other, 2, 5);
+    // A file that is there but held by another program at the start: not taken for none, not written over, and read
+    // once it opens, under what was set meanwhile.
+    g_refuseOpenOf = "recording_play_state.json";
+    restart();
+    PVR_RECORDING third{};
+    if (listed("909", other) && listed("908", third))
+    {
+      expect("while the file cannot be opened", other, 0, 0);
+      put(third, 1, 0);
+    }
+    g_refuseOpenOf = nullptr;
+    if (listed("909", other) && listed("908", third))
+    {
+      expect("once it can be", other, 2, 5);
+      expect("set meanwhile", third, 1, 0);
+    }
+    // What a Kodi killed between a save's delete and rename leaves on Windows.
+    std::filesystem::rename(file, file + ".tmp");
+    restart();
+    if (listed("909", other))
+      expect("from a save cut short", other, 2, 5);
+    if (!std::filesystem::exists(file))
+      FAIL("the state read from a save cut short was not written back");
   }
   else if (what == "edl_slow")
   {

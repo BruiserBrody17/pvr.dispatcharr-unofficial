@@ -6,6 +6,63 @@
 
 ### Fixed
 
+#### Recordings carry no channel name, and Kodi keys their resume state on a path that changes
+
+**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); LOW; display and data loss; untested
+side.** The recordings loop never calls `SetChannelName()`, and Kodi does not derive a recording's channel from its
+channel uid, so its channel label falls back to the provider name and JSON-RPC's `channel` is empty (`PVRGUIInfo.cpp`,
+`PVRRecording.cpp`). Separately, with `SetSupportsRecordingPlayCount(false)` Kodi keeps a recording's resume point and
+play count in its video database under a `pvr://` path built from the directory, title, season and episode, year,
+episode name, channel name, start time and id (`PVRRecordingsPath.cpp`), read once when it first sees the recording. A
+rename, Dispatcharr's later enrichment of the title or episode, or the placeholder title's replacement changes the path,
+so the state is gone after Kodi restarts (`TROUBLESHOOTING.md` notes it since 2026-12-18). Setting the channel name
+changes every path once, and again on a channel rename. The real fix for both is the play-count and last-position
+capabilities backed by an addon-side store keyed by recording id; decide whether that is worth it before setting the
+channel name.
+
+**Fixed 2026-12-26 (branch `recording-play-state`): the addon keeps both, and names the channel.** The play-count and
+last-position capabilities are on, backed by `recording_play_state.json` in the addon's user directory
+(`RecordingPlayState.h`), keyed by recording id and start time, so an id that belongs to another recording now (a
+database reset, another server) inherits nothing. It is written at every change and needs no server. An entry goes when
+the recording is deleted from Kodi, never because a list lacks the recording: Dispatcharr answers with an empty list
+while it is being restored, and unlike a guide link this cannot be found again; a cap of 5000 bounds the file. One that
+cannot be parsed is set aside instead of being overwritten, and one that cannot be opened is tried again before anything
+is written. `GetRecordings()` now sets the channel name.
+
+*What it costs, from Kodi's source.* With the capabilities on, Kodi lists recordings with the addon's values, not its own,
+and never hands over what it has for a recording that is not being played, so existing resume points and watched marks
+are gone once. The channel name also changes the path of what Kodi keeps for a recording and offers no addon call for:
+the time it was last played and the player's settings for it (audio track, subtitles, zoom). Those are lost once now,
+and again when the channel or the recording is renamed, as a rename of the recording did before. A favourite or playlist
+entry pointing at a recording holds the path too (`GetByPath` in `PVRRecordings.cpp` compares it exactly) and stops working
+at the same moments. An edit made in Dispatcharr before 0.35.1 to a recording that is still running moves its start time,
+which loses its state here as it did in Kodi's store.
+
+*Kodi's own store is not quite out of it.* Starting a recording loads what that store has for the path into the recording
+(`GetFileInfo` in its `VideoDatabase.cpp`), through the setters that call the addon: the higher of the two play counts, and a
+stored resume point where the addon has none. Both stores are written at the same moments, so this changes nothing, with
+two exceptions. A play count lowered in the recording's edit dialog, a field these capabilities bring, reaches only the
+addon, so the next start raises it again ("Mark as unwatched" clears both). And devices on one shared Kodi video database,
+which had all of this in common before, now each list their own values and take the shared ones only when they start a
+recording.
+
+*Why not on the server* (read in Dispatcharr 0.35.1). A finished recording refuses every `PATCH` ("End time must be in the
+future.", `RecordingSerializer.validate()`), and a `PATCH` of a running one replaces its `custom_properties`, status included. The
+account's own `custom_properties` merge and hold 100 KB, so a copy there could carry the state between devices later; it
+would need rules for two devices disagreeing, and everybody on one account would share it.
+
+Tests: `tests/test_recording_play_state.cpp`, and the glue scenario `play_state` (a restart, a rename, a reused id, the
+server down, a delete, and a file that is damaged, cannot be opened, or was left behind by a save cut short). An
+independent review of the branch found the last two, a list that could show a mark as it was before a wait for the guide,
+and Kodi's use of its own store above.
+
+**Checked live 2026-12-26** on Kodi 22.0 RC2 (Linux) against the harness's fake Dispatcharr serving a real 10-minute video.
+With `0.14.11` a recording stopped at 303 s, renamed and seen again after a Kodi restart had no resume point, and one
+played to its end and renamed was unwatched again. With the fix both were kept, Kodi resumed at the saved second, a
+position saved by quitting Kodi during playback and one saved with the server down were there after a restart, and
+"mark as watched" and "unwatched" held. The channel name was shown where it had been empty. What `0.14.11` had stored
+was gone after the update, as described. Not checked on Windows, on Kodi 21, or with a real Dispatcharr.
+
 #### An empty channel list at the first load after a Kodi start still wipes Kodi's channels
 
 **Opened 2026-12-25, from the fix of `CLOSED_ITEMS.md`'s "A successful empty channel list wipes Kodi's channels"; LOW;

@@ -1129,6 +1129,7 @@ void PVRDispatcharr::Initialise()
   constructionPadding.preAtStart = kodi::addon::GetSettingInt("recording_pre_offset_minutes", -1);
   constructionPadding.postAtStart = kodi::addon::GetSettingInt("recording_post_offset_minutes", -1);
   LoadRecordingEpgLinks();
+  SaveRecordingPlayStatesIfDirty(); // reads the file first
   LoadRecurringAdoptionState();
   {
     const Config effective = EffectiveConfig(m_constructionConfig);
@@ -2813,7 +2814,10 @@ try
   // comment for why it reads 0 while a recording is still in progress.
   capabilities.SetSupportsRecordingSize(true);
   capabilities.SetSupportsTimers(canManageDvr);
-  capabilities.SetSupportsRecordingPlayCount(false);
+  // Kept by the addon (RecordingPlayState.h), Dispatcharr has no place for them. Kodi then lists recordings
+  // with these values, but still feeds what its own store has for the path into the setters when one is started.
+  capabilities.SetSupportsRecordingPlayCount(true);
+  capabilities.SetSupportsLastPlayedPosition(true);
   // Backed by this addon's companion recording_edl Dispatcharr plugin (see
   // GetRecordingEdl() below) -- safe to declare unconditionally the same
   // way SetHandlesInputStream() is: a recording with no comskip markers
@@ -3924,6 +3928,75 @@ void PVRDispatcharr::SaveRecordingEpgLinksIfDirty()
   }
 }
 
+bool PVRDispatcharr::LoadRecordingPlayStates()
+{
+  const std::string path = kodi::addon::GetUserPath("recording_play_state.json");
+  std::string text;
+  bool fromLeftover = false;
+  if (!ReadStateFile(path, text))
+  {
+    // There, but held by another program (a virus scanner, a backup) or failing: not the same as none.
+    if (kodi::vfs::FileExists(path, false))
+      return false;
+    // On Windows a save deletes the old file before it renames the new one over it (WriteStateFileAtomically()), so a
+    // Kodi killed in between leaves only the new one, complete.
+    if (!ReadStateFile(path + ".tmp", text))
+      return true;
+    fromLeftover = true;
+  }
+
+  dispatcharr::RecordingPlayStateMap loaded;
+  if (!dispatcharr::ParseRecordingPlayStates(text, loaded))
+  {
+    if (fromLeftover)
+      return true;
+    // Set aside rather than overwritten by the next save: nothing can rebuild it.
+    kodi::vfs::DeleteFile(path + ".unreadable");
+    kodi::vfs::RenameFile(path, path + ".unreadable");
+    kodi::Log(ADDON_LOG_WARNING, "pvr.dispatcharr-unofficial: the file with the recordings' watched marks and resume "
+                                 "points is unreadable; starting a new one and keeping it as "
+                                 "recording_play_state.json.unreadable");
+    return true;
+  }
+  std::lock_guard<std::mutex> lock(m_recordingPlayStatesMutex);
+  // What was set while the file could not be opened is newer than what it holds.
+  m_recordingPlayStates.insert(loaded.begin(), loaded.end());
+  if (fromLeftover)
+    m_recordingPlayStatesDirty = true;
+  return true;
+}
+
+void PVRDispatcharr::SaveRecordingPlayStatesIfDirty()
+{
+  std::lock_guard<std::mutex> saveLock(m_recordingPlayStatesSaveMutex);
+  // Never written before it was read: that would replace everything in it with this session's few entries.
+  if (!m_recordingPlayStatesLoaded)
+  {
+    m_recordingPlayStatesLoaded = LoadRecordingPlayStates();
+    if (!m_recordingPlayStatesLoaded)
+    {
+      kodi::Log(ADDON_LOG_WARNING, "pvr.dispatcharr-unofficial: the file with the recordings' watched marks and resume "
+                                   "points cannot be opened; trying again later");
+      return;
+    }
+  }
+  std::string text;
+  {
+    std::lock_guard<std::mutex> lock(m_recordingPlayStatesMutex);
+    if (!m_recordingPlayStatesDirty)
+      return;
+    text = dispatcharr::SerializeRecordingPlayStates(m_recordingPlayStates);
+    m_recordingPlayStatesDirty = false;
+  }
+  if (!SaveStateFile("recording_play_state.json", text))
+  {
+    kodi::Log(ADDON_LOG_WARNING,
+              "pvr.dispatcharr-unofficial: could not save the recordings' watched marks and resume points");
+    std::lock_guard<std::mutex> lock(m_recordingPlayStatesMutex);
+    m_recordingPlayStatesDirty = true; // try again next time
+  }
+}
+
 // ---------------------------------------------------------------------
 // Channel groups
 // ---------------------------------------------------------------------
@@ -4807,19 +4880,25 @@ try
     return PVR_ERROR_NO_ERROR;
 
   EnsureRecordingsLoaded();
+  SaveRecordingPlayStatesIfDirty(); // after a save that failed, or a file that could not be read yet
   // Copied out under the lock, then processed lock-free below -- matches
   // GetTimers()'s own established pattern (see its own comment), needed
   // here now that this loop also calls ResolveRecordingBroadcastId(),
   // which takes m_dataMutex itself and would otherwise deadlock against
   // this same, non-recursive mutex still held for the whole loop.
   std::vector<Recording> recordings;
-  // Channel id -> radio flag, for the recording's channel type below.
-  std::unordered_map<int, bool> channelIsRadio;
+  // Channel id -> what the recording shows of its channel below.
+  struct RecordedChannel
+  {
+    bool isRadio;
+    std::string name;
+  };
+  std::unordered_map<int, RecordedChannel> channelsById;
   {
     std::lock_guard<std::mutex> lock(m_dataMutex);
     recordings = m_cachedRecordings;
     for (const auto& ch : m_channels)
-      channelIsRadio[ch.id] = ch.isRadio;
+      channelsById[ch.id] = {ch.isRadio, ch.name};
     // Forget links for recordings that no longer exist -- but only against a list
     // that really loaded, so a failed refresh never wipes the lot.
     if (m_recordingsEverLoaded)
@@ -4881,9 +4960,15 @@ try
     recording.SetChannelUid(rec.channelId > 0 ? rec.channelId : PVR_CHANNEL_INVALID_UID);
     // Left unknown for a channel that is gone from the lineup, so Kodi falls back to its own lookup rather than
     // being told TV for something that may have been radio.
-    auto radioIt = channelIsRadio.find(rec.channelId);
-    if (radioIt != channelIsRadio.end())
-      recording.SetChannelType(radioIt->second ? PVR_RECORDING_CHANNEL_TYPE_RADIO : PVR_RECORDING_CHANNEL_TYPE_TV);
+    auto channelIt = channelsById.find(rec.channelId);
+    if (channelIt != channelsById.end())
+    {
+      recording.SetChannelType(channelIt->second.isRadio ? PVR_RECORDING_CHANNEL_TYPE_RADIO
+                                                         : PVR_RECORDING_CHANNEL_TYPE_TV);
+      // Part of the path Kodi files its own per-recording state under, so this was safe to set only once the addon kept
+      // the watched mark and the resume point itself.
+      recording.SetChannelName(channelIt->second.name);
+    }
     recording.SetRecordingTime(rec.startTime);
     recording.SetDuration(rec.durationSeconds);
     recording.SetSizeInBytes(rec.bytesWritten);
@@ -4911,9 +4996,72 @@ try
     unsigned int broadcastId = ResolveRecordingBroadcastId(rec);
     if (broadcastId != EPG_TAG_INVALID_UID)
       recording.SetEPGEventId(broadcastId);
+    // Read last: the lookup above can wait on a guide load, and Kodi would show what was read before it over a mark or
+    // position set meanwhile.
+    {
+      std::lock_guard<std::mutex> lock(m_recordingPlayStatesMutex);
+      const auto state = dispatcharr::LookupRecordingPlayState(m_recordingPlayStates, rec.id, rec.startTime);
+      recording.SetPlayCount(state.playCount);
+      recording.SetLastPlayedPosition(state.positionSeconds);
+    }
     results.Add(recording);
   }
   SaveRecordingEpgLinksIfDirty();
+  return PVR_ERROR_NO_ERROR;
+}
+catch (...)
+{
+  LogEscapedException(__func__);
+  return PVR_ERROR_FAILED;
+}
+
+// The three below stay local, so they work with the server out of reach. Kodi hands back the recording time it was
+// given in GetRecordings(), which is what tells a reused id apart. A failed save is not an error to Kodi: the state
+// holds for this session and is written with the next one.
+PVR_ERROR PVRDispatcharr::SetRecordingPlayCount(const kodi::addon::PVRRecording& recording, int count)
+try
+{
+  {
+    std::lock_guard<std::mutex> lock(m_recordingPlayStatesMutex);
+    if (dispatcharr::SetRecordingPlayCount(m_recordingPlayStates, std::atoi(recording.GetRecordingId().c_str()),
+                                           recording.GetRecordingTime(), count, std::time(nullptr)))
+      m_recordingPlayStatesDirty = true;
+  }
+  SaveRecordingPlayStatesIfDirty();
+  return PVR_ERROR_NO_ERROR;
+}
+catch (...)
+{
+  LogEscapedException(__func__);
+  return PVR_ERROR_FAILED;
+}
+
+PVR_ERROR PVRDispatcharr::SetRecordingLastPlayedPosition(const kodi::addon::PVRRecording& recording,
+                                                         int lastPlayedPosition)
+try
+{
+  {
+    std::lock_guard<std::mutex> lock(m_recordingPlayStatesMutex);
+    if (dispatcharr::SetRecordingPosition(m_recordingPlayStates, std::atoi(recording.GetRecordingId().c_str()),
+                                          recording.GetRecordingTime(), lastPlayedPosition, std::time(nullptr)))
+      m_recordingPlayStatesDirty = true;
+  }
+  SaveRecordingPlayStatesIfDirty();
+  return PVR_ERROR_NO_ERROR;
+}
+catch (...)
+{
+  LogEscapedException(__func__);
+  return PVR_ERROR_FAILED;
+}
+
+PVR_ERROR PVRDispatcharr::GetRecordingLastPlayedPosition(const kodi::addon::PVRRecording& recording, int& position)
+try
+{
+  std::lock_guard<std::mutex> lock(m_recordingPlayStatesMutex);
+  position = dispatcharr::LookupRecordingPlayState(m_recordingPlayStates, std::atoi(recording.GetRecordingId().c_str()),
+                                                   recording.GetRecordingTime())
+                 .positionSeconds;
   return PVR_ERROR_NO_ERROR;
 }
 catch (...)
@@ -5209,6 +5357,12 @@ try
   // Kodi's own ambient IsInProgress() check before its own timer update
   // has separately caught up.
   InvalidateAndTriggerTimerAndRecordingUpdate();
+  {
+    std::lock_guard<std::mutex> lock(m_recordingPlayStatesMutex);
+    if (m_recordingPlayStates.erase(id) > 0)
+      m_recordingPlayStatesDirty = true;
+  }
+  SaveRecordingPlayStatesIfDirty();
   return PVR_ERROR_NO_ERROR;
 }
 catch (...)

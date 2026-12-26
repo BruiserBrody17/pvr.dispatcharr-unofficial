@@ -45,4 +45,5 @@ extern std::atomic<bool> g_logGateHit, g_logGateOpen;
 extern std::atomic<int> g_logWatchCount;
 extern std::atomic<const char*> g_throwOnSetting;
 extern std::atomic<bool> g_throwInRecordingTransfer;
+extern std::atomic<const char*> g_refuseOpenOf;
 extern std::atomic<bool> g_throwInEpgTransfer;

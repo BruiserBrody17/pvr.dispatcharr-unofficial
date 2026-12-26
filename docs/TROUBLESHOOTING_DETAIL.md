@@ -289,25 +289,14 @@ Dispatcharr server, worth writing down since it's easy to mistake for one:
   [API_NOTES.md](API_NOTES.md)'s 0.32.0 section; the poll bound above is
   what applies with it off.)*
 - **Playback resume position doesn't carry over between Kodi
-  instances.** Kodi's "resume from where you left off" bookmark is
-  stored in that Kodi installation's own local video database, not
-  anywhere this addon controls or Dispatcharr is aware of -- watching
-  partway through a recording on one device has no way to inform a
-  different device's Kodi where to resume. Kodi's PVR API does have
-  purpose-built hooks for exactly this
-  (`GetRecordingLastPlayedPosition`/`SetRecordingLastPlayedPosition`,
-  meant for backends that track resume position server-side instead of
-  relying on Kodi's local database), which this addon doesn't currently
-  implement. It's a real, legitimate feature to add if cross-device
-  resume matters, but not attempted here yet -- it would need a place to
-  actually store the position server-side, and `custom_properties` is the
-  only candidate on the `Recording` object, whose write semantics
-  (whether a `PATCH` merges or replaces the field) need to be verified
-  against a **disposable test recording** before ever touching a real
-  one -- `custom_properties` is already confirmed to be fully replaced
-  rather than merged on `POST` create (see [RECORDINGS.md](RECORDINGS.md)'s
-  first entry), and `PATCH` needs the same verification before assuming
-  otherwise.
+  instances.** Since 2026-12-26 the addon keeps a recording's resume
+  point and watched mark itself, through Kodi's hooks for that
+  (`GetRecordingLastPlayedPosition`/`SetRecordingLastPlayedPosition`),
+  but in a file in that Kodi's own userdata: Dispatcharr has no place
+  meant for them, and refuses edits to a finished recording. See
+  [CLOSED_ITEMS.md](CLOSED_ITEMS.md), "Recordings carry no channel
+  name, and Kodi keys their resume state on a path that changes",
+  for why, and for what a copy on the server would take.
 - **One install's addon can silently invalidate another install's stored
   API key, breaking recording playback with no obvious cause.** Dispatcharr
   keeps exactly one active API key per account; if two Kodi installs

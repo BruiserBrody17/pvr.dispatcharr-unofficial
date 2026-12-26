@@ -12,8 +12,19 @@ compare against.
 
 ## [Unreleased]
 
+**Before you update:** the resume points and watched marks your recordings have now disappear once with this version,
+because the addon starts keeping them itself (below) and cannot read the ones Kodi stored. The audio, subtitle and zoom
+settings Kodi remembers for a recording are reset too, and a Kodi favourite that points at a recording has to be added
+again. The same happens to these two when a recording or its channel is renamed.
+
+### Changed
+
+- A recording now shows the name of the channel it was made on. Kodi showed the provider's name there.
+
 ### Fixed
 
+- A recording keeps its resume point and watched mark when it is renamed or when Dispatcharr fills in its title later.
+  They used to be gone after the next Kodi restart. They are still kept separately on each device.
 - An empty channel or group list right when Kodi starts, for example while Dispatcharr is being restored, no longer
   removes all your channels or groups along with their settings. Kodi keeps the ones it has while the addon asks again a
   minute later, and they go only if the list is still empty then.

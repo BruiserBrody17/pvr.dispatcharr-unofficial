@@ -2853,6 +2853,10 @@ itself), but that wouldn't survive a reinstall or follow the recording
 across devices the way `update-metadata`'s title/description do, so
 it's a materially weaker win than the two implementable items above --
 not pursued further without the user actually wanting the tradeoff.
+*(Update 2026-12-26: the addon-local version is in, because Kodi's own
+store lost the state on a rename; see [CLOSED_ITEMS.md](CLOSED_ITEMS.md),
+"Recordings carry no channel name, and Kodi keys their resume state on a
+path that changes".)*
 
 Originally a findings/feasibility pass, not a change -- all three
 implementable items (rename, file size, extending an in-progress
