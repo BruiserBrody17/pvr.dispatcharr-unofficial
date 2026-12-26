@@ -4751,6 +4751,16 @@ listener, which picked ports the same way, do the same. The tests: the real `run
 would have picked (on the old script the scenario runs against the decoy and passes), eight fakes started together each
 with a port and state of its own, and the HTTPS listener's port as `/__stats` reports it.
 
+2026-12-26: `test_check_release_zip.py`, the page checksums of a macOS library's code signature
+(`verified_code_hashes`; `docs/CLOSED_ITEMS.md`, "The release gate can mistake a checksum in the macOS library's
+signature for a file path"). A small signed Mach-O is built around a page whose real SHA-256 holds a drive-path shape,
+found by counting up. It passes, and so does a blocklist term met in that checksum. A path still fails in the code, in
+the signature's identifier, after the signature and in place of the checksums, and so does the unlucky checksum once its
+page has changed by one bit, or in a signature of another hash type or page size. A last page shorter than the rest is
+verified too, and a file cut short or damaged at any byte of its header or signature does not crash the gate. Checked by
+breaking the code: without the zeroing, without the comparison, with the last page not cut and with any hash type taken,
+at least one test fails each time.
+
 ### `kodi_smoke_test.py`
 
 `tools/kodi_smoke_test.py` (added 2026-09-29, fixing several real,

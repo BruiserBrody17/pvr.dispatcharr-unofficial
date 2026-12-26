@@ -24,7 +24,8 @@ CoreELEC), so no platform gets a weaker gate than another. Per zip it checks:
 - every member's bytes, as plain text and as UTF-16 (Windows binaries keep wide strings), for build-machine paths
   (`/home/`, `/Users/`, `/root/`, `/var/folders/`, `/media/`, `/run/media/`, `/Volumes/`, a CI runner's work
   directory, a `C:\\` or `C:/` path, a UNC path) except the few known-benign upstream strings in ALLOWED_PATH_STRINGS,
-  each with the reason it is safe;
+  each with the reason it is safe. For these and the blocklist below, the page checksums of a macOS library's code
+  signature are left out where they match the page they cover (verified_code_hashes());
 - every member's bytes for each term of a private blocklist (one term per line, case-insensitive, a term with a
   letter beyond ASCII also matched in the member's text decoded as UTF-8 and normalised to NFC, and in its bytes as
   cp1252 and latin-1, the 8-bit code pages a Windows narrow string or a text file can be stored in; the file is
@@ -67,6 +68,7 @@ usage: check_release_zip.py [--blocklist FILE] [--require-blocklist] [--expect-r
 
 import contextlib
 import fnmatch
+import hashlib
 import importlib.util
 import json
 import os
@@ -313,8 +315,83 @@ def _context(text, start, end):
     return "".join(c if 32 <= ord(c) < 127 else "." for c in snippet)
 
 
+LC_CODE_SIGNATURE = 0x1D
+CS_SUPERBLOB = 0xFADE0CC0
+CS_CODE_DIRECTORY = 0xFADE0C02
+CS_HASH_SHA256 = 2
+SHA256_SIZE = 32
+
+
+def verified_code_hashes(data):
+    """The offsets of the SHA-256 page checksums in a thin 64-bit Mach-O image's code signature that match the page they
+    cover; [] for anything else.
+
+    A signature holds one checksum per page of code, a few hundred random-looking runs of 32 bytes, and in 0.14.11's
+    macOS library one of them read as a drive path. The build is reproducible, so building again could not help. Only a
+    checksum recomputed here is returned: it is a function of bytes that are scanned themselves, so nothing can be
+    hidden in it. Everything else in the signature (identifier, requirements, a checksum that does not match), and a
+    signature this cannot read, stays in the scan, so a damaged one can only make the gate stricter."""
+    if data[:4] != b"\xcf\xfa\xed\xfe":
+        return []
+    found = []
+    try:
+        (commands,) = struct.unpack_from("<I", data, 16)
+        at = 32
+        for _ in range(commands):
+            command, size = struct.unpack_from("<II", data, at)
+            if command == LC_CODE_SIGNATURE:
+                (blob,) = struct.unpack_from("<I", data, at + 8)
+                magic, _, count = struct.unpack_from(">III", data, blob)
+                if magic != CS_SUPERBLOB:
+                    return []
+                for index in range(count):
+                    _, offset = struct.unpack_from(">II", data, blob + 12 + 8 * index)
+                    found += _verified_slots(data, blob + offset)
+                return found
+            if size < 8:  # no command is shorter than its own header, and a zero would never advance
+                return []
+            at += size
+    except struct.error:  # it points outside the file: what was verified up to there still is
+        pass
+    return found
+
+
+def _verified_slots(data, directory):
+    """verified_code_hashes() for one blob of the signature: [] unless it is a SHA-256 code directory."""
+    magic, _, _, _, hashes, _, _, slots, limit = struct.unpack_from(">9I", data, directory)
+    if magic != CS_CODE_DIRECTORY:
+        return []
+    hash_size, hash_type, _, page_bits = struct.unpack_from(">4B", data, directory + 36)
+    if (hash_size, hash_type) != (SHA256_SIZE, CS_HASH_SHA256):
+        return []
+    limit = min(limit, len(data))
+    found = []
+    # the page size is a power of two; Apple's are 4096 and 16384 (12 and 14), and a tiny one is only a slow scan
+    for index in range(slots if 12 <= page_bits <= 16 else 0):
+        start = index << page_bits
+        if start >= limit:
+            break
+        slot = directory + hashes + index * SHA256_SIZE
+        page = data[start : min(start + (1 << page_bits), limit)]
+        if data[slot : slot + SHA256_SIZE] == hashlib.sha256(page).digest():
+            found.append(slot)
+    return found
+
+
+def _without_code_hashes(data):
+    """`data` with its verified page checksums zeroed, the same length."""
+    slots = verified_code_hashes(data)
+    if not slots:
+        return data
+    blanked = bytearray(data)
+    for slot in slots:
+        blanked[slot : slot + SHA256_SIZE] = bytes(SHA256_SIZE)
+    return bytes(blanked)
+
+
 def scan_member(name, data, blocklist_terms):
     """Problems found in one member's bytes (a list of strings)."""
+    data = _without_code_hashes(data)
     problems = []
     allowed = [re.compile(match) for pattern, match, _ in ALLOWED_PATH_STRINGS if re.search(pattern, name)]
     patterns = [(label, re.compile(regex)) for label, regex in FORBIDDEN_PATTERNS]

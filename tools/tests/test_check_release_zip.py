@@ -1,5 +1,6 @@
 """tools/check_release_zip.py: the privacy gate every release zip passes, CI-built or hand-built."""
 
+import hashlib
 import importlib.util
 import json
 import struct
@@ -1521,3 +1522,91 @@ def test_a_repository_addon_naming_a_plain_http_url_fails(tmp_path, xml, flagged
     assert bool(problems) == flagged, problems
     if flagged:
         assert "1 plain-HTTP URL(s) (http://example.invalid/addons.xml)" in problems[0]
+
+
+# A page whose SHA-256 holds a drive-path shape, found by counting up: 32 random bytes hold one a few times in a
+# million, and 0.14.11's macOS library met one.
+_UNLUCKY_PAGE = (137418).to_bytes(4, "little") + bytes(4092)
+
+
+def _signed_macho(code=_UNLUCKY_PAGE, identifier=b"addon.dylib", slots=None, hash_type=2, page_bits=12):
+    """A minimal signed Mach-O: a page of header, `code`, then a signature holding one code directory (its identifier
+    and a checksum per page). `slots` replaces the checksums."""
+    pages = 1 + -(-len(code) // 4096)
+    limit = 4096 + len(code)
+    hashes = 44 + len(identifier) + 1
+    directory_size = hashes + 32 * pages
+    header = b"\xcf\xfa\xed\xfe" + struct.pack("<7I", 0x0100000C, 0, 6, 2, 24, 0, 0)
+    header += struct.pack("<II", 0x1B, 8)  # another command ahead of the signature's, as in a real library
+    header += struct.pack("<IIII", 0x1D, 16, limit, 20 + directory_size)
+    image = header.ljust(4096, b"\x00") + code
+    if slots is None:
+        slots = b"".join(hashlib.sha256(image[at : at + 4096]).digest() for at in range(0, limit, 4096))
+    directory = struct.pack(">9I", 0xFADE0C02, directory_size, 0x20400, 2, hashes, 44, 0, pages, limit)
+    directory += struct.pack(">4BI", 32, hash_type, 0, page_bits, 0) + identifier + b"\x00" + slots
+    return image + struct.pack(">5I", 0xFADE0CC0, 20 + len(directory), 1, 0, 20) + directory
+
+
+def _library_problems(tmp_path, image, terms=()):
+    return gate.check_zip(_zip(tmp_path / "a.zip", {"addon/addon.dylib": image}), list(terms))
+
+
+def test_a_checksum_in_a_macos_signature_that_reads_as_a_path_passes(tmp_path):
+    unlucky = hashlib.sha256(_UNLUCKY_PAGE).digest()
+    assert any("drive path" in p for p in gate.scan_member("x", unlucky, []))  # the premise: on its own it fails
+    image = _signed_macho()
+    assert len(gate.verified_code_hashes(image)) == 2
+    assert _library_problems(tmp_path, image) == []
+
+
+def test_a_blocklist_term_met_by_chance_in_a_verified_checksum_passes(tmp_path):
+    assert _library_problems(tmp_path, _signed_macho(), ["n:\\zP"]) == []
+
+
+def test_a_last_page_shorter_than_the_rest_is_verified_too():
+    assert len(gate.verified_code_hashes(_signed_macho(code=_UNLUCKY_PAGE + b"tail"))) == 3
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        _signed_macho(code=_unix_path(b"Users").ljust(4096, b"\x00")),
+        _signed_macho(identifier=_unix_path(b"Users")),
+        _signed_macho() + _unix_path(b"Users"),
+        _signed_macho(slots=(b"\x00" + _unix_path(b"Users")).ljust(64, b"\x00")),
+    ],
+    ids=["in the code", "in the identifier", "after the signature", "in place of the checksums"],
+)
+def test_a_path_anywhere_else_in_a_signed_macos_library_fails(tmp_path, image):
+    assert any("/Users/" in p for p in _library_problems(tmp_path, image))
+
+
+def test_a_checksum_that_does_not_match_its_page_is_still_scanned(tmp_path):
+    changed = bytearray(_signed_macho())
+    changed[4096 + 100] ^= 1  # the page the unlucky checksum covers
+    assert len(gate.verified_code_hashes(bytes(changed))) == 1
+    assert any("drive path" in p for p in _library_problems(tmp_path, bytes(changed)))
+
+
+@pytest.mark.parametrize("other", [{"hash_type": 1}, {"page_bits": 0}, {"page_bits": 255}])
+def test_a_signature_of_another_kind_is_scanned_whole(tmp_path, other):
+    image = _signed_macho(**other)
+    assert gate.verified_code_hashes(image) == []
+    assert any("drive path" in p for p in _library_problems(tmp_path, image))
+
+
+def test_a_damaged_macho_is_scanned_rather_than_crashing():
+    image = _signed_macho()
+    for end in range(0, len(image), 7):
+        gate.verified_code_hashes(image[:end])
+    for at in [*range(64), *range(8192, len(image))]:
+        for value in (0, 0xFF):
+            gate.verified_code_hashes(image[:at] + bytes([value]) + image[at + 1 :])
+
+
+def test_a_load_command_of_no_length_ends_the_reading_at_once():
+    """With four billion commands claimed, going on would hang the gate (which is how this test would fail)."""
+    image = bytearray(_signed_macho())
+    struct.pack_into("<I", image, 16, 0xFFFFFFFF)
+    struct.pack_into("<I", image, 36, 0)
+    assert gate.verified_code_hashes(bytes(image)) == []
