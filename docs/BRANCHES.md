@@ -101,7 +101,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`2c2e479`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`924b862`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -402,6 +402,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `70be5ad` | `3509063` (`git cherry-pick -x`, plus the Kodi 21 live result; item counts, module index and harness registration by hand) | The addon keeps recordings' watched marks and resume points itself, and a recording shows its channel's name |
 | `5ccec28` | `ba1de9c` (`git cherry-pick -x`) | The changelog's update warning names the last-played time |
 | `2c2e479` | `6cddf59` (`git cherry-pick -x`, plus the Kodi 21 live result; one paragraph of the harness README by hand) | Recordings' watched marks and resume points survive another program holding their file, a save cut short and a full disk |
+| `924b862` | `b8d236a` (same entry by hand; the counts differ) | The open entry on a glue scenario that can miss its own time window |
 
 ## Dependencies that differ by Kodi release
 
