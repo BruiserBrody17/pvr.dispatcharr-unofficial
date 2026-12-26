@@ -1,6 +1,7 @@
 #include "ChannelLineupChange.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 using namespace dispatcharr;
 using Clock = std::chrono::steady_clock;
@@ -126,21 +127,44 @@ TEST_CASE("ShouldTriggerKodiChannelSync fires when it has never fired before", "
   CHECK(ShouldTriggerKodiChannelSync(false, Clock::time_point{}, Clock::now(), std::chrono::hours(24)));
 }
 
-TEST_CASE("ShouldKeepHeldLineup refuses an empty answer until it has stood for a minute", "[ChannelLineupChange]")
+TEST_CASE("ShouldRefuseEmptyLineup refuses an empty answer until it has stood for a minute", "[ChannelLineupChange]")
 {
   const Clock::time_point first{std::chrono::hours(5)};
+  const bool holdsSome = GENERATE(true, false);
+  const bool neverLoaded = !holdsSome; // a new instance: Kodi's database may hold what this one does not
   // The first empty answer, then one too soon after it (a wake from sleep lifts the retry gate).
-  CHECK(ShouldKeepHeldLineup(true, true, {}, first));
-  CHECK(ShouldKeepHeldLineup(true, true, first, first + std::chrono::seconds(59)));
-  CHECK_FALSE(ShouldKeepHeldLineup(true, true, first, first + kEmptyLineupConfirmAfter));
+  CHECK(ShouldRefuseEmptyLineup(holdsSome, neverLoaded, true, {}, first));
+  CHECK(ShouldRefuseEmptyLineup(holdsSome, neverLoaded, true, first, first + std::chrono::seconds(59)));
+  CHECK_FALSE(ShouldRefuseEmptyLineup(holdsSome, neverLoaded, true, first, first + kEmptyLineupConfirmAfter));
 }
 
-TEST_CASE("ShouldKeepHeldLineup takes a list with something in it, and any answer when nothing is held",
+TEST_CASE("ShouldRefuseEmptyLineup takes a list with something in it, and any answer after a believed empty one",
           "[ChannelLineupChange]")
 {
   const Clock::time_point now{std::chrono::hours(5)};
-  CHECK_FALSE(ShouldKeepHeldLineup(true, false, {}, now));
-  CHECK_FALSE(ShouldKeepHeldLineup(true, false, now, now));
-  CHECK_FALSE(ShouldKeepHeldLineup(false, true, {}, now));
-  CHECK_FALSE(ShouldKeepHeldLineup(false, false, {}, now));
+  CHECK_FALSE(ShouldRefuseEmptyLineup(true, false, false, {}, now));
+  CHECK_FALSE(ShouldRefuseEmptyLineup(true, false, false, now, now));
+  CHECK_FALSE(ShouldRefuseEmptyLineup(false, true, false, {}, now));
+  CHECK_FALSE(ShouldRefuseEmptyLineup(false, true, false, now, now));
+  CHECK_FALSE(ShouldRefuseEmptyLineup(false, false, true, {}, now));
+  CHECK_FALSE(ShouldRefuseEmptyLineup(false, false, false, {}, now));
+}
+
+TEST_CASE("ChannelListMaxAge is five minutes for an empty list, unless less is configured", "[ChannelLineupChange]")
+{
+  CHECK(ChannelListMaxAge(true, std::chrono::hours(12)) == std::chrono::hours(12));
+  CHECK(ChannelListMaxAge(false, std::chrono::hours(12)) == std::chrono::minutes(5));
+  CHECK(ChannelListMaxAge(false, std::chrono::hours(0)) == std::chrono::hours(0));
+}
+
+TEST_CASE("EmptyLineupRecheckDueAt waits for the retry gate of a failed look", "[ChannelLineupChange]")
+{
+  const Clock::time_point loadedAt{std::chrono::hours(5)};
+  const auto retry = std::chrono::minutes(1);
+  CHECK(EmptyLineupRecheckDueAt(loadedAt, {}, retry) == loadedAt + std::chrono::minutes(5));
+  // A failure before the look is due does not bring it forward, and one after it holds it for the gate.
+  CHECK(EmptyLineupRecheckDueAt(loadedAt, loadedAt + std::chrono::minutes(1), retry) ==
+        loadedAt + std::chrono::minutes(5));
+  CHECK(EmptyLineupRecheckDueAt(loadedAt, loadedAt + std::chrono::minutes(30), retry) ==
+        loadedAt + std::chrono::minutes(31));
 }

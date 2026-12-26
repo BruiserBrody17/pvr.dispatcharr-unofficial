@@ -2364,6 +2364,11 @@ void PVRDispatcharr::StartChannelEpgRefreshThread()
                       waitUntil(m_channelsLastFailedAt + std::chrono::minutes(kChannelEpgFailureRetryMinutes));
                     if (m_groupsFirstEmptyAt != std::chrono::steady_clock::time_point{})
                       waitUntil(m_groupsLastFailedAt + std::chrono::minutes(kChannelEpgFailureRetryMinutes));
+                    // A believed empty channel list, which may be a server still coming up.
+                    if (m_channels.empty() && !dispatcharr::HasNeverLoadedSuccessfully(m_channelsLoadedAt))
+                      waitUntil(
+                          dispatcharr::EmptyLineupRecheckDueAt(m_channelsLoadedAt, m_channelsLastFailedAt,
+                                                               std::chrono::minutes(kChannelEpgFailureRetryMinutes)));
                     if (!m_guideAsksDiscarded.empty())
                       waitUntil(dispatcharr::GuideRepeatDueAt(m_kodiCameForChannelsAt, m_kodiFinishedLoadingAt,
                                                               m_lastWholeGuideAskAt));
@@ -3007,10 +3012,10 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
     // A refused empty list is looked at again whatever its age: raising channel_refresh_hours meanwhile makes the held
     // one count as fresh again, and the look would never come.
     const bool secondLookDue = m_channelsFirstEmptyAt != std::chrono::steady_clock::time_point{};
-    if (!dispatcharr::ShouldFetchChannels(m_channelsLoadedAt, m_channelsLastFailedAt, m_groupsLastFailedAt, now,
-                                          std::chrono::hours(m_channelRefreshHours),
-                                          std::chrono::minutes(kChannelEpgFailureRetryMinutes),
-                                          forceStale || secondLookDue))
+    if (!dispatcharr::ShouldFetchChannels(
+            m_channelsLoadedAt, m_channelsLastFailedAt, m_groupsLastFailedAt, now,
+            dispatcharr::ChannelListMaxAge(!m_channels.empty(), std::chrono::hours(m_channelRefreshHours)),
+            std::chrono::minutes(kChannelEpgFailureRetryMinutes), forceStale || secondLookDue))
       return false;
   }
 
@@ -3030,10 +3035,10 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
     if (m_channelsLoadedAt > now)
       return true;
     const bool secondLookDue = m_channelsFirstEmptyAt != std::chrono::steady_clock::time_point{};
-    if (!dispatcharr::ShouldFetchChannels(m_channelsLoadedAt, m_channelsLastFailedAt, m_groupsLastFailedAt, now,
-                                          std::chrono::hours(m_channelRefreshHours),
-                                          std::chrono::minutes(kChannelEpgFailureRetryMinutes),
-                                          forceStale || secondLookDue))
+    if (!dispatcharr::ShouldFetchChannels(
+            m_channelsLoadedAt, m_channelsLastFailedAt, m_groupsLastFailedAt, now,
+            dispatcharr::ChannelListMaxAge(!m_channels.empty(), std::chrono::hours(m_channelRefreshHours)),
+            std::chrono::minutes(kChannelEpgFailureRetryMinutes), forceStale || secondLookDue))
       return false;
   }
 
@@ -3076,19 +3081,26 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
   {
     std::lock_guard<std::mutex> lock(m_dataMutex);
     const auto answeredAt = std::chrono::steady_clock::now();
-    if (dispatcharr::ShouldKeepHeldLineup(!m_channels.empty(), channels.empty(), m_channelsFirstEmptyAt, answeredAt))
+    const bool neverLoaded = dispatcharr::HasNeverLoadedSuccessfully(m_channelsLoadedAt);
+    if (dispatcharr::ShouldRefuseEmptyLineup(!m_channels.empty(), neverLoaded, channels.empty(), m_channelsFirstEmptyAt,
+                                             answeredAt))
     {
       if (m_channelsFirstEmptyAt == std::chrono::steady_clock::time_point{})
       {
         m_channelsFirstEmptyAt = answeredAt;
         secondLookOwed = true;
-        kodi::Log(ADDON_LOG_WARNING,
-                  "pvr.dispatcharr-unofficial: Dispatcharr sent an empty channel list; keeping the %zu channel(s) "
-                  "already loaded and asking again in a minute",
-                  m_channels.size());
+        if (neverLoaded)
+          kodi::Log(ADDON_LOG_WARNING,
+                    "pvr.dispatcharr-unofficial: Dispatcharr's first channel list is empty; leaving Kodi the channels "
+                    "it has and asking again in a minute");
+        else
+          kodi::Log(ADDON_LOG_WARNING,
+                    "pvr.dispatcharr-unofficial: Dispatcharr sent an empty channel list; keeping the %zu channel(s) "
+                    "already loaded and asking again in a minute",
+                    m_channels.size());
       }
       // Handled as a failed fetch, for its retry gate, and aged so that the retry comes even when this fetch was a
-      // forced one over a list that was not stale.
+      // forced one over a list that was not stale. A list that never loaded stays that, so Kodi is given an error.
       m_channelsLastFailedAt = answeredAt;
       m_channelsLoadedAt =
           dispatcharr::MarkStaleForWake(m_channelsLoadedAt, answeredAt, std::chrono::hours(m_channelRefreshHours));
@@ -3122,8 +3134,11 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
   // successful refresh. Falls back to the previous m_groups, re-filtered
   // against the just-fetched channels (which did succeed) below, rather
   // than an empty list.
+  //
+  // Not asked for beside an empty channel list: every group would be filtered out below, and a believed empty list is
+  // looked at every few minutes.
   std::string groupsError;
-  bool groupsOk = m_client.GetChannelGroups(groups, groupsError);
+  bool groupsOk = channels.empty() || m_client.GetChannelGroups(groups, groupsError);
   if (!groupsOk)
   {
     kodi::Log(ADDON_LOG_ERROR, "pvr.dispatcharr-unofficial: failed to load channel groups: %s", groupsError.c_str());
@@ -3133,20 +3148,30 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
   }
   else
   {
-    // Only beside a channel list that has something in it: with no channels, every group is filtered out below anyway.
+    // Only beside a channel list that has something in it: with no channels there are no groups to keep.
     std::lock_guard<std::mutex> lock(m_dataMutex);
     const auto answeredAt = std::chrono::steady_clock::now();
-    if (dispatcharr::ShouldKeepHeldLineup(!m_groups.empty() && !channels.empty(), groups.empty(), m_groupsFirstEmptyAt,
-                                          answeredAt))
+    // Beside an empty channel list the groups were not asked for, so with the channels just back this is a first answer
+    // too, from a server that may have filled one table and not yet the other.
+    if (m_channels.empty() && !channels.empty())
+      m_groupsLoadedAt = {};
+    const bool neverLoaded = dispatcharr::HasNeverLoadedSuccessfully(m_groupsLoadedAt);
+    if (!channels.empty() && dispatcharr::ShouldRefuseEmptyLineup(!m_groups.empty(), neverLoaded, groups.empty(),
+                                                                  m_groupsFirstEmptyAt, answeredAt))
     {
       if (m_groupsFirstEmptyAt == std::chrono::steady_clock::time_point{})
       {
         m_groupsFirstEmptyAt = answeredAt;
         secondLookOwed = true;
-        kodi::Log(ADDON_LOG_WARNING,
-                  "pvr.dispatcharr-unofficial: Dispatcharr sent an empty channel group list; keeping the %zu group(s) "
-                  "already loaded and asking again in a minute",
-                  m_groups.size());
+        if (neverLoaded)
+          kodi::Log(ADDON_LOG_WARNING,
+                    "pvr.dispatcharr-unofficial: Dispatcharr's first channel group list is empty; leaving Kodi the "
+                    "groups it has and asking again in a minute");
+        else
+          kodi::Log(ADDON_LOG_WARNING,
+                    "pvr.dispatcharr-unofficial: Dispatcharr sent an empty channel group list; keeping the %zu "
+                    "group(s) already loaded and asking again in a minute",
+                    m_groups.size());
       }
       groupsOk = false; // retried like a failed one
       groups = m_groups;
@@ -3199,7 +3224,13 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
     bool channelNumbersChanged = dispatcharr::HaveChannelNumbersChanged(m_channels, channels);
     // Decided here, against m_channels/m_groups before they're overwritten
     // below -- see HasChannelLineupChanged()'s own comment.
-    bool lineupChanged = dispatcharr::HasChannelLineupChanged(m_channels, m_groups, channels, groups);
+    //
+    // Groups that load for the first time count as a change even when there are none: Kodi was given an error for them
+    // until now, and would keep the ones in its database until the 24-hour fallback.
+    bool lineupChanged = dispatcharr::HasChannelLineupChanged(m_channels, m_groups, channels, groups) ||
+                         (groupsOk && dispatcharr::HasNeverLoadedSuccessfully(m_groupsLoadedAt));
+    const bool channelsCameBack =
+        m_channels.empty() && !channels.empty() && !dispatcharr::HasNeverLoadedSuccessfully(m_channelsLoadedAt);
     shouldTriggerKodiSync = dispatcharr::ShouldTriggerKodiChannelSync(lineupChanged, m_lastChannelSyncTriggerAt,
                                                                       std::chrono::steady_clock::now(),
                                                                       std::chrono::hours(kChannelSyncMaxSilenceHours));
@@ -3241,6 +3272,18 @@ bool PVRDispatcharr::EnsureChannelsLoaded(bool forceStale)
     m_groupsLastFailedAt = groupsOk ? std::chrono::steady_clock::time_point{} : std::chrono::steady_clock::now();
     if (groupsOk)
       m_groupsLoadedAt = now;
+    if (channelsCameBack)
+    {
+      // The guide lists only the channels the server had when it was asked, so one fetched beside an empty list has
+      // nothing for these, and a guide without programmes may have been refused for a while, less and less often. Fetch
+      // it now, and once more when the server's own guide cache has run out, as after a renumbering.
+      const auto cameBackAt = std::chrono::steady_clock::now();
+      m_epgLoadedAt = dispatcharr::MarkStaleForWake(m_epgLoadedAt, cameBackAt, std::chrono::hours(m_epgRefreshHours));
+      m_epgLastFailedAt = {};
+      m_epgDurableFailureCount = 0;
+      m_epgRefetchDueAt = cameBackAt + dispatcharr::kGuideRefetchAfterRenumber;
+      m_timersWantGuide = true;
+    }
     if (channelNumbersChanged)
     {
       m_epgLoadedAt = {};
@@ -3524,11 +3567,11 @@ bool PVRDispatcharr::EnsureEpgLoaded(dispatcharr::GuideMap& heldBefore)
   // unrelated timer/recording refresh happened to occur, or Kodi
   // restarted. The same gap re-opens after a channel renumbering clears
   // m_epgByChannelNumber outright (see EnsureChannelsLoaded()'s own
-  // comment) -- epgNeverLoadedBefore is naturally true again in that
+  // comment) -- the never-loaded check below is naturally true again in that
   // case too, since that same renumbering branch also resets
   // m_epgLoadedAt, so this closes both without special-casing the
   // renumbering path separately.
-  bool epgNeverLoadedBefore;
+  bool refreshTimers;
   dispatcharr::GuideLoadSummary summary;
   {
     std::lock_guard<std::mutex> lock(m_dataMutex);
@@ -3554,8 +3597,12 @@ bool PVRDispatcharr::EnsureEpgLoaded(dispatcharr::GuideMap& heldBefore)
                 "loaded and trying again later");
       return false;
     }
-    epgNeverLoadedBefore = dispatcharr::HasNeverLoadedSuccessfully(m_epgLoadedAt);
+    refreshTimers = dispatcharr::HasNeverLoadedSuccessfully(m_epgLoadedAt);
     summary = dispatcharr::SummariseGuideLoad(parsed, m_channels, m_ambiguousChannelNumbers);
+    // The same gap after the channels were away: what was listed meanwhile has no guide link. Not used up by a guide
+    // that is still empty, which the server's own cache can give for a few minutes.
+    if (summary.channelsWithGuide > 0 && std::exchange(m_timersWantGuide, false))
+      refreshTimers = true;
     // swap, not move-assign: the previous guide goes to the caller, which destroys it outside m_dataMutex, which every
     // channel switch and guide call also takes (freeing it took 12 ms at 80,000 entries and 312 ms at 1.5 million).
     m_epgByChannelNumber.swap(parsed);
@@ -3577,7 +3624,7 @@ bool PVRDispatcharr::EnsureEpgLoaded(dispatcharr::GuideMap& heldBefore)
             "have a guide, %zu left out for sharing a channel number",
             summary.programmes, summary.guideIds, summary.channelsWithGuide, summary.channels,
             summary.channelsSharingNumber);
-  if (epgNeverLoadedBefore)
+  if (refreshTimers)
   {
     // Timers before recordings -- see HandleRealtimeUpdateMessage()'s own
     // comment on why the order matters.

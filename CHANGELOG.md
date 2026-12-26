@@ -10,6 +10,16 @@ Versions before `0.2.0` aren't itemized here -- that was this project's
 initial scaffold and buildout, before it had any tagged releases to
 compare against.
 
+## [Unreleased]
+
+### Fixed
+
+- An empty channel or group list right when Kodi starts, for example while Dispatcharr is being restored, no longer
+  removes all your channels or groups along with their settings. Kodi keeps the ones it has while the addon asks again a
+  minute later, and they go only if the list is still empty then.
+- When Dispatcharr's channel list stays empty for longer, the addon now asks again every five minutes, and the channels
+  come back with their TV guide. Without realtime updates that could take hours.
+
 ## [0.14.11] - 2026-12-25
 
 For Kodi 22 only, and still built against Kodi 22.0 RC1, so it is a pre-release like `0.14.10`; it also runs on Kodi

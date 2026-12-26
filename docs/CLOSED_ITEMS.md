@@ -6,6 +6,83 @@
 
 ### Fixed
 
+#### An empty channel list at the first load after a Kodi start still wipes Kodi's channels
+
+**Opened 2026-12-25, from the fix of `CLOSED_ITEMS.md`'s "A successful empty channel list wipes Kodi's channels"; LOW;
+data loss; design decision; glue.** An empty list in place of one with something in it is refused for a minute
+(`ShouldRefuseEmptyLineup()`), but a new instance holds nothing to compare with and Kodi does not tell it what its database
+has, so an empty answer right after a start is believed and Kodi deletes every channel with its settings. A server that
+really has no channels answers the same. Option: keep in a small state file that the last list had channels, for this
+server and account, and answer an error for the first minute, which leaves Kodi its channels as an unreachable server
+does; the cost is a minute's wait after a user really removed them all while Kodi was off.
+
+**Fixed 2026-12-26 (branch `empty-list-after-start`), without the state file.** The first list of a new instance is treated
+like a full one that turned empty (`ShouldRefuseEmptyLineup()`, renamed with this): an empty answer is
+refused for a minute whatever the addon knows, and Kodi is given an error meanwhile. From Kodi's source, an error from
+`GetChannels()`, `GetChannelGroups()` or `GetChannelGroupMembers()` only puts the client on the failed list, whose
+channels and groups are not removed, and does not hold up the start (`CPVRManager::UpdateComponents()`), as when the
+server cannot be reached. A server that really has no channels has nothing to show in that minute either, so knowing
+whether there were any would only have added a file to keep right per server and account. The cost: channels really
+removed while Kodi was off stay listed a minute longer.
+
+Groups are treated the same beside a list of channels. Kodi is told when an empty group list is then believed: the
+addon's own list has not changed by that, and Kodi would have kept its old groups until the 24-hour fallback.
+
+Tests: `tests/test_channel_lineup_change.cpp` and three `fault_probe` entries in the glue harness's `ci.sh` (an empty
+first channel list believed after a minute, channels that are back within it, an empty first group list), which fail on
+the code before the fix; the group one also fails without the notice to Kodi.
+
+**Checked live 2026-12-26** on Kodi 22.0 RC2 (Linux) against the harness's fake Dispatcharr, Kodi started twice, the
+second time with an empty channel list from the server: `0.14.11` left 0 of 6 TV channels and none of the server's
+groups, and they were still gone 75 s after the list was back. With the fix all six stayed under the same Kodi ids,
+with their guide and groups. An empty group list at the start left the groups for the first minute and removed them at
+the check a minute later. Not checked on Kodi 21, nor against a real restore.
+
+#### A channel list that stays empty for over a minute is believed, and may then stay empty for hours
+
+**Opened 2026-12-25, from the review of the same fix; LOW; data loss; design decision; needs a fact first.** Two things.
+A minute (`kEmptyLineupConfirmAfter`) may be too short: what `/api/channels/channels/` and `/api/channels/groups/` answer
+while a real Dispatcharr restores a backup or rebuilds its channels, an empty list or an error, and for how long, was
+never measured. Record that at the next real restore before choosing a longer wait. And once believed, the empty list
+counts as fresh: without realtime updates the next look is the next guide refresh (4 hours by default) or channel refresh
+(12 hours), as it was before the fix, so the channels stay away that long after the server has them back. Option for the
+second: ask every few minutes while the list held is a believed empty one, which costs a server without channels one
+small request each time.
+
+**Fixed 2026-12-26 (branch `empty-list-after-start`).** The minute stays, and a believed empty channel list is asked for
+again every five minutes (`kEmptyLineupRecheckInterval`), one small request each time: the groups are no longer asked
+for beside an empty channel list, since all of them would be filtered out.
+
+*The minute, from Dispatcharr's source (0.35.1, `apps/backups/services.py`; read, not timed on a real restore).* A
+restore drops the whole `public` schema and runs a plain `pg_restore` into it while the server keeps answering: the
+tables are created first, then filled one after another, each visible once its own copy is done. `pg_dump` orders them
+by name, so `accounts_user` is filled before `dispatcharr_channels_channel`. Until the accounts are back every login or
+key is refused; between the two the list is a real `[]`. Only small tables lie between them, and the guide's, the
+largest, comes later, so that gap should be seconds.
+
+*The guide.* One fetched beside an empty channel list has nothing in it, and counted as fresh for hours after the
+channels were back. It is now fetched again when they return, and once more after the server's own guide cache has run
+out (`kGuideRefetchAfterRenumber`).
+
+*What an independent review of the branch added.* An empty group list beside channels that had just come back was believed
+at once, because the groups counted as loaded although they had not been asked for beside the empty channel list; it is
+now treated as a first answer. And timers and recordings listed while there were no channels have no guide link, so they
+are refreshed once a guide has loaded for the returned channels (`m_timersWantGuide`); the next recordings poll did that
+before, five minutes later by default.
+
+An empty group list beside a list of channels is not looked at more often once believed: that takes the whole channel
+list each time.
+
+Tests: the two intervals in `tests/test_channel_lineup_change.cpp`, and two `fault_probe` entries in the glue harness's
+`ci.sh` in which the channels return after a believed empty list, one of them beside an empty group list. They fail
+without the guide fetch, the refresh of timers and recordings, and the groups' second look. The five minutes
+themselves were run by hand in the harness, being too long for CI: channels
+back after a believed empty list came by themselves with their guide, on the second channel request, and with the server
+failing instead the background thread asked once a minute, not once a second.
+
+**Checked live 2026-12-26** in the same setup: the channels were removed a minute after the start, the list still being
+empty, and came back by themselves with their guide 300 s after the server had them again.
+
 #### The release gate can mistake a checksum in the macOS library's signature for a file path
 
 **Opened 2026-12-26, from the `0.14.11` release; LOW; release tooling; confirmed.** `tools/check_release_zip.py` looks for
@@ -38,21 +115,21 @@ answer is trusted. Reproduced: `FP_EXPECT_KEEP=1 BIN=pvr_harness tests/glue/run.
 
 **Fixed 2026-12-25 (`0.14.11` and `0.13.11`):** the first option. An empty channel list in place of one with something in it is
 refused, logged once and asked for again a minute later; one that is still empty then is believed
-(`ShouldKeepHeldLineup()`). A failed fetch in between starts the minute again, since a server that went away is still
+(`ShouldRefuseEmptyLineup()`). A failed fetch in between starts the minute again, since a server that went away is still
 coming up. An empty group list beside a list of channels is treated the same way; it removed every group. The guide fetch
 waits for the channel list, as after any failed one. The background thread is woken when the minute starts, because one
 of Kodi's own threads may have got the answer, and waits for the due time rather than a fixed minute: in the first live
 run an event that woke it in between made the second look come after 78 s. Left as they are:
 
 - **The first load after a Kodi start.** The addon holds nothing yet to compare with, and Kodi does not tell it what is
-  in its database, so an empty list right then is still believed
-  (`OPEN_ITEMS.md`, "An empty channel list at the first load after a Kodi start still wipes Kodi's channels").
+  in its database, so an empty list right then is still believed (fixed 2026-12-26, "An empty channel list at the first
+  load after a Kodi start still wipes Kodi's channels" above).
 - **Recordings.** An empty list is what deleting the last recording gives, and a wrong one is corrected at the next
   refresh, within about five minutes.
 - **A list that stays empty for longer than a minute.** It is believed, and without realtime updates the next look is
   the next guide or channel refresh, hours later, as before. How long a real restore answers `[]`, rather than an error,
-  was not measured (`OPEN_ITEMS.md`, "A channel list that stays empty for over a minute is believed, and may then stay
-  empty for hours").
+  was not measured (fixed 2026-12-26, "A channel list that stays empty for over a minute is believed, and may then stay
+  empty for hours" above).
 
 A second independent review, of the merged code, found two faults, fixed the same day. The wake after an empty answer
 and the second look both ran the settings syncs, so a padding edit the server kept refusing used up its three retries in
