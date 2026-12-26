@@ -83,8 +83,7 @@ With `0.14.11` a recording stopped at 303 s, renamed and seen again after a Kodi
 played to its end and renamed was unwatched again. With the fix both were kept, Kodi resumed at the saved second, a
 position saved by quitting Kodi during playback and one saved with the server down were there after a restart, and
 "mark as watched" and "unwatched" held. The channel name was shown where it had been empty. What `0.14.11` had stored
-was gone after the update, as described. The `Omega` port did the same on Kodi 21 (Linux), against `0.13.11`. Not checked
-with a real Dispatcharr.
+was gone after the update, as described. The `Omega` port did the same on Kodi 21 (Linux), against `0.13.11`.
 
 **Checked live on Windows 2026-12-26**, the same way, with the final code after the file fixes: Kodi 22.0 RC2, and Kodi 21.3
 with the `Omega` port. On both, marks and positions outlived renames, restarts and quitting during playback, and eight
@@ -93,6 +92,13 @@ meanwhile once it was let go; a watched recording played right after that stayed
 position saved by quitting while another program held the file was there at the next start, from the `.tmp` where the file
 could be neither replaced nor written. On Kodi 21 on Linux the final port passed the renames and restarts too, and kept a
 file and a `.tmp` that could not be read at the start.
+
+**Checked live with a real Dispatcharr (0.35.1) 2026-12-26**, on Linux with the merged code's CI builds: Kodi 21.3 with
+the `Omega` one, then Kodi 22.0 RC2 with the `Piers` one, on one disposable ten-minute recording renamed through
+`update-metadata/`. A resume point set on Kodi 21 while the recording was still being made (247 s) was there after a rename
+and a restart, and playback of the finished recording started at that second; played to its end it was watched, and still
+was after another rename and restart. Kodi 22 took over that mark and kept it, with a new resume point (306 s), through the
+same. Both showed every recording's channel name as Dispatcharr has it. Not checked on Android or CoreELEC.
 
 #### An empty channel list at the first load after a Kodi start still wipes Kodi's channels
 
