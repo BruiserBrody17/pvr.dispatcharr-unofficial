@@ -18,8 +18,8 @@
 # a "-suffix" in an addon version as a revision; tools/tests/test_version_sync.py checks that the two agree.
 
 PKG_NAME="pvr.dispatcharr-unofficial"
-PKG_VERSION="0.13.11-Omega"
-PKG_SHA256="082d4ebd2355b6e5bda36d7798b0d16d92175cbace50c795917793581bd11d7a"
+PKG_VERSION="0.13.12-Omega"
+PKG_SHA256="0000000000000000000000000000000000000000000000000000000000000000"
 PKG_REV="1"
 PKG_ARCH="any"
 PKG_LICENSE="GPL-2.0-or-later"
