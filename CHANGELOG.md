@@ -13,9 +13,10 @@ compare against.
 ## [Unreleased]
 
 **Before you update:** the resume points and watched marks your recordings have now disappear once with this version,
-because the addon starts keeping them itself (below) and cannot read the ones Kodi stored. The audio, subtitle and zoom
-settings Kodi remembers for a recording are reset too, and a Kodi favourite that points at a recording has to be added
-again. The same happens to these two when a recording or its channel is renamed.
+because the addon starts keeping them itself (below) and cannot read the ones Kodi stored. The last-played time and the
+audio, subtitle and zoom settings Kodi remembers for a recording are reset too, and a Kodi favourite that points at a
+recording has to be added again. All of these except the resume points and watched marks are lost again whenever a
+recording or its channel is renamed.
 
 ### Changed
 
