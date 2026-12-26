@@ -101,7 +101,7 @@ commit after the last one here (`git log --oneline <last>..Omega`), port or deci
 
 ### Ported to Omega
 
-Last `Piers` commit accounted for: **`4d44f5f`**. As above, in the other direction: list every `Piers` commit after it
+Last `Piers` commit accounted for: **`bbf32ec`**. As above, in the other direction: list every `Piers` commit after it
 (`git log --oneline <last>..Piers`), port it to `Omega` or record why not, and move "last accounted for" forward. A
 commit that only edits this file (it exists on `Piers` alone) needs no row, nor does the merge `890ed3b`. Most `Piers`-only commits are Kodi 22 work
 with nothing to port; the first sweep (2026-10-19) went back to the split.
@@ -397,6 +397,7 @@ with nothing to port; the first sweep (2026-10-19) went back to the split.
 | `95308a8` | `b7db7ef` (`git cherry-pick -x` form, without `[skip ci]`; the background loop's syncs by hand, since `Omega` has no held settings writes; fast-forwarded) | The retried settings syncs have their own due time, and a refused empty channel list is looked at again whatever its age. Live on Kodi 21 as well. |
 | `469b9ed`, `1a17e23` | not ported: `Piers` release line | `0.14.11` and its CoreELEC checksum; `Omega` has its own `0.13.11` (`c581bc0`, `b150b57`). |
 | `4d44f5f` | `338277b` (by hand, the same text; the counts differ, and the changelog note is `Piers` only) | An open item on the release gate and the macOS library's signature, docs only |
+| `bbf32ec` | `0363724` (`git cherry-pick -x`, without `[skip ci]`; the item counts by hand) | The release gate leaves out a macOS signature's checksums where they match the page they cover |
 
 ## Dependencies that differ by Kodi release
 
