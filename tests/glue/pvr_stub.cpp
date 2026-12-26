@@ -86,6 +86,8 @@ static char* get_addon_path(const KODI_ADDON_BACKEND_HDL)
 // recording transfer while g_throwInRecordingTransfer is set, throws std::bad_alloc (Kodi allocates in both).
 std::atomic<const char*> g_throwOnSetting{nullptr};
 std::atomic<bool> g_throwInRecordingTransfer{false};
+// Called for each entry the addon hands over, on its thread. Set with no call in progress.
+std::function<void()> g_onChannelTransfer, g_onRecordingTransfer;
 static bool lookup(const char* id, std::string& out)
 {
   const char* throwOn = g_throwOnSetting.load();
@@ -173,38 +175,62 @@ static bool fs_mkdir(void*, const char* f)
 {
   return mkdir(f, 0755) == 0;
 }
+// Whether `path` ends with the name in a g_refuse... or g_fail... switch.
+static bool names(const std::atomic<const char*>& what, const char* path)
+{
+  const char* end = what.load();
+  const std::string_view p(path);
+  return end && p.size() >= strlen(end) && p.substr(p.size() - strlen(end)) == end;
+}
+// A file held without letting others delete it, as most programs on Windows hold one.
+std::atomic<const char*> g_refuseDeleteOf{nullptr};
 static bool fs_delete(void*, const char* f)
 {
-  return unlink(f) == 0;
+  return !names(g_refuseDeleteOf, f) && unlink(f) == 0;
 }
+// 1: only over an existing file, as on Windows; 2: always.
+std::atomic<int> g_refuseRename{0};
 static bool fs_rename(void*, const char* a, const char* b)
 {
+  struct stat st;
+  if (g_refuseRename == 2 || (g_refuseRename == 1 && stat(b, &st) == 0))
+    return false;
   return rename(a, b) == 0;
 }
 // A file another program holds: opening a path that ends with this for reading fails, though it exists.
 std::atomic<const char*> g_refuseOpenOf{nullptr};
+// The same for writing, and a file that opens but whose reads fail (a range another program has locked).
+std::atomic<const char*> g_refuseWriteOf{nullptr}, g_failReadOf{nullptr};
+// A write takes half of what it is given.
+std::atomic<bool> g_diskFull{false};
+static std::atomic<void*> g_failingFile{nullptr};
 static void* fs_open(void*, const char* f, unsigned int)
 {
-  const char* refused = g_refuseOpenOf.load();
-  if (refused && std::string_view(f).size() >= strlen(refused) &&
-      std::string_view(f).substr(std::string_view(f).size() - strlen(refused)) == refused)
+  if (names(g_refuseOpenOf, f))
     return nullptr;
-  return fopen(f, "rb");
+  void* file = fopen(f, "rb");
+  if (names(g_failReadOf, f))
+    g_failingFile = file;
+  return file;
 }
 static void* fs_openw(void*, const char* f, bool)
 {
-  return fopen(f, "wb");
+  return names(g_refuseWriteOf, f) ? nullptr : fopen(f, "wb");
 }
 static ssize_t fs_read(void*, void* fp, void* p, size_t n)
 {
+  if (fp == g_failingFile)
+    return -1;
   return (ssize_t)fread(p, 1, n, (FILE*)fp);
 }
 static ssize_t fs_write(void*, void* fp, const void* p, size_t n)
 {
-  return (ssize_t)fwrite(p, 1, n, (FILE*)fp);
+  return (ssize_t)fwrite(p, 1, g_diskFull ? n / 2 : n, (FILE*)fp);
 }
 static void fs_close(void*, void* fp)
 {
+  if (fp == g_failingFile)
+    g_failingFile = nullptr;
   fclose((FILE*)fp);
 }
 static void fs_flush(void*, void* fp)
@@ -280,6 +306,8 @@ void InitKodiStub()
 // ---------------- PVR callbacks
 static void t_chan(void*, const PVR_HANDLE h, const PVR_CHANNEL* c)
 {
+  if (g_onChannelTransfer)
+    g_onChannelTransfer();
   auto* r = (Collected*)h;
   std::lock_guard<std::mutex> g(r->mu);
   r->channels.push_back(*c);
@@ -328,6 +356,8 @@ static void t_rec(void*, const PVR_HANDLE h, const PVR_RECORDING* c)
 {
   if (g_throwInRecordingTransfer)
     throw std::bad_alloc();
+  if (g_onRecordingTransfer)
+    g_onRecordingTransfer();
   auto* r = (Collected*)h;
   std::lock_guard<std::mutex> g(r->mu);
   r->recordings.push_back(*c);

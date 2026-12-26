@@ -765,10 +765,16 @@ private:
   // Writes the file when something changed since the last write; the serialization
   // happens under the lock, the file I/O after it.
   void SaveRecordingEpgLinksIfDirty();
-  // False while the file is there but cannot be opened. Called by the save below, under its mutex.
+  // False while the file is there but cannot be read. Called by the one below, under the save mutex.
   bool LoadRecordingPlayStates();
-  // Reads the file first if that has not succeeded yet, then writes it when something changed.
-  void SaveRecordingPlayStatesIfDirty();
+  // At the start, before each list for Kodi and at the end. Does nothing once the file was read.
+  void LoadRecordingPlayStatesIfNeeded();
+  // After a call from Kodi changed something. While the file was not read yet this asks Kodi for a new list instead,
+  // which reads it and gives Kodi what it holds.
+  void SaveChangedRecordingPlayState();
+  // Writes the file when something changed since the last write. False when that is still to do.
+  bool SaveRecordingPlayStatesIfDirty();
+  void SaveRecordingPlayStatesAtShutdown();
   // Looks up one recording by id -- shared by
   // OpenRecordedStream() (needs the recording's
   // isInProgress/hlsDirStillPresent flags right before playback) and UpdateTimer()'s extend-recording branch (needs

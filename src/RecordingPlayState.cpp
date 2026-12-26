@@ -14,6 +14,12 @@ namespace
 {
 constexpr int kFormatVersion = 1;
 
+void DropLeastRecentlyChanged(RecordingPlayStateMap& states)
+{
+  states.erase(std::min_element(states.begin(), states.end(),
+                                [](const auto& a, const auto& b) { return a.second.changedAt < b.second.changedAt; }));
+}
+
 bool Store(RecordingPlayStateMap& states, int recordingId, RecordingPlayState state, time_t now)
 {
   const auto it = states.find(recordingId);
@@ -28,10 +34,7 @@ bool Store(RecordingPlayStateMap& states, int recordingId, RecordingPlayState st
       it->second.playCount == state.playCount && it->second.positionSeconds == state.positionSeconds)
     return false;
   if (it == states.end() && states.size() >= kMaxRecordingPlayStates)
-  {
-    states.erase(std::min_element(states.begin(), states.end(), [](const auto& a, const auto& b)
-                                  { return a.second.changedAt < b.second.changedAt; }));
-  }
+    DropLeastRecentlyChanged(states);
   state.changedAt = now;
   states[recordingId] = state;
   return true;
@@ -99,6 +102,18 @@ bool SetRecordingPosition(RecordingPlayStateMap& states, int recordingId, time_t
   state.recordingStartTime = recordingStartTime;
   state.positionSeconds = std::max(0, positionSeconds);
   return Store(states, recordingId, state, now);
+}
+
+void MergeStoredPlayStates(RecordingPlayStateMap& states, const RecordingPlayStateMap& stored)
+{
+  for (const auto& [id, old] : stored)
+  {
+    const auto [it, added] = states.emplace(id, old);
+    if (!added && it->second.recordingStartTime == old.recordingStartTime)
+      it->second.playCount = std::max(it->second.playCount, old.playCount);
+  }
+  while (states.size() > kMaxRecordingPlayStates)
+    DropLeastRecentlyChanged(states);
 }
 
 RecordingPlayState LookupRecordingPlayState(const RecordingPlayStateMap& states, int recordingId,

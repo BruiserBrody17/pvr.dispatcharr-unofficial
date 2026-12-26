@@ -698,6 +698,7 @@ void PVRDispatcharr::TakePaddingHandoff()
   // Taken once, whatever it holds: a failed push is retried in memory like any other edit, and a file left behind
   // would push the same edit again at every start, over a value changed on the server since.
   kodi::vfs::DeleteFile(path);
+  kodi::vfs::DeleteFile(path + ".tmp"); // an unfinished save of an older one, which the next save would put in place
   dispatcharr::PaddingHandoff handoff;
   if (!dispatcharr::ParsePaddingHandoff(text, handoff) || !handoff.Any())
     return;
@@ -985,7 +986,7 @@ void PVRDispatcharr::Initialise()
   constructionPadding.preAtStart = kodi::addon::GetSettingInt("recording_pre_offset_minutes", -1);
   constructionPadding.postAtStart = kodi::addon::GetSettingInt("recording_post_offset_minutes", -1);
   LoadRecordingEpgLinks();
-  SaveRecordingPlayStatesIfDirty(); // reads the file first
+  LoadRecordingPlayStatesIfNeeded();
   LoadRecurringAdoptionState();
   {
     const Config effective = EffectiveConfig(m_constructionConfig);
@@ -1445,6 +1446,30 @@ void PVRDispatcharr::Shutdown()
   // m_shuttingDown is set, so the list should be empty here, but a joinable std::thread still in it when the member is
   // destroyed would be std::terminate, so that is not left to the check alone.
   JoinDetachedThreads();
+  SaveRecordingPlayStatesAtShutdown();
+}
+
+// Quitting Kodi during playback sets the position moments before this, so a file held just then gets a short wait.
+void PVRDispatcharr::SaveRecordingPlayStatesAtShutdown()
+try
+{
+  for (int attempt = 0; attempt < 5; attempt++)
+  {
+    if (attempt > 0)
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    {
+      std::lock_guard<std::mutex> lock(m_recordingPlayStatesMutex);
+      if (!m_recordingPlayStatesDirty)
+        return;
+    }
+    LoadRecordingPlayStatesIfNeeded();
+    if (SaveRecordingPlayStatesIfDirty())
+      return;
+  }
+}
+catch (...)
+{
+  LogEscapedException(__func__);
 }
 
 void PVRDispatcharr::JoinDetachedThreads()
@@ -2015,18 +2040,26 @@ void PVRDispatcharr::AdoptExistingRecurringRulesOnce(std::vector<RecurringRule>&
 }
 
 // Writes `text` to `path` so a reader never sees a half-written file: it goes to
-// "<path>.tmp" first and is renamed over the target. Both state files this is used
-// for (recurring_rule_adoption.json, recording_epg_links.json) were written by
-// truncating the real file and then writing it, so a power cut or a killed Kodi
-// in between left a truncated file the loader then discards whole -- for the
-// guide links that loses programmes the guide has already dropped, which cannot
-// be rebuilt (found by the 2026-10-04 hardening sweep). Where the rename over an
-// existing file is refused, the old file is removed first and the rename retried;
-// if that also fails the text is written straight to the target, as before, so a
-// save is never lost for want of a rename.
+// "<path>.tmp" first and is renamed over the target. The state files used to be
+// written by truncating the real file and then writing it, so a power cut or a
+// killed Kodi in between left a truncated file the loader then discards whole --
+// for the guide links that loses programmes the guide has already dropped, which
+// cannot be rebuilt (found by the 2026-10-04 hardening sweep). Where the rename
+// over an existing file is refused (Windows), the old file is removed first and the
+// rename retried; if that also fails the text is written straight to the target, so
+// a save is never lost for want of a rename.
+//
+// A complete ".tmp" is never older than the target, which LoadRecordingPlayStates()
+// relies on: nothing is written to the target while a ".tmp" cannot be replaced.
+// The last complete copy on disk is never truncated: not a target for a ".tmp" that
+// could not be written whole (a full disk), and not a ".tmp" that is the only one.
 static bool WriteStateFileAtomically(const std::string& path, const std::string& text)
 {
   const std::string tmpPath = path + ".tmp";
+  // The only copy, after a save that failed in every way below, or a Kodi killed in one: not to be truncated.
+  if (!kodi::vfs::FileExists(path, false) && kodi::vfs::FileExists(tmpPath, false) &&
+      !kodi::vfs::RenameFile(tmpPath, path))
+    return false;
   bool written = false;
   {
     kodi::vfs::CFile file;
@@ -2034,7 +2067,14 @@ static bool WriteStateFileAtomically(const std::string& path, const std::string&
     {
       written = file.Write(text.data(), text.size()) == static_cast<ssize_t>(text.size());
       file.Close();
+      if (!written)
+      {
+        kodi::vfs::DeleteFile(tmpPath);
+        return false;
+      }
     }
+    else if (kodi::vfs::FileExists(tmpPath, false) || kodi::vfs::FileExists(path, false))
+      return false;
   }
   if (written)
   {
@@ -2044,16 +2084,18 @@ static bool WriteStateFileAtomically(const std::string& path, const std::string&
     if (kodi::vfs::RenameFile(tmpPath, path))
       return true;
   }
-  kodi::vfs::DeleteFile(tmpPath);
   kodi::vfs::CFile file;
   if (!file.OpenFileForWrite(path, true))
     return false;
   const bool direct = file.Write(text.data(), text.size()) == static_cast<ssize_t>(text.size());
   file.Close();
+  if (direct)
+    kodi::vfs::DeleteFile(tmpPath);
   return direct;
 }
 
-// The whole of a state file into `text`; false, with nothing read, when it is absent or cannot be opened.
+// The whole of a state file into `text`; false, with `text` empty, when it is absent or cannot be opened or read. Part
+// of a file is never handed out: it would look like a damaged one.
 static bool ReadStateFile(const std::string& path, std::string& text)
 {
   text.clear();
@@ -2067,7 +2109,9 @@ static bool ReadStateFile(const std::string& path, std::string& text)
   while ((got = file.Read(buffer, sizeof(buffer))) > 0)
     text.append(buffer, static_cast<std::size_t>(got));
   file.Close();
-  return true;
+  if (got < 0)
+    text.clear();
+  return got >= 0;
 }
 
 // `name` in the addon's user directory (created first if it does not exist yet), through WriteStateFileAtomically().
@@ -3764,70 +3808,88 @@ void PVRDispatcharr::SaveRecordingEpgLinksIfDirty()
 bool PVRDispatcharr::LoadRecordingPlayStates()
 {
   const std::string path = kodi::addon::GetUserPath("recording_play_state.json");
+  const std::string leftover = path + ".tmp";
   std::string text;
-  bool fromLeftover = false;
-  if (!ReadStateFile(path, text))
-  {
-    // There, but held by another program (a virus scanner, a backup) or failing: not the same as none.
-    if (kodi::vfs::FileExists(path, false))
-      return false;
-    // On Windows a save deletes the old file before it renames the new one over it (WriteStateFileAtomically()), so a
-    // Kodi killed in between leaves only the new one, complete.
-    if (!ReadStateFile(path + ".tmp", text))
-      return true;
-    fromLeftover = true;
-  }
-
   dispatcharr::RecordingPlayStateMap loaded;
-  if (!dispatcharr::ParseRecordingPlayStates(text, loaded))
+  bool needsSave = false;
+  // A file that is there but held by another program (a virus scanner, a backup) or failing is neither none nor a
+  // damaged one: nothing may be written before it was read.
+  const bool leftoverThere = kodi::vfs::FileExists(leftover, false);
+  if (leftoverThere && !ReadStateFile(leftover, text))
+    return false;
+  // What a save could not finish, on a file another program held or in a Kodi killed meanwhile. Complete, it is the
+  // newer of the two (WriteStateFileAtomically()); cut short, it does not parse.
+  if (leftoverThere && dispatcharr::ParseRecordingPlayStates(text, loaded))
   {
-    if (fromLeftover)
-      return true;
+    needsSave = !kodi::vfs::RenameFile(leftover, path);
+  }
+  else if (!ReadStateFile(path, text))
+  {
+    return !kodi::vfs::FileExists(path, false);
+  }
+  else if (!dispatcharr::ParseRecordingPlayStates(text, loaded))
+  {
     // Set aside rather than overwritten by the next save: nothing can rebuild it.
     kodi::vfs::DeleteFile(path + ".unreadable");
-    kodi::vfs::RenameFile(path, path + ".unreadable");
-    kodi::Log(ADDON_LOG_WARNING, "pvr.dispatcharr-unofficial: the file with the recordings' watched marks and resume "
-                                 "points is unreadable; starting a new one and keeping it as "
-                                 "recording_play_state.json.unreadable");
+    const bool kept = kodi::vfs::RenameFile(path, path + ".unreadable");
+    kodi::Log(ADDON_LOG_WARNING,
+              "pvr.dispatcharr-unofficial: the file with the recordings' watched marks and resume points is damaged; "
+              "starting a new one%s",
+              kept ? " and keeping it as recording_play_state.json.unreadable" : "");
     return true;
   }
   std::lock_guard<std::mutex> lock(m_recordingPlayStatesMutex);
-  // What was set while the file could not be opened is newer than what it holds.
-  m_recordingPlayStates.insert(loaded.begin(), loaded.end());
-  if (fromLeftover)
+  dispatcharr::MergeStoredPlayStates(m_recordingPlayStates, loaded);
+  if (needsSave)
     m_recordingPlayStatesDirty = true;
   return true;
 }
 
-void PVRDispatcharr::SaveRecordingPlayStatesIfDirty()
+void PVRDispatcharr::LoadRecordingPlayStatesIfNeeded()
 {
   std::lock_guard<std::mutex> saveLock(m_recordingPlayStatesSaveMutex);
-  // Never written before it was read: that would replace everything in it with this session's few entries.
+  if (m_recordingPlayStatesLoaded)
+    return;
+  m_recordingPlayStatesLoaded = LoadRecordingPlayStates();
   if (!m_recordingPlayStatesLoaded)
+    kodi::Log(ADDON_LOG_WARNING, "pvr.dispatcharr-unofficial: the file with the recordings' watched marks and resume "
+                                 "points cannot be read; trying again later");
+}
+
+void PVRDispatcharr::SaveChangedRecordingPlayState()
+{
+  bool loaded = false;
   {
-    m_recordingPlayStatesLoaded = LoadRecordingPlayStates();
-    if (!m_recordingPlayStatesLoaded)
-    {
-      kodi::Log(ADDON_LOG_WARNING, "pvr.dispatcharr-unofficial: the file with the recordings' watched marks and resume "
-                                   "points cannot be opened; trying again later");
-      return;
-    }
+    std::lock_guard<std::mutex> saveLock(m_recordingPlayStatesSaveMutex);
+    loaded = m_recordingPlayStatesLoaded;
   }
+  if (loaded)
+    SaveRecordingPlayStatesIfDirty();
+  else
+    TriggerRecordingUpdate();
+}
+
+bool PVRDispatcharr::SaveRecordingPlayStatesIfDirty()
+{
+  std::lock_guard<std::mutex> saveLock(m_recordingPlayStatesSaveMutex);
   std::string text;
   {
     std::lock_guard<std::mutex> lock(m_recordingPlayStatesMutex);
     if (!m_recordingPlayStatesDirty)
-      return;
+      return true;
+    // Never written before it was read: that would replace everything in it with this session's few entries.
+    if (!m_recordingPlayStatesLoaded)
+      return false;
     text = dispatcharr::SerializeRecordingPlayStates(m_recordingPlayStates);
     m_recordingPlayStatesDirty = false;
   }
-  if (!SaveStateFile("recording_play_state.json", text))
-  {
-    kodi::Log(ADDON_LOG_WARNING,
-              "pvr.dispatcharr-unofficial: could not save the recordings' watched marks and resume points");
-    std::lock_guard<std::mutex> lock(m_recordingPlayStatesMutex);
-    m_recordingPlayStatesDirty = true; // try again next time
-  }
+  if (SaveStateFile("recording_play_state.json", text))
+    return true;
+  kodi::Log(ADDON_LOG_WARNING,
+            "pvr.dispatcharr-unofficial: could not save the recordings' watched marks and resume points");
+  std::lock_guard<std::mutex> lock(m_recordingPlayStatesMutex);
+  m_recordingPlayStatesDirty = true; // try again next time
+  return false;
 }
 
 // ---------------------------------------------------------------------
@@ -4736,7 +4798,10 @@ try
     return PVR_ERROR_NO_ERROR;
 
   EnsureRecordingsLoaded();
-  SaveRecordingPlayStatesIfDirty(); // after a save that failed, or a file that could not be read yet
+  // For a file that could not be read before, or a save that failed. Read here and nowhere later in a session: until
+  // Kodi has this list it holds, and hands back, the zeros it was given instead.
+  LoadRecordingPlayStatesIfNeeded();
+  SaveRecordingPlayStatesIfDirty();
   // Copied out under the lock, then processed lock-free below -- matches
   // GetTimers()'s own established pattern (see its own comment), needed
   // here now that this loop also calls ResolveRecordingBroadcastId(),
@@ -4883,7 +4948,7 @@ try
                                            recording.GetRecordingTime(), count, std::time(nullptr)))
       m_recordingPlayStatesDirty = true;
   }
-  SaveRecordingPlayStatesIfDirty();
+  SaveChangedRecordingPlayState();
   return PVR_ERROR_NO_ERROR;
 }
 catch (...)
@@ -4902,7 +4967,7 @@ try
                                           recording.GetRecordingTime(), lastPlayedPosition, std::time(nullptr)))
       m_recordingPlayStatesDirty = true;
   }
-  SaveRecordingPlayStatesIfDirty();
+  SaveChangedRecordingPlayState();
   return PVR_ERROR_NO_ERROR;
 }
 catch (...)
@@ -5191,7 +5256,7 @@ try
     if (m_recordingPlayStates.erase(id) > 0)
       m_recordingPlayStatesDirty = true;
   }
-  SaveRecordingPlayStatesIfDirty();
+  SaveChangedRecordingPlayState();
   return PVR_ERROR_NO_ERROR;
 }
 catch (...)
