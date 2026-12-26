@@ -2366,6 +2366,23 @@ int main(int argc, char** argv)
     if (const char* want = getenv("FP_EXPECT_CHANNELS"))
       if (last.channels != (size_t)atoi(want))
         FAIL("%zu channels in the last lists, expected %s", last.channels, want);
+    // FP_EXPECT_GROUPS=<n>: the same for the groups.
+    if (const char* want = getenv("FP_EXPECT_GROUPS"))
+      if (last.groups != (size_t)atoi(want))
+        FAIL("%zu groups in the last lists, expected %s", last.groups, want);
+    // FP_EXPECT_REFUSED=<4 digits>: whether Kodi was given an error (1) or an answer (0) for the channels and the
+    // groups of the baseline, then for those of the last lists. An error makes Kodi keep what its database has.
+    if (const char* want = getenv("FP_EXPECT_REFUSED"))
+    {
+      std::string seen;
+      for (int e : {base.eChannels, base.eGroups, last.eChannels, last.eGroups})
+        seen += e == PVR_ERROR_NO_ERROR ? '0' : '1';
+      if (seen != want)
+        FAIL("the channel and group lists at first and at the end were refused as %s, expected %s", seen.c_str(), want);
+    }
+    // FP_EXPECT_EPG=1: the last lists have a guide for the first channel.
+    if (getenv("FP_EXPECT_EPG") && last.epg == 0)
+      FAIL("no guide for channel %u in the last lists", epgChannel);
     // FP_EXPECT_IDS=1: no channel or recording reached Kodi with an id the addon could not read.
     if (getenv("FP_EXPECT_IDS") && zeroIds)
       FAIL("%d channel or recording entries were handed to Kodi with id 0 (or a channel id past INT_MAX)", zeroIds);
@@ -2410,6 +2427,14 @@ int main(int argc, char** argv)
     if (const char* n = getenv("FP_EXPECT_SLEEP_TRIGGERS"))
       if (sleepTriggers != atol(n))
         FAIL("%ld list triggers during the sleep, expected %s", sleepTriggers, n);
+    // FP_EXPECT_LIST_TRIGGERS=N: the same over the whole run, where a refresh could fall in or just before a sleep.
+    if (const char* n = getenv("FP_EXPECT_LIST_TRIGGERS"))
+    {
+      std::lock_guard<std::mutex> lock(g_epgTriggerMu);
+      const long seen = g_triggerCount - (long)g_epgTriggers.size();
+      if (seen != atol(n))
+        FAIL("%ld list triggers in all, expected %s", seen, n);
+    }
     // FP_EXPECT_TIMERS=<baseline>,<last>: how many timers Kodi had in the baseline and in the last lists.
     if (const char* want = getenv("FP_EXPECT_TIMERS"))
     {

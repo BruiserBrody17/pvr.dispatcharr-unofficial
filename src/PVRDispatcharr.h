@@ -941,10 +941,13 @@ private:
   // left alone for a short while. Recordings and timer rules have their
   // own, much shorter one (kRecordingsAndTimersFailureRetrySeconds).
   std::chrono::steady_clock::time_point m_channelsLastFailedAt{};
-  // When an empty channel or group list first came in place of one with something in it, zero otherwise; see
-  // dispatcharr::ShouldKeepHeldLineup(). Guarded by m_dataMutex.
+  // When an empty channel or group list first came in place of one with something in it, or as the first of this
+  // instance, zero otherwise; see dispatcharr::ShouldRefuseEmptyLineup(). Guarded by m_dataMutex.
   std::chrono::steady_clock::time_point m_channelsFirstEmptyAt{};
   std::chrono::steady_clock::time_point m_groupsFirstEmptyAt{};
+  // The channels came back after an empty list had been believed: timers and recordings listed meanwhile found no
+  // channel to take their guide link from, so they are refreshed once a guide has loaded. Guarded by m_dataMutex.
+  bool m_timersWantGuide = false;
   std::chrono::steady_clock::time_point m_epgLastFailedAt{};
   // Consecutive /output/epg failures that were a durable rejection (a 4xx,
   // chiefly the Network Access 403) rather than an outage -- see

@@ -463,9 +463,15 @@ isn't lost until the next real change. Also see
 `recurring_rule_timezone` options list the same zones (drift between them
 already caused one real regression, 2026-09-09).
 
-2026-12-25: `ShouldKeepHeldLineup()`: an empty list in place of a full one is refused at first and for a minute after,
+2026-12-25: `ShouldRefuseEmptyLineup()`: an empty list in place of a full one is refused at first and for a minute after,
 then believed; with nothing held it is believed at once. The wiring is nine `fault_probe` entries in `tests/glue/ci.sh`
 (`docs/CLOSED_ITEMS.md`, "A successful empty channel list wipes Kodi's channels").
+
+2026-12-26: the same function also for the first answer of a new instance; a believed
+empty list is not refused again. `ChannelListMaxAge()`: five minutes for an empty list, or less if less is configured.
+`EmptyLineupRecheckDueAt()`: a failed look waits for its retry gate, without which the background thread would run once a
+second for a whole outage. In the glue harness, five `fault_probe` entries (`docs/CLOSED_ITEMS.md`, "An empty channel list
+at the first load after a Kodi start still wipes Kodi's channels" and the entry after it).
 
 ### `ChannelNumber`
 

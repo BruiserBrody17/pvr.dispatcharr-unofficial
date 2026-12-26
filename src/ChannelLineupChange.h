@@ -3,6 +3,7 @@
 #include "DispatcharrTypes.h"
 #include "Staleness.h"
 
+#include <algorithm>
 #include <chrono>
 #include <map>
 #include <set>
@@ -56,21 +57,49 @@ inline bool HasChannelLineupChanged(const std::vector<Channel>& oldChannels, con
   return false;
 }
 
-// How long an empty answer must have stood before it replaces a list that had something in it.
+// How long an empty answer must have stood before it is believed.
 constexpr std::chrono::seconds kEmptyLineupConfirmAfter{60};
 
 // Whether a successful but empty channel (or group) list is refused in favour of the one held. Kodi deletes every
 // channel missing from an answer it is given, with that channel's own settings, and a server that is restoring or
 // rebuilding its lineup can answer the same `[]` as one that really has no channels. So the first empty answer after a
 // list with something in it only starts the clock, and one that still stands kEmptyLineupConfirmAfter later is
-// believed. `firstEmptyAt` is the zero time_point when the last answer was not empty. Nothing held is nothing to
-// protect: a server without channels is believed at once.
-inline bool ShouldKeepHeldLineup(bool holdsSome, bool answerIsEmpty, std::chrono::steady_clock::time_point firstEmptyAt,
-                                 std::chrono::steady_clock::time_point now)
+// believed. `firstEmptyAt` is the zero time_point when the last answer was not empty.
+//
+// The first answer of a new instance (`neverLoaded`) is treated the same: it holds nothing itself, but Kodi's database
+// may hold a whole lineup from the last run, which the addon has no way to ask about. Until the answer is believed Kodi
+// is given an error, as for a server that cannot be reached, and keeps what it has. An empty list that was believed is
+// nothing to protect.
+inline bool ShouldRefuseEmptyLineup(bool holdsSome, bool neverLoaded, bool answerIsEmpty,
+                                    std::chrono::steady_clock::time_point firstEmptyAt,
+                                    std::chrono::steady_clock::time_point now)
 {
-  if (!holdsSome || !answerIsEmpty)
+  if (!answerIsEmpty || (!holdsSome && !neverLoaded))
     return false;
   return firstEmptyAt == std::chrono::steady_clock::time_point{} || now - firstEmptyAt < kEmptyLineupConfirmAfter;
+}
+
+// How often a believed empty channel list is looked at again. Without realtime updates the next look was otherwise
+// the next guide or channel refresh, hours after the server had its channels back.
+constexpr std::chrono::minutes kEmptyLineupRecheckInterval{5};
+
+// How old the channel list held may get before it is fetched again: the configured interval, or
+// kEmptyLineupRecheckInterval while the list is empty.
+inline std::chrono::steady_clock::duration ChannelListMaxAge(bool holdsSome,
+                                                             std::chrono::steady_clock::duration configured)
+{
+  return holdsSome ? configured
+                   : std::min<std::chrono::steady_clock::duration>(configured, kEmptyLineupRecheckInterval);
+}
+
+// When the background thread should look at a believed empty list again. A failed look waits for its own retry gate:
+// `loadedAt` does not move then, and would leave the thread overdue, running once a second for the whole outage.
+inline std::chrono::steady_clock::time_point EmptyLineupRecheckDueAt(std::chrono::steady_clock::time_point loadedAt,
+                                                                     std::chrono::steady_clock::time_point lastFailedAt,
+                                                                     std::chrono::steady_clock::duration failureRetry)
+{
+  const auto dueAt = loadedAt + kEmptyLineupRecheckInterval;
+  return lastFailedAt == std::chrono::steady_clock::time_point{} ? dueAt : std::max(dueAt, lastFailedAt + failureRetry);
 }
 
 // The full "should EnsureChannelsLoaded() poke Kodi" decision: a real
