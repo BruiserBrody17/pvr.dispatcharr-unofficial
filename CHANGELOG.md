@@ -10,7 +10,12 @@ Versions before `0.2.0` aren't itemized here -- that was this project's
 initial scaffold and buildout, before it had any tagged releases to
 compare against.
 
-## [Unreleased]
+## [0.14.12] - 2026-12-26
+
+For Kodi 22 only, and still built against Kodi 22.0 RC1, so it is a pre-release like `0.14.11`; it also runs on Kodi
+22.0 RC2. Kodi 21 users want `0.13.12` (tag `0.13.12-Omega`), which has the same changes. It bundles `timeshift_buffer`
+`0.8.25` and `recording_edl` `0.2.6`, the same as `0.14.11`, so neither needs redeploying if you have them. It carries the
+same eight downloads as `0.14.11`.
 
 **Before you update:** the resume points and watched marks your recordings have now disappear once with this version,
 because the addon starts keeping them itself (below) and cannot read the ones Kodi stored. The last-played time and the

@@ -35,7 +35,7 @@ body:
         For the addon: Kodi's Add-ons -> My add-ons -> PVR clients ->
         Dispatcharr PVR Client (Unofficial). For a plugin: Dispatcharr's
         own Plugins page.
-      placeholder: "e.g. 0.14.11"
+      placeholder: "e.g. 0.14.12"
     validations:
       required: true
 
