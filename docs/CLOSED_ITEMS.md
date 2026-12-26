@@ -36,7 +36,10 @@ the code before the fix; the group one also fails without the notice to Kodi.
 second time with an empty channel list from the server: `0.14.11` left 0 of 6 TV channels and none of the server's
 groups, and they were still gone 75 s after the list was back. With the fix all six stayed under the same Kodi ids,
 with their guide and groups. An empty group list at the start left the groups for the first minute and removed them at
-the check a minute later. Not checked on Kodi 21, nor against a real restore.
+the check a minute later. On Kodi 21 (Linux, the `Omega` port) the channels behaved the same: 0 of 6 left with `0.13.11`,
+all six kept with the fix. Its groups stayed listed in every case, also after the empty group list was believed: Kodi 21
+takes the members out of a group but drops the empty group only when it next loads its database
+(`LoadFromDatabase` in its `PVRChannelGroups.cpp`). Not checked against a real restore.
 
 #### A channel list that stays empty for over a minute is believed, and may then stay empty for hours
 
@@ -75,13 +78,13 @@ list each time.
 
 Tests: the two intervals in `tests/test_channel_lineup_change.cpp`, and two `fault_probe` entries in the glue harness's
 `ci.sh` in which the channels return after a believed empty list, one of them beside an empty group list. They fail
-without the guide fetch, the refresh of timers and recordings, and the groups' second look. The five minutes
-themselves were run by hand in the harness, being too long for CI: channels
-back after a believed empty list came by themselves with their guide, on the second channel request, and with the server
-failing instead the background thread asked once a minute, not once a second.
+without the guide fetch, the refresh of timers and recordings, and the groups' second look. The five minutes themselves
+were run by hand in the harness, being too long for CI: channels back after a believed empty list came by themselves with
+their guide, on the second channel request, and with the server failing instead the background thread asked once a
+minute, not once a second.
 
-**Checked live 2026-12-26** in the same setup: the channels were removed a minute after the start, the list still being
-empty, and came back by themselves with their guide 300 s after the server had them again.
+**Checked live 2026-12-26** in the same setup, on Kodi 22 and 21: the channels were removed a minute after the start, the
+list still being empty, and came back by themselves with their guide 300 s after the server had them again.
 
 #### The release gate can mistake a checksum in the macOS library's signature for a file path
 
