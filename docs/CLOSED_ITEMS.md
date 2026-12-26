@@ -61,7 +61,8 @@ With `0.14.11` a recording stopped at 303 s, renamed and seen again after a Kodi
 played to its end and renamed was unwatched again. With the fix both were kept, Kodi resumed at the saved second, a
 position saved by quitting Kodi during playback and one saved with the server down were there after a restart, and
 "mark as watched" and "unwatched" held. The channel name was shown where it had been empty. What `0.14.11` had stored
-was gone after the update, as described. Not checked on Windows, on Kodi 21, or with a real Dispatcharr.
+was gone after the update, as described. The `Omega` port did the same on Kodi 21 (Linux), against `0.13.11`. Not checked
+on Windows or with a real Dispatcharr.
 
 #### An empty channel list at the first load after a Kodi start still wipes Kodi's channels
 
