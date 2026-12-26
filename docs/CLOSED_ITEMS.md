@@ -6,6 +6,25 @@
 
 ### Fixed
 
+#### The release gate can mistake a checksum in the macOS library's signature for a file path
+
+**Opened 2026-12-26, from the `0.14.11` release; LOW; release tooling; confirmed.** `tools/check_release_zip.py` looks for
+paths in every byte of a library, and a macOS one ends in a code signature that is mostly SHA-256 checksums, one for each
+4096 bytes of code. In `0.14.11`'s, bytes of one checksum read as `g:\zW`, which the "Windows drive path" pattern took for
+a path (shown to be that checksum: it matches the page it covers). The build is reproducible, so building again gave the
+same bytes. That release's library was signed again with 16384-byte pages (`codesign -f -s - -i <its identifier>
+--pagesize 16384`; the code is byte for byte the same), and the unchanged gate passed. Any release's macOS zip can meet
+this by chance. Fix: have the gate read the Mach-O signature and leave out only checksums that match the page they cover,
+with a test that a path anywhere else in the signature or the code still fails.
+
+**Fixed 2026-12-26, as proposed (branch `gate-macos-signature-checksums`).** `verified_code_hashes` reads the
+signature, recomputes the SHA-256 of each page of code, and `scan_member()` zeroes only the checksums that match before
+it looks for paths and blocklist terms. Such a checksum follows from bytes that are scanned themselves, so nothing can
+hide in one. The identifier, the requirements, a checksum that does not match and a signature it cannot read are
+scanned as before. Confirmed on the real files: the `0.14.11` library as first built, which the old gate refused, passes
+with all 280 of its checksums verified, and so do the kept macOS zips of the earlier releases of both lines (215 to 279
+each). Tests in `docs/TEST_COVERAGE.md`.
+
 #### A successful empty channel list wipes Kodi's channels
 
 **Opened 2026-12-19, from the 2026-12-19 eight-part sweep (fault injection); LOW; design decision; glue.**
