@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**78 open, 573 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**79 open, 573 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -51,6 +51,7 @@ confirmed. The open ones came from:
   0.35.0 answering a plugin's delete with a 500.
 - One from the 2026-12-24 review of the shorter guide refetch: channels mapped while a guide source refreshes.
 - One from the 2026-12-25 fix of the guide updates Kodi discards at its start: a later restart of Kodi's PVR manager.
+- One from a 2026-12-26 CI run: a glue scenario that can miss its own time window.
 
 Every sweep, audit and live check not named above has nothing left open; what each one found and how it was resolved is
 in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
@@ -60,7 +61,7 @@ in [CLOSED_ITEMS.md](CLOSED_ITEMS.md).
 | Open: Needs a live check | 6 |
 | Open: Fix known, not yet done | 21 |
 | Open: Architectural / concurrency | 4 |
-| Open: Release, CI and manual testing | 8 |
+| Open: Release, CI and manual testing | 9 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 19 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
@@ -615,6 +616,18 @@ were fixed the same day). The drivers are kept by the maintainer outside the rep
 in a parser that the example-based tests miss: the C++ driver at about 2,000 inputs per target with a fixed seed, the
 WebSocket client against fuzzed handshakes, about 3,000 file-server requests, and the plugins' pure helpers. The
 state-shape plugin targets belong in it only once their readers' widened exception handling has landed.
+
+#### The glue scenario "in-progress, new key while paused" can miss its own time window
+
+**Opened 2026-12-26, from a CI run; LOW; test reliability; glue harness only.** `ip_paused_new_key` failed once in
+`glue-harness` and passed when only that job was run again on the same commit, and in the CI runs since. Both failures
+were about the scenario's premise, not the addon: "no playlist fetch between 5.5 and 9.5 s after the last read", and then
+"the first refused request was not the keep-alive HEAD", which follows from it. The scenario changes the key only when it
+sees a playlist fetch in that window, so here the key never changed: no lookup was counted, and the resume got its data in
+11 ms. The window is 4 s wide and the fetches are 5 s apart, so a fetch just before 5.5 s puts the next one after 9.5 s; that a
+busy runner shifted the schedule that far is likely, not measured. Until it is fixed, a failure with the first message is
+this; one without it is not. Fix: start again from a new read when no fetch falls in the window, a bounded number of
+times, and return after a missed premise instead of going on to the checks that depend on it.
 
 ### Upstream (Dispatcharr) or documentation accuracy
 
