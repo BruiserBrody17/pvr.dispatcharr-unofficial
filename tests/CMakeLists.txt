@@ -92,6 +92,7 @@ add_executable(pvr_dispatcharr_tests
   test_dvr_access.cpp
   test_reusable_answer.cpp
   test_recording_epg_links.cpp
+  test_recording_play_state.cpp
   test_unprobeable_segment.cpp
   test_recurring_rule_renewal.cpp
   test_web_socket_frame.cpp
@@ -165,6 +166,7 @@ add_executable(pvr_dispatcharr_tests
   ${DISPATCHARR_SRC_DIR}/ManagedRecurringRule.cpp
   ${DISPATCHARR_SRC_DIR}/DvrAccess.cpp
   ${DISPATCHARR_SRC_DIR}/RecordingEpgLinks.cpp
+  ${DISPATCHARR_SRC_DIR}/RecordingPlayState.cpp
   ${DISPATCHARR_SRC_DIR}/WebSocketFrame.cpp
   ${DISPATCHARR_SRC_DIR}/SeriesRuleMatching.cpp
   ${DISPATCHARR_SRC_DIR}/SeriesRuleTextMatch.cpp

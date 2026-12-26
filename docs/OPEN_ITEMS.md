@@ -4,7 +4,7 @@
 
 ## Status at a glance
 
-**81 open, 561 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
+**80 open, 562 closed.** The closed entries are in [CLOSED_ITEMS.md](CLOSED_ITEMS.md), each with when and how it was
 confirmed. The open ones came from:
 
 - Two from the 2026-10-10 Tvheadend addon comparison ([PVR_HTS_COMPARISON.md](PVR_HTS_COMPARISON.md)); nothing is left
@@ -33,11 +33,10 @@ confirmed. The open ones came from:
   `tests/glue/README.md`, the audit history in `settings.xml`, and five groups of
   improvements (TROUBLESHOOTING coverage, the bug report template, the READMEs, Kodi's release notes, the contributor
   docs). Its inaccuracies and smaller conciseness fixes were made the same day.
-- Ten from the 2026-12-18 review sweep (eight read-only reviews against Dispatcharr 0.34.1's source and Kodi's
+- Nine from the 2026-12-18 review sweep (eight read-only reviews against Dispatcharr 0.34.1's source and Kodi's
   own source at the CI pins: test effectiveness by mutation, stale claims about Dispatcharr, drift between `Omega` and
-  `Piers`, and how Kodi's PVR core really calls the addon): one to check live, a
-  design decision on recordings' channel names, a few known fixes, lifecycle notes, a Kodi limitation and the mutation
-  pass's unfinished part. Its test gaps (on a test-only branch), stale comments and docs,
+  `Piers`, and how Kodi's PVR core really calls the addon): one to check live,
+  a few known fixes, lifecycle notes, a Kodi limitation and the mutation pass's unfinished part. Its test gaps (on a test-only branch), stale comments and docs,
   and branch drift were fixed the same day; three open entries gained new facts.
 - Eight from the 2026-12-19 eight-part sweep (eight read-only reviews run one after another: fault injection
   through the glue harness, a look ahead at Dispatcharr's `dev` branch, upgrades and saved state, logs against the
@@ -62,13 +61,12 @@ this branch's code); what each one found and how it was resolved here is in [CLO
 | Open: Needs a live check | 7 |
 | Open: Fix known, not yet done | 22 |
 | Open: Architectural / concurrency | 5 |
-| Open: Design decision needed | 1 |
 | Open: Release, CI and manual testing | 7 |
 | Open: Upstream (Dispatcharr) or documentation accuracy | 19 |
 | Open: Known gaps, deliberately deferred | 3 |
 | Open: Tooling (tools/) | 5 |
 | Open: Refactoring and optimization | 12 |
-| Closed (in CLOSED_ITEMS.md): Fixed | 502 |
+| Closed (in CLOSED_ITEMS.md): Fixed | 503 |
 | Closed (in CLOSED_ITEMS.md): Closed without a change (refuted, explained or harmless) | 49 |
 | Closed (in CLOSED_ITEMS.md): Project history and test infrastructure | 10 |
 
@@ -548,22 +546,6 @@ disabled or updated. `NoteKodiCameForChannels()` acts on the first call only, be
 likely an ordinary channel update. Channels asked for just before such a restart stay owed (`m_guideAsksOwed`) and are
 told at the next guide load, up to `epg_refresh_hours` later. It takes a guide load within moments of the restart.
 Option: repeat what is owed whenever Kodi comes for the channels without the addon having triggered it.
-
-### Design decision needed
-
-#### Recordings carry no channel name, and Kodi keys their resume state on a path that changes
-
-**Opened 2026-12-18, from the 2026-12-18 review sweep (Kodi's PVR call contract); LOW; display and data loss; untested
-side.** The recordings loop never calls `SetChannelName()`, and Kodi does not derive a recording's channel from its
-channel uid, so its channel label falls back to the provider name and JSON-RPC's `channel` is empty (`PVRGUIInfo.cpp`,
-`PVRRecording.cpp`). Separately, with `SetSupportsRecordingPlayCount(false)` Kodi keeps a recording's resume point and
-play count in its video database under a `pvr://` path built from the directory, title, season and episode, year,
-episode name, channel name, start time and id (`PVRRecordingsPath.cpp`), read once when it first sees the recording. A
-rename, Dispatcharr's later enrichment of the title or episode, or the placeholder title's replacement changes the path,
-so the state is gone after Kodi restarts (`TROUBLESHOOTING.md` notes it since 2026-12-18). Setting the channel name
-changes every path once, and again on a channel rename. The real fix for both is the play-count and last-position
-capabilities backed by an addon-side store keyed by recording id; decide whether that is worth it before setting the
-channel name.
 
 ### Release, CI and manual testing
 

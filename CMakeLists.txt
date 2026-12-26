@@ -112,6 +112,7 @@ set(DISPATCHARR_SOURCES
     src/ManagedRecurringRule.cpp
     src/DvrAccess.cpp
     src/RecordingEpgLinks.cpp
+    src/RecordingPlayState.cpp
     src/WebSocketFrame.cpp
     src/SeriesRuleMatching.cpp
     src/SeriesRuleTextMatch.cpp
@@ -176,6 +177,7 @@ set(DISPATCHARR_HEADERS
     src/DvrAccess.h
     src/ExceptionGuard.h
     src/RecordingEpgLinks.h
+    src/RecordingPlayState.h
     src/WebSocketFrame.h
     src/SeriesRuleMatching.h
     src/SeriesRuleTextMatch.h

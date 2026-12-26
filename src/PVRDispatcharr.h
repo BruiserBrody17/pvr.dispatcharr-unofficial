@@ -11,6 +11,7 @@
 #include "PaddingPush.h"
 #include "RefreshEvents.h"
 #include "RecordingEpgLinks.h"
+#include "RecordingPlayState.h"
 #include "StreamPropertyUtil.h"
 #include "TimerIdentity.h"
 
@@ -139,6 +140,9 @@ public:
                                          std::vector<kodi::addon::PVRStreamProperty>& properties) override;
   PVR_ERROR DeleteRecording(const kodi::addon::PVRRecording& recording) override;
   PVR_ERROR RenameRecording(const kodi::addon::PVRRecording& recording) override;
+  PVR_ERROR SetRecordingPlayCount(const kodi::addon::PVRRecording& recording, int count) override;
+  PVR_ERROR SetRecordingLastPlayedPosition(const kodi::addon::PVRRecording& recording, int lastPlayedPosition) override;
+  PVR_ERROR GetRecordingLastPlayedPosition(const kodi::addon::PVRRecording& recording, int& position) override;
   PVR_ERROR GetRecordingEdl(const kodi::addon::PVRRecording& recording,
                             std::vector<kodi::addon::PVREDLEntry>& edl) override;
   // Kodi always demuxes pvr://recordings/... via CInputStreamPVRRecording,
@@ -738,6 +742,14 @@ private:
   // or rename the older text in last. A damaged file is discarded whole on load, losing links the
   // guide can no longer rebuild. Taken before m_dataMutex, never inside it.
   std::mutex m_recordingEpgLinksSaveMutex;
+  // Watched marks and resume points, see RecordingPlayState.h. Under a mutex of its own: Kodi asks for a position while
+  // drawing the recordings list, which must not wait for a guide load holding m_dataMutex.
+  dispatcharr::RecordingPlayStateMap m_recordingPlayStates;
+  bool m_recordingPlayStatesDirty = false;
+  std::mutex m_recordingPlayStatesMutex;
+  // Held across serialize, write and rename, like m_recordingEpgLinksSaveMutex. Taken before the one above.
+  std::mutex m_recordingPlayStatesSaveMutex;
+  bool m_recordingPlayStatesLoaded = false; // guarded by the save mutex
   // Whether the one-time tagging of pre-existing recurring rules is finished, and
   // which rules are still to do -- see ManagedRecurringRule.h. Only touched from the
   // recording-refresh thread (and the constructor, before it starts).
@@ -753,6 +765,10 @@ private:
   // Writes the file when something changed since the last write; the serialization
   // happens under the lock, the file I/O after it.
   void SaveRecordingEpgLinksIfDirty();
+  // False while the file is there but cannot be opened. Called by the save below, under its mutex.
+  bool LoadRecordingPlayStates();
+  // Reads the file first if that has not succeeded yet, then writes it when something changed.
+  void SaveRecordingPlayStatesIfDirty();
   // Looks up one recording by id -- shared by
   // OpenRecordedStream() (needs the recording's
   // isInProgress/hlsDirStillPresent flags right before playback) and UpdateTimer()'s extend-recording branch (needs
