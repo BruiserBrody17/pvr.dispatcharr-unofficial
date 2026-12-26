@@ -17,7 +17,7 @@ once (keep the old list, refetch after the one-minute gate, accept the second em
 answer is trusted. Reproduced: `FP_EXPECT_KEEP=1 BIN=pvr_harness tests/glue/run.sh fault_probe 0 lists
 "f_channels=empty"`.
 
-**Fixed 2026-12-25 (unreleased):** the first option. An empty channel list in place of one with something in it is
+**Fixed 2026-12-25 (`0.14.11` and `0.13.11`):** the first option. An empty channel list in place of one with something in it is
 refused, logged once and asked for again a minute later; one that is still empty then is believed
 (`ShouldKeepHeldLineup()`). A failed fetch in between starts the minute again, since a server that went away is still
 coming up. An empty group list beside a list of channels is treated the same way; it removed every group. The guide fetch
@@ -68,7 +68,7 @@ usually loads after it. Fix: tell the owed channels again once Kodi has come for
 after that point, or on the background thread's next cycle, whichever is simpler to prove; check that a slow device
 still in its first round is not told twice.
 
-**Fixed 2026-12-25 (unreleased):** the channels asked for too early are asked for again. The sign that Kodi has emptied
+**Fixed 2026-12-25 (`0.14.11` and `0.13.11`):** the channels asked for too early are asked for again. The sign that Kodi has emptied
 its queue is its first `GetChannels()` or `GetChannelGroups()` call: `CPVREpgContainer::Unload()` runs first in
 `CPVRManager::Process()`, and only the load after it makes those calls (read in Kodi 21's and 22's sources). What was owed
 at that moment is remembered (`m_guideAsksDiscarded`), and the background thread asks for whatever of it Kodi has not
