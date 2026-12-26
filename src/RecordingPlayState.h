@@ -48,6 +48,12 @@ bool SetRecordingPlayCount(RecordingPlayStateMap& states, int recordingId, time_
 bool SetRecordingPosition(RecordingPlayStateMap& states, int recordingId, time_t recordingStartTime,
                           int positionSeconds, time_t now);
 
+// Adds what the file held to what was set before it could be read. For a recording in both, what was set since is
+// newer, except that a play count of 0 only says that nobody set one: the higher count stays. A position of 0 beside a
+// play count is taken for Kodi's end of playback, so the file's older one goes; a count raised in Kodi's edit dialog
+// looks the same and costs the resume point.
+void MergeStoredPlayStates(RecordingPlayStateMap& states, const RecordingPlayStateMap& stored);
+
 // What is remembered for this recording; zeros when nothing is, or when the entry is another recording's.
 RecordingPlayState LookupRecordingPlayState(const RecordingPlayStateMap& states, int recordingId,
                                             time_t recordingStartTime);

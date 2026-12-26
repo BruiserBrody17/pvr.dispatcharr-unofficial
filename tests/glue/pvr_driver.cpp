@@ -2773,6 +2773,212 @@ int main(int argc, char** argv)
       expect("from a save cut short", other, 2, 5);
     if (!std::filesystem::exists(file))
       FAIL("the state read from a save cut short was not written back");
+
+    // From here on as on Windows: no rename over an existing file.
+    g_refuseRename = 1;
+    const auto noTmp = [&](const char* when)
+    {
+      if (!std::filesystem::exists(file) || std::filesystem::exists(file + ".tmp"))
+        FAIL("%s: the file is %s, the .tmp is %s", when, std::filesystem::exists(file) ? "there" : "gone",
+             std::filesystem::exists(file + ".tmp") ? "there" : "gone");
+    };
+    // A position set while the file was held must not take the watched mark in it along, whether the file opens before
+    // the call or only after it.
+    for (const bool opensBefore : {true, false})
+    {
+      put(other, 2, 5);
+      g_refuseOpenOf = "recording_play_state.json";
+      restart();
+      if (!listed("909", other))
+        break;
+      if (opensBefore)
+        g_refuseOpenOf = nullptr;
+      put(other, -1, 50);
+      g_refuseOpenOf = nullptr;
+      if (listed("909", other))
+        expect(opensBefore ? "position set once the file opened" : "position set before the file opened", other, 2, 50);
+      restart();
+      if (listed("909", other))
+        expect("the same after a restart", other, 2, 50);
+      noTmp("after the merge");
+    }
+    // The file opens after Kodi was given a list without it: the zeros Kodi then hands back as it starts a recording
+    // are not a wish to forget. They bring about a new list, which has what the file holds.
+    put(other, 2, 50);
+    g_refuseOpenOf = "recording_play_state.json";
+    restart();
+    if (listed("909", other))
+    {
+      g_refuseOpenOf = nullptr;
+      const long asked = g_triggerCount;
+      put(other, 0, 0);
+      if (g_triggerCount == asked)
+        FAIL("a change while the file was not read yet did not ask Kodi for a new list");
+      if (listed("909", other))
+        expect("zeros handed back before the new list", other, 2, 50);
+    }
+    // With no list after the file opened, the end of the session reads and saves it.
+    g_refuseOpenOf = "recording_play_state.json";
+    restart();
+    if (listed("909", other))
+    {
+      g_refuseOpenOf = nullptr;
+      put(other, -1, 55);
+      restart();
+      if (listed("909", other))
+        expect("set before the end of a session without the file", other, 2, 55);
+      put(other, -1, 50);
+    }
+    // The leftover of a save cut short is the only copy, so while it is held nothing may be written over it.
+    std::filesystem::rename(file, file + ".tmp");
+    g_refuseOpenOf = "recording_play_state.json.tmp";
+    restart();
+    if (listed("909", other) && listed("908", third))
+    {
+      expect("while the leftover is held", other, 0, 0);
+      put(third, 1, 70);
+    }
+    g_refuseOpenOf = nullptr;
+    if (listed("909", other) && listed("908", third))
+    {
+      expect("once the leftover opens", other, 2, 50);
+      expect("set while the leftover was held", third, 1, 70);
+    }
+    noTmp("after the leftover");
+    // A file that opens but cannot be read is not a damaged one.
+    std::filesystem::remove(file + ".unreadable");
+    g_failReadOf = "recording_play_state.json";
+    restart();
+    if (listed("909", other))
+      expect("while reading the file fails", other, 0, 0);
+    g_failReadOf = nullptr;
+    if (listed("909", other))
+      expect("once reading it works", other, 2, 50);
+    if (std::filesystem::exists(file + ".unreadable"))
+      FAIL("a file whose read failed was set aside as damaged");
+    // A save that can neither rename nor write the file leaves its complete .tmp for the next start.
+    g_refuseRename = 2;
+    g_refuseWriteOf = "recording_play_state.json";
+    put(other, 3, 50); // one save, the position is the one it has
+    // Now the .tmp is the only copy: a full disk must not cost it either, whether or not it can be renamed.
+    g_diskFull = true;
+    for (const int refuse : {2, 1})
+    {
+      g_refuseRename = refuse;
+      put(other, 4, 60 + refuse);
+      if (!std::filesystem::exists(refuse == 2 ? file + ".tmp" : file))
+        FAIL("the only copy went with a save on a full disk (renames refused: %d)", refuse);
+    }
+    g_refuseWriteOf = nullptr;
+    restart();
+    g_diskFull = false;
+    if (listed("909", other))
+      expect("after a save that failed every way", other, 3, 50);
+    noTmp("after a save that failed every way");
+    // Held without letting others replace, delete or write it: the .tmp beside it is the newer one, at the next start.
+    g_refuseDeleteOf = "recording_play_state.json";
+    g_refuseWriteOf = "recording_play_state.json";
+    put(other, 5, 100);
+    restart();
+    if (listed("909", other))
+      expect("after a save on a held file", other, 5, 100);
+    // Let go a moment after the session begins to end: one more try finds it free.
+    put(other, 5, 110);
+    std::thread letGo(
+        []
+        {
+          sleep_ms(200);
+          g_refuseDeleteOf = nullptr;
+          g_refuseWriteOf = nullptr;
+        });
+    delete pvr;
+    pvr = nullptr;
+    letGo.join();
+    noTmp("after the end of a session on a held file");
+    restart();
+    if (listed("909", other))
+      expect("let go while the session ended", other, 5, 110);
+    put(other, 5, 100);
+    noTmp("once the file is let go");
+    // The same .tmp beside a file cut short, and a .tmp cut short beside a good file.
+    std::filesystem::copy_file(file, file + ".tmp");
+    std::ofstream(file) << "{\"version\":1,\"recordings\":[{\"id\":909,";
+    restart();
+    if (listed("909", other))
+      expect("a damaged file beside a complete .tmp", other, 5, 100);
+    noTmp("a damaged file beside a complete .tmp");
+    std::ofstream(file + ".tmp") << "{\"version\":1,\"recordings\":[{\"id\":909,";
+    restart();
+    if (listed("909", other))
+      expect("a good file beside a .tmp cut short", other, 5, 100);
+    if (std::filesystem::exists(file + ".unreadable"))
+      FAIL("a good file was set aside");
+    put(other, 3, 60);
+    noTmp("a good file beside a .tmp cut short");
+    // A full disk that refuses the .tmp altogether, then one that takes half of it.
+    g_diskFull = true;
+    g_refuseWriteOf = "recording_play_state.json.tmp";
+    put(other, 4, 70);
+    restart();
+    g_refuseWriteOf = nullptr;
+    if (listed("909", other))
+      expect("after a save with no room for the .tmp", other, 3, 60);
+    // A full disk: what was saved before stays.
+    g_diskFull = true;
+    put(other, 4, 80);
+    restart();
+    g_diskFull = false;
+    if (listed("909", other))
+      expect("after a save on a full disk", other, 3, 60);
+    noTmp("after a save on a full disk");
+    g_refuseRename = 0;
+
+    // A mark set while the list is being built must be in it. Once the entry before it is handed over, GetChannels()
+    // takes the lock this one's guide lookup waits for, and holds it while the mark is set.
+    if (listed("909", other))
+    {
+      put(other, 1, 0);
+      const auto indexOf909 = [](const Collected& got)
+      {
+        size_t at = 0;
+        while (at < got.recordings.size() && abi::str(got.recordings[at].strRecordingId) != "909")
+          at++;
+        return at;
+      };
+      Collected before;
+      A()->GetRecordings(I(), (PVR_HANDLE)&before, false);
+      const size_t at = indexOf909(before);
+      std::atomic<bool> held{false};
+      std::atomic<size_t> handedOver{0};
+      std::thread holder;
+      Collected channels;
+      g_onChannelTransfer = [&]
+      {
+        if (held.exchange(true))
+          return;
+        sleep_ms(300); // for the list to get to that lookup
+        put(other, 7, 90);
+      };
+      g_onRecordingTransfer = [&]
+      {
+        if (++handedOver != at)
+          return;
+        holder = std::thread([&] { A()->GetChannels(I(), (PVR_HANDLE)&channels, false); });
+        for (int i = 0; i < 100 && !held; i++)
+          sleep_ms(10);
+      };
+      Collected during;
+      A()->GetRecordings(I(), (PVR_HANDLE)&during, false);
+      if (holder.joinable())
+        holder.join();
+      g_onChannelTransfer = nullptr;
+      g_onRecordingTransfer = nullptr;
+      if (!held || at == 0 || at != indexOf909(during) || at >= during.recordings.size())
+        FAIL("the scenario did not run: the lock was %s, 909 is entry %zu", held ? "held" : "not held", at);
+      else if (during.recordings[at].iPlayCount != 7 || during.recordings[at].iLastPlayedPosition != 90)
+        FAIL("a mark set while the list was built is not in it: watched %d, at %d s", during.recordings[at].iPlayCount,
+             during.recordings[at].iLastPlayedPosition);
+    }
   }
   else if (what == "edl_slow")
   {

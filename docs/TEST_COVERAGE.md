@@ -1505,8 +1505,9 @@ Checked by mutation.
 changes"): count and position set independently, a save only for a change, Kodi's negative position read as none, an
 entry with nothing left dropped, nothing handed to another recording under the same id, the least recently changed entry
 given up at the cap, tolerant parse. The glue scenario `play_state` drives the real calls: a restart with a rename, the end
-of a recording, a reused id, the server down, a delete, and a file that is unreadable, cannot be opened, or was left as
-`.tmp`.
+of a recording, a reused id, the server down, a delete, and a file that is damaged, cannot be opened or read, was left as
+`.tmp` (held or not), or cannot be saved; and a mark set while the list is being built must be in that list. The merge of
+what the file holds with what was set before it could be read is `MergeStoredPlayStates()`, unit-tested by field.
 
 ### `RecordingVisibility`
 

@@ -123,3 +123,48 @@ TEST_CASE("a malformed play state entry is skipped and the rest kept", "[Recordi
   CHECK(parsed[5].positionSeconds == 9);
   CHECK(parsed[5].playCount == 0);
 }
+
+TEST_CASE("the file's play state is added to what was set before it could be read", "[RecordingPlayState]")
+{
+  RecordingPlayStateMap stored;
+  SetRecordingPlayCount(stored, 1, kStart, 2, kNow); // only here
+  SetRecordingPlayCount(stored, 2, kStart, 2, kNow); // a position set since
+  SetRecordingPosition(stored, 2, kStart, 600, kNow);
+  SetRecordingPosition(stored, 3, kStart, 600, kNow); // played to its end since
+  SetRecordingPlayCount(stored, 4, kStart, 9, kNow);  // another recording has the id now
+  SetRecordingPlayCount(stored, 6, kStart, 1, kNow);  // marked and unmarked since: a 0 may be Kodi's own
+  RecordingPlayStateMap states;
+  SetRecordingPlayCount(states, 6, kStart, 1, kNow + 4);
+  SetRecordingPlayCount(states, 6, kStart, 0, kNow + 5);
+  SetRecordingPosition(states, 2, kStart, 30, kNow + 5);
+  SetRecordingPlayCount(states, 3, kStart, 1, kNow + 5);
+  SetRecordingPosition(states, 4, kStart + 86400, 30, kNow + 5);
+  SetRecordingPosition(states, 5, kStart, 40, kNow + 5);
+
+  MergeStoredPlayStates(states, stored);
+
+  REQUIRE(states.size() == 6);
+  CHECK(LookupRecordingPlayState(states, 6, kStart).playCount == 1);
+  CHECK(LookupRecordingPlayState(states, 1, kStart).playCount == 2);
+  CHECK(LookupRecordingPlayState(states, 2, kStart).playCount == 2);
+  CHECK(LookupRecordingPlayState(states, 2, kStart).positionSeconds == 30);
+  CHECK(LookupRecordingPlayState(states, 2, kStart).changedAt == kNow + 5);
+  CHECK(LookupRecordingPlayState(states, 3, kStart).playCount == 1);
+  CHECK(LookupRecordingPlayState(states, 3, kStart).positionSeconds == 0);
+  CHECK(LookupRecordingPlayState(states, 4, kStart + 86400).playCount == 0);
+  CHECK(LookupRecordingPlayState(states, 4, kStart + 86400).positionSeconds == 30);
+  CHECK(LookupRecordingPlayState(states, 5, kStart).positionSeconds == 40);
+}
+
+TEST_CASE("adding the file's play state keeps to the cap", "[RecordingPlayState]")
+{
+  RecordingPlayStateMap stored;
+  for (int id = 1; id <= static_cast<int>(kMaxRecordingPlayStates); ++id)
+    SetRecordingPosition(stored, id, kStart, 60, kNow + id);
+  RecordingPlayStateMap states;
+  SetRecordingPosition(states, 999999, kStart, 60, kNow + 100000);
+  MergeStoredPlayStates(states, stored);
+  CHECK(states.size() == kMaxRecordingPlayStates);
+  CHECK(states.count(1) == 0);
+  CHECK(states.count(999999) == 1);
+}

@@ -41,8 +41,9 @@ which loses its state here as it did in Kodi's store.
 *Kodi's own store is not quite out of it.* Starting a recording loads what that store has for the path into the recording
 (`GetFileInfo` in its `VideoDatabase.cpp`), through the setters that call the addon: the higher of the two play counts, and a
 stored resume point where the addon has none. Both stores are written at the same moments, so this changes nothing, with
-two exceptions. A play count lowered in the recording's edit dialog, a field these capabilities bring, reaches only the
-addon, so the next start raises it again ("Mark as unwatched" clears both). And devices on one shared Kodi video database,
+three exceptions. A play count lowered in the recording's edit dialog, a field these capabilities bring, reaches only the
+addon, so the next start raises it again ("Mark as unwatched" clears both). A recording renamed and later renamed back
+meets what Kodi stored under the old path. And devices on one shared Kodi video database,
 which had all of this in common before, now each list their own values and take the shared ones only when they start a
 recording.
 
@@ -56,13 +57,41 @@ server down, a delete, and a file that is damaged, cannot be opened, or was left
 independent review of the branch found the last two, a list that could show a mark as it was before a wait for the guide,
 and Kodi's use of its own store above.
 
+*The file under trouble* (branch `play-state-file-gaps`, same day, from two more reviews; no released version had these).
+Another program, such as a virus scanner, can hold a file at any moment, and nothing can rebuild this one. Found: a `.tmp`
+that is the only copy but held at the start counted as none, and the next save wrote over it (seen live on Windows with
+Kodi 21 and 22); a position set while the file was held replaced the whole entry in it, watched mark included; a file that
+opened but failed to read was set aside as damaged; a save that could neither rename nor write the file deleted its
+complete `.tmp` after the old file was gone, or left it to be ignored at the next start; a full disk could truncate the old
+file (`WriteStateFileAtomically()`, which the other state files use too); and nothing tested that `GetRecordings()` reads
+the state last.
+
+What holds now. The file is read at the start and, if that failed, just before a list is built for Kodi, and merged by field
+(`MergeStoredPlayStates()`). Not at a change: Kodi hands a recording's play count back as it starts it, so until it has a list
+with what the file holds, that is the zero it was given (the first version of this fix read it there, and a review showed a
+watched mark erased that way). A change made before the file was read asks Kodi for a new list instead of saving. A
+complete `.tmp` is never older than the file, so it is used first, and the last complete copy is never truncated: a save
+that finds no room gives up and is tried again at the next change or list. The end of the session tries an unfinished save
+up to five times, 0.1 s apart. `play_state` has a step for each, with renames refused as on Windows, and fails with any of
+them undone. Left as it is: while the file, or a `.tmp` beside it, cannot be read (held until Kodi quits, or for good with
+the wrong owner), marks last for the session only, with a warning in the log; a recording that the file has as watched and that is marked
+as unwatched before the file was read shows as watched again once, since that zero looks like Kodi's own; and a zero position that Kodi sends in the
+moment the new list is on its way still clears a resume point.
+
 **Checked live 2026-12-26** on Kodi 22.0 RC2 (Linux) against the harness's fake Dispatcharr serving a real 10-minute video.
 With `0.14.11` a recording stopped at 303 s, renamed and seen again after a Kodi restart had no resume point, and one
 played to its end and renamed was unwatched again. With the fix both were kept, Kodi resumed at the saved second, a
 position saved by quitting Kodi during playback and one saved with the server down were there after a restart, and
 "mark as watched" and "unwatched" held. The channel name was shown where it had been empty. What `0.14.11` had stored
 was gone after the update, as described. The `Omega` port did the same on Kodi 21 (Linux), against `0.13.11`. Not checked
-on Windows or with a real Dispatcharr.
+with a real Dispatcharr.
+
+**Checked live on Windows 2026-12-26**, the same way: Kodi 22.0 RC2 with the final `play-state-file-gaps` build, and Kodi
+21.3 with the first `Omega` port, before the file fixes. On both, marks and positions outlived renames, restarts and quitting
+during playback, and eight marks in a row left no stray file. With the file fixes, on Kodi 22: the file or a leftover `.tmp`
+held at the start kept what it had and took what was set meanwhile once it was let go; a watched recording played right
+after that stayed watched, with its new position; and a position saved by quitting while another program held the file was
+there at the next start, from the `.tmp` where the file could be neither replaced nor written.
 
 #### An empty channel list at the first load after a Kodi start still wipes Kodi's channels
 
